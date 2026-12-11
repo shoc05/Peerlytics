@@ -4,12 +4,12 @@ import React, { useEffect, useState } from 'react';
 import { billingApi } from '../../api';
 import { subscribePaymentSettings } from '../../firebase/firestoreService';
 import { MAX_QR_BYTES, imageFileError, uploadPaymentQr } from '../../firebase/storageService';
-import { MAX_GRACE_DAYS } from '../../utils/billing.js';
+import { APPROVAL_TIME, CHECK_MAX_WORDS, CHECK_PRICE, MAX_GRACE_DAYS } from '../../utils/billing.js';
 import { settingsFormErrors } from '../adminLogic';
 import StoredImage from '../StoredImage';
 import { Button, Card, ErrorNote, Field, Loading, Page, useAction, useLive } from '../ui';
 
-const EMPTY = { accountName: '', accountNumber: '', bank: '', verificationMessage: '', graceDays: '7', refundPolicy: '', qrPath: null };
+const EMPTY = { accountName: '', accountNumber: '', bank: '', verificationMessage: '', graceDays: '7', checkPrice: String(CHECK_PRICE), refundPolicy: '', qrPath: null };
 
 const toForm = (s) =>
   s
@@ -19,6 +19,7 @@ const toForm = (s) =>
         bank: s.bank || '',
         verificationMessage: s.verificationMessage || '',
         graceDays: String(s.graceDays ?? 7),
+        checkPrice: String(s.checkPrice ?? CHECK_PRICE),
         refundPolicy: s.refundPolicy || '',
         qrPath: s.qrPath || null,
       }
@@ -58,6 +59,7 @@ export default function PaymentSettings() {
         qrPath: qrPath || null,
         verificationMessage: form.verificationMessage.trim(),
         graceDays: Number(form.graceDays),
+        checkPrice: Number(form.checkPrice),
         refundPolicy: form.refundPolicy.trim(),
       });
       return qrPath;
@@ -69,7 +71,7 @@ export default function PaymentSettings() {
   };
 
   return (
-    <Page title="Payment settings" intro="What institution admins see when they pay. Changes are written to the audit log.">
+    <Page title="Payment settings" intro="What people see when they pay. Changes are written to the audit log.">
       <form onSubmit={save} noValidate className="stack" style={{ gap: 18 }}>
         <ErrorNote error={settings.error} />
         <div className="grid2">
@@ -96,6 +98,9 @@ export default function PaymentSettings() {
             </Field>
             <Field label="Grace days" hint={`Days an institution keeps its seats after the plan ends (0 to ${MAX_GRACE_DAYS}).`} error={errors.graceDays}>
               <input className="in num" inputMode="numeric" value={form.graceDays} onChange={set('graceDays')} style={{ maxWidth: 160 }} />
+            </Field>
+            <Field label="Price of one AI check without a plan (Nu.)" hint={`For one workspace, up to ${CHECK_MAX_WORDS.toLocaleString('en-IN')} words. Students are told that approval takes ${APPROVAL_TIME}.`} error={errors.checkPrice}>
+              <input className="in num" inputMode="numeric" value={form.checkPrice} onChange={set('checkPrice')} style={{ maxWidth: 160 }} />
             </Field>
             <Field label="Refund policy" error={errors.refundPolicy}>
               <textarea value={form.refundPolicy} onChange={set('refundPolicy')} />

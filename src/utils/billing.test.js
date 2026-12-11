@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canHandIn,
   DAY_MS,
   emailMatchesDomain,
   isCovered,
@@ -114,4 +115,11 @@ test('a plan month runs from the start of the plan, and extra days do not begin 
 
 test('what a price is for', () => {
   assert.deepEqual([30, 365, 14].map(planLength), ['month', 'year', '14 days']);
+});
+
+test('handing in needs a plan, or a paid check that was approved', () => {
+  assert.equal(canHandIn({ collegeId: 'cst' }), true);
+  assert.equal(canHandIn({ paidCheck: { status: 'ready' } }), true);
+  assert.equal(canHandIn({ paidCheck: { status: 'used' } }), true);
+  for (const g of [null, {}, { collegeId: null }, { paidCheck: { status: 'pending' } }, { paidCheck: { status: 'rejected' } }]) assert.equal(canHandIn(g), false);
 });

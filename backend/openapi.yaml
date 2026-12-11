@@ -2010,6 +2010,98 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+  /groups/{groupId}/ai-check:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    get:
+      tags: [Submissions]
+      operationId: getAiCheck
+      summary: The single paid AI check of a workspace
+      x-roles: [student]
+      x-access: A member of the group
+      x-status: existing
+      responses:
+        '200': { description: '`{ available, covered, price, maxWords, approvalTime, status, reason, account, report }`' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Submissions]
+      operationId: runAiCheck
+      summary: Use the paid check without handing in
+      description: The server reads the saved text. Nothing is locked. A try that no service answered is not counted.
+      x-roles: [student]
+      x-access: A member of the group
+      x-status: existing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [type, id]
+              properties:
+                type: { type: string, enum: [file, folder] }
+                id: { type: string, pattern: '^[A-Za-z0-9_-]{1,200}$' }
+      responses:
+        '200': { description: '`{ report }`' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`NO_PAID_CHECK`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: '`AI_OFF` or `ANALYSIS_UNAVAILABLE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /groups/{groupId}/ai-check/payment:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    post:
+      tags: [Submissions]
+      operationId: payAiCheck
+      summary: Send the payment for one AI check
+      description: A super admin approves or rejects it like a plan payment. A workspace can have one check.
+      x-roles: [student]
+      x-access: A member of the group
+      x-status: existing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reference, journalNo, amount, method, paidOn]
+              properties:
+                reference: { type: string }
+                journalNo: { type: string, pattern: '^[A-Z0-9-]{6,30}$' }
+                amount: { type: integer }
+                method: { type: string }
+                paidOn: { type: string, format: date }
+      responses:
+        '201': { description: '`{ id, status: pending }`' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`PAYMENT_PENDING`, `CHECK_EXISTS`, `PLAN_COVERS`, `DUPLICATE_JOURNAL` or `PAYMENTS_OFF`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: '`AI_OFF`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /groups/{groupId}/recheck:
     parameters:
       - $ref: '#/components/parameters/GroupId'

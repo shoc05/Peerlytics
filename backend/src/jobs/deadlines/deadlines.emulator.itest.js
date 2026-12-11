@@ -5,6 +5,8 @@ import { before, test } from 'node:test';
 import { getDeadlineDb } from './firestore.js';
 import { runDeadlineSweep } from './job.js';
 
+process.env.FLAG_AI_CHECKS_AVAILABLE = 'true'; // off by default
+
 if (!process.env.FIRESTORE_EMULATOR_HOST) {
   throw new Error('Run this through `npm run test:deadlines` so the Firestore emulator is up.');
 }

@@ -6,6 +6,9 @@ import { defineConfig, devices } from '@playwright/test';
 
 const BLOCKNOTE = process.env.VISUAL_BLOCKNOTE === 'true';
 
+// VISUAL_AI=false shows the app while AI checking is switched off.
+const AI = String(process.env.VISUAL_AI !== 'false');
+
 const emulatorEnv = {
   VITE_USE_EMULATORS: 'true',
   VITE_FIREBASE_API_KEY: 'demo-key',
@@ -19,6 +22,7 @@ const emulatorEnv = {
   VITE_COLLAB_URL: BLOCKNOTE ? 'ws://127.0.0.1:1255' : '',
   VITE_FLAG_YJS_ENABLED: String(BLOCKNOTE),
   VITE_FLAG_BLOCKNOTE_ENABLED: String(BLOCKNOTE),
+  VITE_FLAG_AI_CHECKS_AVAILABLE: AI,
   BROWSER: 'none',
 };
 
@@ -44,6 +48,7 @@ export default defineConfig({
         CORS_ORIGIN: 'http://127.0.0.1:3100',
         RUN_JOBS: 'false',
         FLAG_AI_PROVIDER: 'legacy',
+        FLAG_AI_CHECKS_AVAILABLE: AI,
         PANGRAM_API_KEY: '',
         OPENAI_API_KEY: '',
         LANGUAGETOOL_URL: '',

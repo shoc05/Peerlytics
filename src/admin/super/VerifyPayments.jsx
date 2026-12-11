@@ -29,8 +29,10 @@ export default function VerifyPayments() {
 
   if (payments.loading) return <Loading />;
 
+  const isCheck = approving?.kind === 'check'; // one AI check for a workspace, not a plan
+
   const approve = async () => {
-    const r = await run(() => billingApi.approvePayment(approving.id), `Approved. ${approving.collegeName}'s plan is updated.`);
+    const r = await run(() => billingApi.approvePayment(approving.id), isCheck ? `Approved. "${approving.groupName}" can use its AI check.` : `Approved. ${approving.collegeName}'s plan is updated.`);
     if (r.ok) setApproving(null);
   };
 
@@ -42,7 +44,7 @@ export default function VerifyPayments() {
     if (r.ok) setRejecting(null);
   };
 
-  const preview = approving && nextPeriod({ current: subOf(approving.collegeId), days: approving.plan?.days || 0 });
+  const preview = approving && !isCheck && nextPeriod({ current: subOf(approving.collegeId), days: approving.plan?.days || 0 });
 
   return (
     <Page title="Verify payments" intro="Check each journal number against your mBoB statement, then approve or reject. Oldest first.">
@@ -58,14 +60,14 @@ export default function VerifyPayments() {
           </div>
           {rows.length === 0 ? (
             <Empty title={search ? 'No matching payments' : `No ${TAB_LABEL[tab].toLowerCase()} payments`}>
-              {tab === 'pending' && !search ? 'New payments from institution admins appear here.' : null}
+              {tab === 'pending' && !search ? 'New payments for plans and single AI checks appear here.' : null}
             </Empty>
           ) : (
             <div className="tw" style={{ marginTop: 8 }}>
               <table className="table">
                 <thead>
                   <tr>
-                    <th scope="col">Sent</th><th scope="col">Institution</th><th scope="col">Plan</th><th scope="col" className="r">Amount</th>
+                    <th scope="col">Sent</th><th scope="col">Institution or workspace</th><th scope="col">Plan</th><th scope="col" className="r">Amount</th>
                     <th scope="col">Journal no.</th><th scope="col">Reference</th><th scope="col">{tab === 'pending' ? 'Paid on' : 'Checked'}</th>
                     <th scope="col"><span className="sr-only">Actions</span></th>
                   </tr>
@@ -118,7 +120,7 @@ export default function VerifyPayments() {
           footer={
             <>
               <Button variant="secondary" onClick={() => setApproving(null)}>Cancel</Button>
-              <Button onClick={approve} disabled={busy}>Approve and start plan</Button>
+              <Button onClick={approve} disabled={busy}>{isCheck ? 'Approve the AI check' : 'Approve and start plan'}</Button>
             </>
           }
         >
@@ -127,12 +129,20 @@ export default function VerifyPayments() {
             <span>Journal <span className="mono">{approving.journalNo}</span> · reference <span className="mono">{approving.reference}</span></span>
             <span>{approving.method} · paid {approving.paidOn}</span>
           </div>
-          <dl className="kv">
-            <dt>Institution</dt><dd>{approving.collegeName}</dd>
-            <dt>Plan</dt><dd>{approving.plan?.name} · {approving.plan?.seats} seats · {approving.plan?.days} days</dd>
-            <dt>New period</dt><dd className="num">{formatDate(preview.startsAt)} – {formatDate(preview.endsAt)}</dd>
-          </dl>
-          {preview.extendsCurrent && <Banner tone="info" title="Added to the end of the current plan.">They still have days left, so the new period starts when the current one ends.</Banner>}
+          {isCheck ? (
+            <dl className="kv">
+              <dt>Workspace</dt><dd>{approving.groupName}</dd>
+              <dt>Payer</dt><dd>{approving.payerName || approving.payerEmail}</dd>
+              <dt>Gives</dt><dd>One AI check for this workspace</dd>
+            </dl>
+          ) : (
+            <dl className="kv">
+              <dt>Institution</dt><dd>{approving.collegeName}</dd>
+              <dt>Plan</dt><dd>{approving.plan?.name} · {approving.plan?.seats} seats · {approving.plan?.days} days</dd>
+              <dt>New period</dt><dd className="num">{formatDate(preview.startsAt)} – {formatDate(preview.endsAt)}</dd>
+            </dl>
+          )}
+          {preview?.extendsCurrent && <Banner tone="info" title="Added to the end of the current plan.">They still have days left, so the new period starts when the current one ends.</Banner>}
         </Modal>
       )}
 

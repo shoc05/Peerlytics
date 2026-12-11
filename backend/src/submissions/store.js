@@ -1,12 +1,15 @@
 // Handing work in, decided here and not in the browser:
-//   - only a student member, before the deadline, in a workspace made under a plan (`collegeId`);
+//   - only a student member, before the deadline, in a workspace made under a plan (`collegeId`) or
+//     with a single paid check (`paidCheck`, billing/singleChecks.js);
 //   - a workspace hands in once: one file, or one folder with several;
 //   - the paid analysis runs only while the college's plan does, and only as often as it allows.
 //     Without it the work still goes through and the lecturer grades by hand.
 // A lecturer can have a submission checked again once, for example after the AI was unavailable.
-import { toMillis } from '../../../src/utils/billing.js';
+import { canHandIn, toMillis } from '../../../src/utils/billing.js';
+import { claimPaidCheck, settlePaidCheck } from '../billing/singleChecks.js';
+import { getFlag } from '../flags/index.js';
 import { analyzeSubmission } from './analyze.js';
-import { aiReportOf, aiUsed, analyseCounted, storedReport, submitItem } from './write.js';
+import { aiReportOf, aiUsed, analyseCounted, readItem, storedReport, submitItem } from './write.js';
 
 // Longer than any analysis takes: after this a run is treated as crashed and can start again.
 export const LEASE_MS = 5 * 60_000;
@@ -26,7 +29,7 @@ export const isRunning = (job, nowMs) => job?.status === 'running' && nowMs - jo
 export const isDone = (job) => job?.status === 'done';
 
 // Why a lecturer's re-check can't run (billing/usage.js) -> the answer they get.
-const NO_CHECKS = { PLAN_ENDED: 403, AI_LIMIT: 409, STUDENT_LIMIT: 409 };
+const NO_CHECKS = { AI_OFF: 503, NO_PLAN: 403, PLAN_ENDED: 403, AI_LIMIT: 409, STUDENT_LIMIT: 409 };
 
 /** The stored file, or the folder with its files. */
 async function findItem(groupRef, { type, id }) {
@@ -59,7 +62,7 @@ export function createSubmissionStore(db, { now = Date.now, analyze = analyzeSub
         const snap = await tx.get(groupRef);
         if (!snap.exists || !(snap.get('memberIds') || []).includes(user.uid)) fail(404, 'GROUP_NOT_FOUND');
         const g = snap.data();
-        if (!g.collegeId) fail(403, 'FREE_WORKSPACE');
+        if (!canHandIn(g)) fail(403, 'FREE_WORKSPACE');
         if (isDone(g.submission)) fail(409, 'ALREADY_SUBMITTED');
         if (g.locked === true || (g.deadlineAt && toMillis(g.deadlineAt) <= startedAtMs)) fail(409, 'SUBMIT_TOO_LATE');
         if (isRunning(g.submission, startedAtMs)) fail(409, 'SUBMIT_RUNNING');
@@ -86,6 +89,38 @@ export function createSubmissionStore(db, { now = Date.now, analyze = analyzeSub
       } catch (err) {
         await groupRef.update({ submission: null }).catch(() => {});
         throw err;
+      }
+    },
+
+    /**
+     * Use the workspace's paid check on one file or folder without handing it in. Nothing is
+     * locked and no lecturer sees it. If no service answers, the paid check can be used again.
+     */
+    async checkOnly(user, groupId, { type, id }) {
+      if (!(await getFlag('ai_checks_available'))) fail(503, 'AI_OFF');
+      const groupRef = groupOf(groupId);
+      const nowMs = now();
+      const snap = await groupRef.get();
+      const group = snap.exists ? snap.data() : null;
+      if (!group || !(group.memberIds || []).includes(user.uid)) fail(404, 'GROUP_NOT_FOUND');
+      const item = await findItem(groupRef, { type, id });
+      const content = await readItem(db, groupRef, item);
+      if (!content.written) fail(400, 'NOTHING_TO_SUBMIT');
+      if (!(await claimPaidCheck({ db, groupId, group, now: nowMs }))) fail(409, 'NO_PAID_CHECK');
+
+      let used = false;
+      try {
+        const { report } = await analyze(
+          { text: content.text, html: content.html, userId: user.uid, fileId: id, groupId, fileName: item.name, studentName: user.name, versions: content.versions, pasteEvents: content.pasteEvents },
+          { useAi: true }
+        );
+        if (!aiUsed(report)) fail(503, 'ANALYSIS_UNAVAILABLE');
+        const stored = { ...storedReport(report), fileId: id, fileName: item.name, checkedBy: user.uid, checkedByName: user.name, checkedAt: new Date(nowMs).toISOString() };
+        await groupRef.collection('aiChecks').doc(group.paidCheck.paymentId).set(stored);
+        used = true;
+        return { report: stored };
+      } finally {
+        await settlePaidCheck({ db, groupId, used, now: nowMs });
       }
     },
 

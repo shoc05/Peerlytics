@@ -46,6 +46,11 @@ export function createApi(client) {
      */
     submitWork: (groupId, { type, id, tabs = null }) =>
       client.request(`/api/groups/${seg(groupId)}/submission`, { method: 'POST', body: { type, id, ...(tabs ? { tabs } : {}) } }),
+    /** Student: the single paid AI check of a workspace: price, bank details, status and report. */
+    getAiCheck: (groupId) => client.request(`/api/groups/${seg(groupId)}/ai-check`),
+    payAiCheck: (groupId, body) => client.request(`/api/groups/${seg(groupId)}/ai-check/payment`, { method: 'POST', body }),
+    /** Use the paid check on saved work without handing it in. Returns { report }. */
+    runAiCheck: (groupId, { type, id }) => client.request(`/api/groups/${seg(groupId)}/ai-check`, { method: 'POST', body: { type, id } }),
     /** Lecturer: have the AI check done again, once. Returns the new { report }. */
     recheckWork: (groupId, reportId) => client.request(`/api/groups/${seg(groupId)}/recheck`, { method: 'POST', body: { reportId } }),
 

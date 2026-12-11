@@ -8,7 +8,7 @@
 //   lecturerInvites/{email}              an open lecturer invitation (auth/accountSetup.js)
 //   plans/{planId}                       { name, price, days, seats, students, aiPerMonth, hidden }
 //   subscriptions/{collegeId}            the college's current plan period
-//   payments/{paymentId}                 a payment sent for checking, with a plan snapshot
+//   payments/{paymentId}                 a payment sent for checking, with a plan snapshot (kind 'check': singleChecks.js)
 //   paymentSettings/current              bank details shown on the payment step
 //   usage/{collegeId}/months/{yyyy-mm}   AI checks and submissions (usage.js), students in years/{yyyy}
 //   auditLog/{entryId}                   write-once: who, when, what and why
@@ -26,6 +26,7 @@ import {
 } from '../../../src/utils/billing.js';
 import { applyRole, claimsToRole } from '../auth/roles.js';
 import { graceDays as readGraceDays } from './coverage.js';
+import { singleCheckMethods } from './singleChecks.js';
 import { registrationMethods } from './registrations.js';
 
 export class StoreError extends Error {
@@ -151,6 +152,7 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
   return {
     auditEntry,
     ...registrationMethods({ db, auth, mailer, fail, auditRef, auditEntry, notify, makeCollege }),
+    ...singleCheckMethods({ db, fail, auditRef, auditEntry, now }),
 
     /** Write one auditLog entry on its own (role changes in auth/routes.js). */
     async audit(actor, action, opts) {
@@ -167,6 +169,15 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
         if (!paySnap.exists) fail(404, 'NOT_FOUND');
         const payment = paySnap.data();
         if (payment.status !== 'pending') fail(409, 'ALREADY_REVIEWED');
+        if (payment.kind === 'check') {
+          const groupRef = col('groups').doc(payment.groupId);
+          if (!(await tx.get(groupRef)).exists) fail(409, 'WORKSPACE_GONE');
+          tx.update(groupRef, { paidCheck: { status: 'ready', paymentId, by: payment.payerUid } });
+          tx.update(payRef, { status: 'approved', reviewedAt: FieldValue.serverTimestamp(), reviewedBy: actor.uid, reviewerName: actor.name || actor.email || '' });
+          tx.set(auditRef(), auditEntry(actor, 'Payment approved', { target: `${payment.collegeName} · ${payment.journalNo}`, reason: 'Matched in the bank statement', details: { paymentId, amount: payment.amount, groupId: payment.groupId } }));
+          await notify(tx, payment.payerUid, `Payment ${payment.journalNo} approved. "${payment.groupName}" now has one AI check.`);
+          return { status: 'approved' };
+        }
         const subRef = col('subscriptions').doc(payment.collegeId);
         const current = subData(await tx.get(subRef));
         const period = nextPeriod({ current, days: payment.plan.days, now: at });
@@ -215,6 +226,11 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
         if (!paySnap.exists) fail(404, 'NOT_FOUND');
         const payment = paySnap.data();
         if (payment.status !== 'pending') fail(409, 'ALREADY_REVIEWED');
+        if (payment.kind === 'check') {
+          const groupRef = col('groups').doc(payment.groupId);
+          // Rejected, not removed, so the group sees why and can send another payment.
+          if ((await tx.get(groupRef)).exists) tx.update(groupRef, { paidCheck: { status: 'rejected', paymentId, reason } });
+        }
         tx.update(payRef, {
           status: 'rejected',
           reason,

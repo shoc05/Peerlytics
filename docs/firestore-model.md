@@ -39,6 +39,7 @@ Only the backend writes these (`backend/src/submissions`):
 | `collegeId` | Made under this institution's plan, so the group can hand in and use the AI check. Empty: a free workspace, for writing only |
 | `submission` | `{ status: running or done, by, byName, at, type, itemId, name, reportId, auto }`. A group hands in once; `auto` is true when the deadline job did it |
 | `recheck` | The lecturer's one extra AI check: `{ status, by, at, reportId }` |
+| `paidCheck` | The one AI check paid for without a plan: `{ status: pending, ready, running, used or rejected, paymentId, reason }`. Its report, when the work was not handed in, is in `groups/{id}/aiChecks/{paymentId}`, which only the backend reads |
 | `submittedToLecturers` | The lecturers who can read the workspace, filled when it is handed in |
 
 ### Deadline fields on `groups/{id}`
@@ -85,7 +86,7 @@ No client reads these directly. Everything goes through `/api`.
 | `colleges/{id}/seats/{uid}` | Used | lecturer seats, given in a transaction | super admin, that college's admin |
 | `collegeRequests/{uid}` | Used | someone asking to register their institution: `type`, `name`, `emailDomain`, `position`, `lecturers`, `students`, `note`, `status` (`pending`, `approved`, `rejected`), `reason`. One per person; approving it makes the institution and its admin | that person, super admin |
 | `lecturerInvites/{email}` | Used | `collegeId`, `collegeName`, `invitedBy`, `emailed`. One open invitation per address; deleted when accepted | super admin, that college's admin |
-| `plans`, `subscriptions/{collegeId}`, `payments`, `paymentSettings` | Used | plans and manual payments | see `firestore.rules` |
+| `plans`, `subscriptions/{collegeId}`, `payments`, `paymentSettings` | Used | plans and manual payments. A payment with `kind: 'check'` is for one workspace (`groupId`) and has an empty `collegeId` | see `firestore.rules` |
 | `usage/{collegeId}/months/{yyyy-mm}` | Used | AI checks taken (`checks`, `byLecturer`), and work handed in with and without a check (`checked`, `unchecked`). Checks are taken in a transaction before a paid service is called | super admin, that college's admin |
 | `usage/{collegeId}/periods/{start}-{n}` | Used | AI checks taken in one month of the plan, counted from the day it started. This is what the limit is compared with | nobody (backend only) |
 | `usage/{collegeId}/years/{yyyy}` and its `students/{uid}` | Used | how many students the plan covered this calendar year. Each counts once, when they first join an assignment | nobody (backend only) |

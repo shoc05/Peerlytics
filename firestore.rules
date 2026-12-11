@@ -77,7 +77,7 @@
           'assignmentId', 'assignmentTitle', 'courseId', 'courseCode', 'className', 'ownerId', 'maxPeople',
           'memberNames', 'groupNumber', 'collegeId',
           // Handing in and unlocking for lecturers: backend/src/submissions.
-          'submittedToLecturers', 'submission', 'recheck'];
+          'submittedToLecturers', 'submission', 'recheck', 'paidCheck'];
       }
 
       // Places in an assignment's groups are given by the backend (backend/src/courses), so
@@ -219,6 +219,8 @@
         allow delete: if signedIn() &&
           (request.auth.uid in resource.data.memberIds || request.auth.uid in resource.data.lecturerIds) &&
           !('assignmentId' in resource.data) &&
+          // Someone paid for an AI check that is not used yet.
+          !(resource.data.get(['paidCheck', 'status'], '') in ['pending', 'ready', 'running']) &&
           resource.data.get('locked', false) != true &&
           !deadlinePassed(resource.data);
 

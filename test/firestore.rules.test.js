@@ -798,3 +798,30 @@ test('analysisResults are write-once and never created by a client; read like a 
     await assertFails(deleteDoc(doc(db, 'analysisResults/ar-1')));
   }
 });
+
+test('the paid AI check is set by the backend only, and protects the workspace from being deleted', async () => {
+  const put = (paidCheck) => testEnvironment.withSecurityRulesDisabled((context) =>
+    setDoc(doc(context.firestore(), 'groups/paid-g'), { memberIds: ['model-stu'], lecturerIds: [], collegeId: null, ...(paidCheck ? { paidCheck } : {}) }));
+  const student = claims('model-stu', { role: 'student' });
+  await put(null);
+  await assertFails(update(doc(student, 'groups/paid-g'), { paidCheck: { status: 'ready' } }));
+  await put({ status: 'used', paymentId: 'p1' });
+  await assertFails(update(doc(student, 'groups/paid-g'), { paidCheck: { status: 'ready' } }));
+  await assertFails(setDoc(doc(student, 'groups/paid-g/aiChecks/p1'), { scores: {} }));
+  await assertFails(getDoc(doc(student, 'groups/paid-g/aiChecks/p1')));
+  for (const status of ['pending', 'ready', 'running']) {
+    await put({ status });
+    await assertFails(deleteDoc(doc(student, 'groups/paid-g')));
+  }
+  await put({ status: 'used' });
+  await assertSucceeds(deleteDoc(doc(student, 'groups/paid-g')));
+  await put(null);
+  await assertSucceeds(deleteDoc(doc(student, 'groups/paid-g')));
+});
+
+test('a payment for a single check is not readable by a college admin', async () => {
+  await testEnvironment.withSecurityRulesDisabled((context) =>
+    setDoc(doc(context.firestore(), 'payments/check-1'), { kind: 'check', collegeId: '', status: 'pending' }));
+  await assertFails(getDoc(doc(collegeAdmin(), 'payments/check-1')));
+  await assertFails(getDoc(doc(claims('ca-none', { role: 'collegeAdmin' }), 'payments/check-1')));
+});

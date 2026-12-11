@@ -5,6 +5,7 @@
 // Document ids are fixed per workspace and item, so a retry after a crash overwrites instead of
 // duplicating.
 import { detectContentDifficulty } from '../../../src/utils/difficultyDetection.js';
+import { claimPaidCheck, settlePaidCheck } from '../billing/singleChecks.js';
 import { reserveChecks, settleChecks } from '../billing/usage.js';
 import { analyzeSubmission, MIN_LENGTH } from './analyze.js';
 
@@ -40,7 +41,7 @@ async function readFile(db, groupRef, file) {
 }
 
 /** A file as it is, or a folder's files one after the other. */
-async function readItem(db, groupRef, item) {
+export async function readItem(db, groupRef, item) {
   const parts = await Promise.all(item.files.map((f) => readFile(db, groupRef, f)));
   const written = parts.some((p) => p.text.trim().length >= MIN_LENGTH);
   return {
@@ -64,14 +65,15 @@ export const aiReportOf = (report) => ({
 export const aiUsed = (report) => Boolean(report?.aiDetectionAvailable || report?.writingAnalysisAvailable);
 
 /**
- * Take the plan's checks, analyse and count it. Without checks, or when the analysis breaks, the
+ * Take the plan's checks, or else the workspace's own paid one, analyse and count it. Without checks, or when the analysis breaks, the
  * report has no AI part: the work always goes through.
  * @returns {Promise<{ report: object, checks: number, reason?: string }>}
  */
 export async function analyseCounted({ db, group, input, analyze, budget, nowMs, log }) {
   const { checks, period, reason } = await reserveChecks({ db, group, text: input.text, budget, now: nowMs });
+  const paid = !checks && reason !== 'AI_OFF' && (await claimPaidCheck({ db, groupId: input.groupId, group, now: nowMs }));
   let report = null;
-  if (checks) {
+  if (checks || paid) {
     try {
       ({ report } = await analyze(input, { useAi: true }));
     } catch (err) {
@@ -79,8 +81,9 @@ export async function analyseCounted({ db, group, input, analyze, budget, nowMs,
     }
   }
   report ??= (await analyzeSubmission(input, { useAi: false, reason })).report;
+  if (paid) await settlePaidCheck({ db, groupId: input.groupId, used: aiUsed(report), now: nowMs });
   await settleChecks({ db, group, checks, period, aiUsed: aiUsed(report), now: nowMs });
-  return { report, checks, reason };
+  return { report, checks, reason: paid ? undefined : reason };
 }
 
 /** The report as it is stored: no undefined values, and the history only once (versionHistory). */

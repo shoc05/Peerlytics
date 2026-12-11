@@ -3,6 +3,8 @@ import { afterEach, describe, mock, test } from 'node:test';
 import { CLAIM_LEASE_MS, claimGroup, runDeadlineSweep, startDeadlineJob } from './job.js';
 import { fakeFirestore } from './fakeFirestore.js';
 
+process.env.FLAG_AI_CHECKS_AVAILABLE = 'true'; // off by default
+
 const DEADLINE = Date.UTC(2026, 9, 20, 18, 0); // 21 Oct 00:00 in Thimphu
 const TEXT = 'Our group report on renewable energy in Bhutan and its hydropower future.';
 

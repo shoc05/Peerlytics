@@ -10,6 +10,11 @@
       "valueType": "BOOLEAN",
       "description": "Run AI-likelihood detection on submissions. Off: reports say AI detection was not run."
     },
+    "ai_checks_available": {
+      "defaultValue": { "value": "false" },
+      "valueType": "BOOLEAN",
+      "description": "The paid AI services work. Off: no AI check runs or is sold, and the app says so."
+    },
     "yjs_enabled": {
       "defaultValue": { "value": "false" },
       "valueType": "BOOLEAN",

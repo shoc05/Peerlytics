@@ -13,6 +13,8 @@ import ReportCard from './ReportCard';
 import SheetsEditor from './SheetsEditor';
 import SlidesEditor from './SlidesEditor';
 import { submitWork } from '../api';
+import { useFlag } from '../flags/FlagsProvider';
+import AiCheckModal, { AI_OFF_TITLE, AiOffNotice } from './AiCheckModal';
 import {
   getReportByFileId,
   subscribeWorkspace,
@@ -46,7 +48,6 @@ import { detectContentDifficulty } from '../utils/difficultyDetection';
 import { gradeSubmission, writingChecked, writingFromReport } from '../utils/behaviorGrade';
 import { logger } from '../utils/logger';
 import { deadlineStage } from '../deadlines/effectiveDeadline';
-import { useFlag } from '../flags/FlagsProvider';
 import { liveCollab, useCollab } from '../collab/useCollab';
 import { useDocumentTabs } from '../collab/useDocumentTabs';
 import { useTrackingQueue } from '../collab/useTrackingQueue';
@@ -191,6 +192,8 @@ export default function WorkspacePanel({
   canSubmit = false,
   // False in an assignment's group: its lecturer decides who is in it.
   canInvite = true,
+  // The workspace's single paid AI check, set by the server: { status, ... } or null.
+  paidCheck = null,
   // What the server stored when the group handed in: { status, name, byName, at }.
   submission = null,
   initialFile = null,
@@ -239,6 +242,8 @@ export default function WorkspacePanel({
   const [presenceUsers, setPresenceUsers] = useState([]);
   const [docPage, setDocPage] = useState({ current: 1, total: 1 });
   const [showSubmitModal, setShowSubmitModal] = useState(false);
+  const [showAiCheck, setShowAiCheck] = useState(false);
+  const aiAvailable = useFlag('ai_checks_available');
   const [submitType, setSubmitType] = useState('file'); // 'file' | 'folder'
   const [submitTargetId, setSubmitTargetId] = useState(null);
   // Google-Docs-style "Share" (add member) from the editor.
@@ -710,6 +715,11 @@ export default function WorkspacePanel({
   useEffect(() => () => {
     if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
   }, []);
+
+  const saveBeforeCheck = async () => {
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    await saveOpenFileNow();
+  };
 
   const handedIn = openFile?.submitted || submission?.status === 'done';
 
@@ -1358,7 +1368,7 @@ export default function WorkspacePanel({
               </button>
               )}
               {!readOnly && !canSubmit && (
-                <span style={{ fontSize: 12, color: darkMode ? '#9a9a9a' : '#666' }} title="To submit, join your lecturer's assignment with its code and write there.">
+                <span style={{ fontSize: 12, color: darkMode ? '#9a9a9a' : '#666' }} title="To submit, join your lecturer's assignment with its code, or pay for one AI check.">
                   Free workspace: writing only
                 </span>
               )}
@@ -1378,6 +1388,12 @@ export default function WorkspacePanel({
                 >
                   {submitting && <span className="pl-spinner" style={{ width: 12, height: 12 }} />}
                   {handedIn ? 'Submitted' : submitting ? 'Submitting…' : 'Submit'}
+                </button>
+              )}
+              {!readOnly && (
+                <button type="button" onClick={() => setShowAiCheck(true)} title={aiAvailable ? 'AI check for this workspace' : AI_OFF_TITLE}
+                  style={{ padding: '4px 10px', fontSize: 12, border: `1px solid ${aiAvailable ? '#1D9E75' : '#d97706'}`, borderRadius: 3, background: 'transparent', color: aiAvailable ? (darkMode ? '#5fd3ab' : '#0F6E56') : (darkMode ? '#fbbf24' : '#92400e'), cursor: 'pointer' }}>
+                  {aiAvailable ? 'AI check' : 'AI check: unavailable'}
                 </button>
               )}
               {submissionReport && (
@@ -1683,6 +1699,19 @@ export default function WorkspacePanel({
         </div>
       )}
 
+      {showAiCheck && (
+        <AiCheckModal
+          groupId={groupId}
+          file={openFile}
+          status={paidCheck?.status}
+          canSubmit={canSubmit}
+          darkMode={darkMode}
+          saveFirst={saveBeforeCheck}
+          pushToast={pushToast}
+          onClose={() => setShowAiCheck(false)}
+        />
+      )}
+
       {showSubmitModal && (
         <div className="pl-fade-in" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 500, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
           <div className="pl-modal-enter" style={{ background: darkMode ? '#1c1c1c' : '#fff', border: `1px solid ${darkMode ? '#2e2e2e' : '#e0e0e0'}`, borderRadius: 16, padding: 28, width: '100%', maxWidth: 460, boxShadow: '0 20px 60px rgba(0,0,0,0.4)' }}>
@@ -1718,6 +1747,8 @@ export default function WorkspacePanel({
                 </select>
               </div>
             )}
+
+            {!aiAvailable && <AiOffNotice darkMode={darkMode} />}
 
             <p style={{ margin: '0 0 20px', fontSize: 13, lineHeight: 1.5, color: darkMode ? '#bdbdbd' : '#555' }}>
               <strong>Your group submits once.</strong> Check with the others first. It goes to your lecturer, and nobody can change it after that.

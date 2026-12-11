@@ -1,11 +1,12 @@
 // Server-side deadline enforcement (step 1.6). Every minute: find open workspaces past their
 // deadline, submit each unsubmitted file the way the app does, then lock the group.
 // A group that already handed in is only locked, and so is a free workspace: submitting, the AI
-// check and grading belong to workspaces made under a plan (submissions/store.js).
+// check and grading need a plan or a paid check (submissions/store.js).
 //
 // Each run asks Firestore only for the groups that are due (queries.js), so it costs one read
 // when there is nothing to do. The query has no lower time limit: after a restart, or when a
 // sleeping host wakes, the first run finds every deadline that was missed.
+import { canHandIn } from '../../../../src/utils/billing.js';
 import { DEFAULT_TIMEZONE, effectiveDeadlineMs, isDue } from './time.js';
 import { dueGroups } from './queries.js';
 import { checksPerSubmission } from '../../billing/usage.js';
@@ -80,7 +81,7 @@ async function recordFailure({ db, groupId, nowMs, log, err }) {
 export async function processGroup({ db, groupId, group, analyze, nowMs, timeZone, log }) {
   const groupRef = db.collection('groups').doc(groupId);
   try {
-    const handsIn = group.collegeId && !isDone(group.submission);
+    const handsIn = canHandIn(group) && !isDone(group.submission);
     const files = handsIn ? (await groupRef.collection('files').get()).docs : [];
     let budget = checksPerSubmission(); // many files can't cost more than one long submission
     let reportId = null;

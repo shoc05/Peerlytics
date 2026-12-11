@@ -25,7 +25,7 @@ before(async () => {
   };
   app.use('/api', createSubmissionRouter({
     getClients: () => ({ auth: fakeAuth({ tokens }), db: fakeFirestore({ 'users/stu': { name: 'Pema' } }) }),
-    createStore: () => ({ submit: run('submit'), recheck: run('recheck') }),
+    createStore: () => ({ submit: run('submit'), recheck: run('recheck'), checkOnly: run('checkOnly') }),
     now: () => clock,
   }));
   await new Promise((resolve) => { server = app.listen(0, resolve); });
@@ -51,7 +51,9 @@ test('students submit and lecturers re-check, nobody else', async () => {
   for (const who of ['new', 'stu', 'ca', 'sa']) assert.equal((await post(who, 'g1/recheck', { reportId: 'r1' })).status, 403, who);
   assert.deepEqual((await post('stu', 'g1/submission', FILE)).body, { report: { id: 'r1' } });
   assert.equal((await post('lec', 'g1/recheck', { reportId: 'r1' })).status, 200);
-  assert.deepEqual(calls, [['submit', 'stu', 'Pema', 'g1', FILE], ['recheck', 'lec', 'lec', 'g1', 'r1']]);
+  for (const who of ['new', 'lec', 'ca', 'sa']) assert.equal((await post(who, 'g1/ai-check', FILE)).status, 403, who);
+  assert.equal((await post('stu', 'g1/ai-check', FILE)).status, 200);
+  assert.deepEqual(calls, [['submit', 'stu', 'Pema', 'g1', FILE], ['recheck', 'lec', 'lec', 'g1', 'r1'], ['checkOnly', 'stu', 'Pema', 'g1', FILE]]);
 });
 
 test('the text, the report and the grade cannot be sent', async () => {

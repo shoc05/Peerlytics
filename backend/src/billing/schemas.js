@@ -1,7 +1,7 @@
 // Request bodies for the billing and college admin routes (routes.js). Strict: unknown fields
 // are rejected.
 import { z } from 'zod';
-import { INSTITUTION_TYPES, MAX_GRACE_DAYS, PAYMENT_METHODS, REFERENCE_PATTERN, normalizeDomain } from '../../../src/utils/billing.js';
+import { CHECK_PRICE, INSTITUTION_TYPES, MAX_GRACE_DAYS, PAYMENT_METHODS, REFERENCE_PATTERN, normalizeDomain } from '../../../src/utils/billing.js';
 
 const reason = z.string().trim().min(3, 'Give a reason.').max(500);
 const optionalReason = z.string().trim().max(500).optional();
@@ -39,6 +39,7 @@ export const settingsBody = z
     bank: z.string().trim().min(2).max(120),
     qrPath: z.string().regex(/^paymentSettings\/[A-Za-z0-9._-]{1,100}$/).nullable(),
     verificationMessage: z.string().trim().min(3).max(300),
+    checkPrice: z.number().int().min(1).max(100_000).default(CHECK_PRICE), // one AI check without a plan
     graceDays: z.number().int().min(0).max(MAX_GRACE_DAYS),
     refundPolicy: z.string().trim().min(3).max(2_000),
     reason: optionalReason,
@@ -97,3 +98,6 @@ export const paymentBody = z
     screenshotPath: z.string().max(300).nullable(),
   })
   .strict();
+
+// One AI check for one workspace (singleChecks.js): a plan payment without the plan or screenshot.
+export const checkPaymentBody = paymentBody.omit({ planId: true, screenshotPath: true });

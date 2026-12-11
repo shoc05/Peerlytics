@@ -50,7 +50,7 @@ import { courseApi } from '../api';
 import { isCourseApiReady } from '../courses/courseApi';
 import { readPendingJoinCode } from '../courses/joinCode';
 import { createWorkspace, recheckWork } from '../api';
-import { FREE_PEOPLE, FREE_WORKSPACES } from '../utils/billing';
+import { FREE_PEOPLE, FREE_WORKSPACES, canHandIn } from '../utils/billing';
 import InviteBanner from './InviteBanner';
 import { logOut } from '../firebase/authService';
 import { createActivityEntry, formatRelativeTime, formatDuration, formatDate, formatDateTime } from '../utils/workspaceHelpers';
@@ -2197,7 +2197,8 @@ const PeerlyticsDashboard = () => {
                 submissions={submissionReports}
                 workspaceSubmissions={workspaceSubmissions}
                 lecturerIds={groupMeta?.lecturerIds || []}
-                canSubmit={Boolean(groupMeta?.collegeId)}
+                canSubmit={canHandIn(groupMeta)}
+                paidCheck={groupMeta?.paidCheck || null}
                 canInvite={!groupMeta?.assignmentId}
                 submission={groupMeta?.submission || null}
                 initialFile={openFile}

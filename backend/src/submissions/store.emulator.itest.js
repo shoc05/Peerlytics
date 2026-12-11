@@ -4,6 +4,8 @@ import { before, beforeEach, test } from 'node:test';
 import { getAdmin } from '../auth/firebaseAdmin.js';
 import { createSubmissionStore, LEASE_MS } from './store.js';
 
+process.env.FLAG_AI_CHECKS_AVAILABLE = 'true'; // off by default
+
 const host = process.env.FIRESTORE_EMULATOR_HOST;
 if (!host) throw new Error('Run this through `npm run test:stores` so the emulator is up.');
 const projectId = process.env.GCLOUD_PROJECT || 'demo-peerlytics';
@@ -148,4 +150,73 @@ test('no re-check without a running plan, or of another group\'s report', async 
   await assert.rejects(store().recheck(lecturer, 'g1', 'other'), { code: 'REPORT_NOT_FOUND' });
   await db.doc('subscriptions/cst').update({ status: 'revoked' });
   await assert.rejects(store().recheck(lecturer, 'g1', 'sub_g1_f1'), { code: 'PLAN_ENDED' });
+});
+
+// ── the single paid check (billing/singleChecks.js) ──
+
+const freeWith = (status) => db.doc('groups/g1').update({ collegeId: null, paidCheck: { status, paymentId: 'pay-1' } });
+const paidStatus = async () => (await read('groups/g1')).paidCheck.status;
+
+test('check only: the report is kept, nothing is handed in, and it works once', async () => {
+  await freeWith('ready');
+  const { report } = await store().checkOnly(pema, 'g1', { type: 'file', id: 'f1' });
+  assert.equal(report.scores.aiUsageScore, 12);
+  assert.equal(calls[0].input.text, TEXT);
+  assert.equal((await read('groups/g1/aiChecks/pay-1')).checkedByName, 'Pema');
+  const g = await read('groups/g1');
+  assert.deepEqual([g.paidCheck.status, g.submission, g.submittedToLecturers], ['used', undefined, []]);
+  assert.equal((await db.collection('reports').get()).size + (await db.collection('submissions').get()).size, 0);
+  await assert.rejects(store().checkOnly(pema, 'g1', { type: 'file', id: 'f1' }), { code: 'NO_PAID_CHECK' });
+
+  // The group can still hand in, without a second analysis.
+  const handedIn = await submit();
+  assert.equal(calls.length, 1);
+  assert.match(handedIn.report.aiUnavailableMessage, /paid AI check is already used/);
+});
+
+test('handing in uses the paid check when no plan covers the group', async () => {
+  await freeWith('ready');
+  const { report } = await submit();
+  assert.deepEqual([report.aiEvaluation, calls.length, await paidStatus()], ['available', 1, 'used']);
+});
+
+test('a plan with checks left pays first, and the paid check stays', async () => {
+  await db.doc('groups/g1').update({ paidCheck: { status: 'ready', paymentId: 'pay-1' } });
+  await submit();
+  assert.equal(await paidStatus(), 'ready');
+  assert.equal((await read('usage/cst/months/2026-11')).checks, 1);
+});
+
+test('the paid check is not used up when the services fail', async () => {
+  await freeWith('ready');
+  answer = () => ({ report: { id: 'y', aiEvaluation: 'unavailable', scores: {}, feedback: {} } });
+  await assert.rejects(store().checkOnly(pema, 'g1', { type: 'file', id: 'f1' }), { code: 'ANALYSIS_UNAVAILABLE' });
+  answer = () => { throw new Error('service down'); };
+  await assert.rejects(store().checkOnly(pema, 'g1', { type: 'file', id: 'f1' }));
+  assert.equal(await paidStatus(), 'ready');
+});
+
+test('two members checking at once pay for one analysis; outsiders and unpaid workspaces get none', async () => {
+  await freeWith('ready');
+  const results = await Promise.allSettled([1, 2].map(() => store().checkOnly(pema, 'g1', { type: 'file', id: 'f1' })));
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.equal(calls.length, 1);
+  await assert.rejects(store().checkOnly({ uid: 'other', name: 'X' }, 'g1', { type: 'file', id: 'f1' }), { code: 'GROUP_NOT_FOUND' });
+  await freeWith('pending');
+  await assert.rejects(store().checkOnly(pema, 'g1', { type: 'file', id: 'f1' }), { code: 'NO_PAID_CHECK' });
+  await assert.rejects(submit(), { code: 'FREE_WORKSPACE' });
+});
+
+test('while the AI is switched off, nothing is called or counted and work still goes through', async () => {
+  process.env.FLAG_AI_CHECKS_AVAILABLE = 'false';
+  try {
+    await db.doc('groups/g1').update({ paidCheck: { status: 'ready', paymentId: 'pay-1' } });
+    await assert.rejects(store().checkOnly(pema, 'g1', { type: 'file', id: 'f1' }), { code: 'AI_OFF' });
+    const { report } = await submit();
+    assert.match(report.aiUnavailableMessage, /AI checking is not available right now/);
+    assert.deepEqual([calls.length, await paidStatus()], [0, 'ready']);
+    assert.equal((await read('usage/cst/months/2026-11')).checks, undefined);
+  } finally {
+    process.env.FLAG_AI_CHECKS_AVAILABLE = 'true';
+  }
 });

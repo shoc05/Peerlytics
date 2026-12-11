@@ -10,6 +10,7 @@ import { limitPerUser } from '../auth/limitPerUser.js';
 import { createMailer } from './mailer.js';
 import {
   appointBody,
+  checkPaymentBody,
   collegeBody,
   emailBody,
   extendBody,
@@ -179,6 +180,20 @@ export function createBillingRouter({ getClients = getAdmin, makeStore } = {}) {
   }));
 
   // ── college admin (own college only) ───────────────────────────────────────────────────
+  // A student pays for one AI check for their workspace (singleChecks.js).
+  const limitChecks = limitPerUser({ max: 10, windowMs: 60_000 });
+  router.get('/groups/:id/ai-check', requireAuth, requireRole('student'), withActor, wrap(async (req, res) => {
+    const groupId = id(req, res);
+    return groupId ? res.json(await req.store.checkInfo(req.actor, groupId)) : undefined;
+  }));
+
+  router.post('/groups/:id/ai-check/payment', requireAuth, requireRole('student'), limitChecks, withActor, wrap(async (req, res) => {
+    const groupId = id(req, res);
+    const body = groupId && parse(checkPaymentBody, req.body, res);
+    if (!body) return undefined;
+    return res.status(201).json(await req.store.buyCheck(req.actor, groupId, body));
+  }));
+
   router.get('/college/overview', collegeAdmin, wrap(async (req, res) => {
     res.json(await req.store.overview(req.user.collegeId));
   }));
