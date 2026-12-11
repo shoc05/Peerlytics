@@ -1,4 +1,4 @@
-// createApp with a stubbed database. Hugging Face and VWT are never reached: the provider
+// createApp with stubbed Firebase clients. Hugging Face and VWT are never reached: the provider
 // keys are unset, so both services answer { available: false } without a network call.
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
@@ -10,8 +10,6 @@ import client from 'prom-client';
 
 let server;
 let baseUrl;
-let dbUp = true;
-const fakeDb = { pool: {}, ping: async () => dbUp, close: async () => {} };
 const clients = {
   auth: fakeAuth({
     tokens: {
@@ -29,7 +27,6 @@ before(async () => {
   delete process.env.VWT_API_KEY;
   const app = createApp({
     config: loadConfig({}),
-    db: fakeDb,
     metrics: createMetrics({ registry: new client.Registry() }),
     getClients,
   });
@@ -61,34 +58,10 @@ async function call(method, path, body, { raw, token = 'student' } = {}) {
 }
 
 describe('GET /api/health', () => {
-  test('keeps the old fields and reports the database as up', async () => {
-    dbUp = true;
-    const res = await call('GET', '/api/health');
+  test('needs no token and keeps the old fields', async () => {
+    const res = await call('GET', '/api/health', undefined, { token: null });
     assert.equal(res.status, 200);
-    assert.deepEqual(res.body, { ok: true, status: 'ok', name: 'Peerlytics API', version: '1.0.0', db: 'up' });
-  });
-
-  test('still answers 200 when the database is down', async () => {
-    dbUp = false;
-    const res = await call('GET', '/api/health');
-    assert.equal(res.status, 200);
-    assert.equal(res.body.db, 'down');
-    dbUp = true;
-  });
-
-  test('leaves out db when no database is configured', async () => {
-    const app = createApp({
-      config: loadConfig({}),
-      db: { pool: null, ping: async () => false, close: async () => {} },
-      metrics: createMetrics({ registry: new client.Registry() }),
-    });
-    const s = await new Promise((resolve) => {
-      const srv = app.listen(0, () => resolve(srv));
-    });
-    const res = await fetch(`http://127.0.0.1:${s.address().port}/api/health`).then((r) => r.json());
-    await new Promise((resolve) => s.close(resolve));
-    assert.equal('db' in res, false);
-    assert.equal(res.ok, true);
+    assert.deepEqual(res.body, { ok: true, status: 'ok', name: 'Peerlytics API', version: '1.0.0' });
   });
 });
 
@@ -123,7 +96,6 @@ describe('sign-in on the analysis routes', () => {
   test('answers 503 when the Admin SDK is not configured', async () => {
     const app = createApp({
       config: loadConfig({}),
-      db: fakeDb,
       metrics: createMetrics({ registry: new client.Registry() }),
       getClients: () => null,
     });
@@ -141,7 +113,6 @@ describe('sign-in on the analysis routes', () => {
   test('requests with no token still count towards the rate limit', async () => {
     const app = createApp({
       config: loadConfig({}),
-      db: fakeDb,
       metrics: createMetrics({ registry: new client.Registry() }),
       getClients,
     });

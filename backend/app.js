@@ -1,5 +1,5 @@
 // The Express app, without listening or starting jobs, so tests can build it with their own
-// config and database. server.js wires it to the real environment.
+// config. server.js wires it to the real environment.
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -37,11 +37,10 @@ function rateLimit({ windowMs = 60_000, max = 20 } = {}) {
 
 /**
  * @param {{ config: ReturnType<import('./config/index.js').loadConfig>,
- *           db: ReturnType<import('./db/pool.js').createDb>,
  *           metrics?: ReturnType<typeof createMetrics>,
  *           getClients?: typeof getAdmin }} deps
  */
-export function createApp({ config, db, metrics = createMetrics(), getClients = getAdmin }) {
+export function createApp({ config, metrics = createMetrics(), getClients = getAdmin }) {
   const app = express();
 
   app.set('trust proxy', 1); // correct req.ip behind Render/hosting proxies (for rate limiting)
@@ -61,7 +60,7 @@ export function createApp({ config, db, metrics = createMetrics(), getClients = 
 
   app.use(express.json({ limit: '2mb' }));
 
-  app.use('/api', createHealthRouter({ db }));
+  app.use('/api', createHealthRouter());
 
   app.post('/api/check', validateBody(checkBody));
   app.use('/api/check', checkRouter);

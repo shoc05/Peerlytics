@@ -24,6 +24,7 @@ import cron from 'node-cron';
 import nodemailer from 'nodemailer';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { groupsDueSoon } from '../src/jobs/deadlines/queries.js';
 import { maskEmail, maskEmailsIn } from './maskEmail.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -34,9 +35,6 @@ const CRON_EXPR = process.env.REMINDER_CRON || '*/15 * * * *'; // every 15 min
 
 let db = null;
 let transporter = null;
-// In-memory guard so we don't re-email the same person for the same deadline on every tick.
-// Resets when the backend restarts (fine for a prototype; a deployed version would persist this).
-const sentLog = new Set(); // key: `${groupId}:${userId}:${deadlineMs}`
 
 function loadServiceAccount() {
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
@@ -111,11 +109,11 @@ export function startDeadlineReminders() {
   db = getFirestore();
 
   cron.schedule(CRON_EXPR, () => {
-    runReminderSweep().catch((err) => console.error('[reminders] sweep failed:', err.message));
+    runReminderSweep({ db }).catch((err) => console.error('[reminders] sweep failed:', err.message));
   });
   console.log(`✓ Deadline reminder emails ON (every "${CRON_EXPR}", window ${WINDOW_HOURS}h, offline > ${OFFLINE_SECONDS}s).`);
   // Run one sweep shortly after boot so it's not silent until the first cron tick.
-  setTimeout(() => runReminderSweep().catch(() => {}), 10_000);
+  setTimeout(() => runReminderSweep({ db }).catch(() => {}), 10_000);
 }
 
 function deadlineToMs(deadline) {
@@ -126,19 +124,16 @@ function deadlineToMs(deadline) {
   return Number.isFinite(t) ? t : null;
 }
 
-async function runReminderSweep() {
-  const now = Date.now();
-  const windowMs = WINDOW_HOURS * 3600_000;
-  const groupsSnap = await db.collection('groups').get();
-
-  for (const groupDoc of groupsSnap.docs) {
+/**
+ * One pass: email each offline student who hasn't submitted in a group due within the window.
+ * remindersSent/{group_student_deadline} is created before sending, so a restart or a second
+ * backend never emails the same person twice for one deadline.
+ */
+export async function runReminderSweep({ db, now = Date.now(), windowMs = WINDOW_HOURS * 3600_000, send = sendReminderEmail }) {
+  for (const groupDoc of await groupsDueSoon(db, now, windowMs)) {
     const g = groupDoc.data();
     const groupId = groupDoc.id;
-    // A lecturer's extension (step 4.6) replaces the original deadline.
-    const deadlineMs = deadlineToMs(g.extendedDeadline || g.deadline);
-    // Only groups with a deadline that is in the future but within the reminder window.
-    if (deadlineMs == null) continue;
-    if (deadlineMs <= now || deadlineMs - now > windowMs) continue;
+    const deadlineMs = deadlineToMs(g.deadlineAt);
 
     const memberIds = Array.isArray(g.memberIds) ? g.memberIds : [];
     const studentIds = memberIds.filter((id) => !(g.lecturerIds || []).includes(id));
@@ -147,7 +142,7 @@ async function runReminderSweep() {
     // Who is currently online (presence updated within OFFLINE_SECONDS)?
     const presenceSnap = await db.collection('groups').doc(groupId).collection('presence').get();
     const onlineIds = new Set();
-    presenceSnap.forEach((p) => {
+    presenceSnap.docs.forEach((p) => {
       const seen = deadlineToMs(p.data().lastSeen);
       if (seen && now - seen < OFFLINE_SECONDS * 1000) onlineIds.add(p.id);
     });
@@ -157,7 +152,7 @@ async function runReminderSweep() {
     const submittedIds = new Set();
     try {
       const subs = await db.collection('submissions').where('workspaceId', '==', groupId).get();
-      subs.forEach((s) => {
+      subs.docs.forEach((s) => {
         const d = s.data();
         if (d.submittedBy) submittedIds.add(d.submittedBy);
         if (d.userId) submittedIds.add(d.userId);
@@ -167,24 +162,28 @@ async function runReminderSweep() {
     for (const uid of studentIds) {
       if (onlineIds.has(uid)) continue; // online → the in-app reminder covers them
       if (submittedIds.has(uid)) continue; // already submitted → nothing to nudge
-      const key = `${groupId}:${uid}:${deadlineMs}`;
-      if (sentLog.has(key)) continue; // already emailed for this deadline
+      const sent = db.collection('remindersSent').doc(`${groupId}_${uid}_${deadlineMs}`);
+      if ((await sent.get()).exists) continue; // already emailed for this deadline
 
       const userSnap = await db.collection('users').doc(uid).get();
       const user = userSnap.exists ? userSnap.data() : null;
       const email = user?.email;
       if (!email) continue;
 
-      await sendReminderEmail({
-        to: email,
-        name: user.name || user.displayName || 'there',
-        workspaceName: g.name || 'your workspace',
-        deadlineMs,
-      }).then(() => {
-        sentLog.add(key);
+      try {
+        await sent.create({ groupId, uid, deadlineAt: new Date(deadlineMs), createdAt: new Date(now) });
+      } catch (err) {
+        if (err.code === 6) continue; // ALREADY_EXISTS: another backend is sending it
+        throw err;
+      }
+      try {
+        await send({ to: email, name: user.name || user.displayName || 'there', workspaceName: g.name || 'your workspace', deadlineMs });
         // Emails are masked so student addresses never land in server logs.
         console.log(`[reminders] emailed ${maskEmail(email)} for "${g.name}" (deadline ${new Date(deadlineMs).toISOString()})`);
-      }).catch((err) => console.error(`[reminders] send to ${maskEmail(email)} failed:`, maskEmailsIn(err.message)));
+      } catch (err) {
+        await sent.delete(); // try again on the next run
+        console.error(`[reminders] send to ${maskEmail(email)} failed:`, maskEmailsIn(err.message));
+      }
     }
   }
 }

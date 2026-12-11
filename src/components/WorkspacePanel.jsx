@@ -49,6 +49,7 @@ import { classifyPasteDelta, buildPasteRanges } from '../utils/pasteDetection';
 import { detectContentDifficulty } from '../utils/difficultyDetection';
 import { gradeSubmission, writingFromReport } from '../utils/behaviorGrade';
 import { logger } from '../utils/logger';
+import { deadlineStage } from '../deadlines/effectiveDeadline';
 import { useFlag } from '../flags/FlagsProvider';
 import { liveCollab, useCollab } from '../collab/useCollab';
 import { useDocumentTabs } from '../collab/useDocumentTabs';
@@ -254,7 +255,15 @@ export default function WorkspacePanel({
   const userName = currentUser?.name || 'You';
   const readOnly = currentUser?.role === 'lecturer';
   const isStudent = !readOnly;
-  const editingLocked = readOnly || locked;
+  const [deadlinePassed, setDeadlinePassed] = useState(() => deadlineStage(deadline) === 'closed');
+  useEffect(() => {
+    const check = () => setDeadlinePassed(deadlineStage(deadline) === 'closed');
+    check();
+    if (!deadline) return undefined;
+    const id = setInterval(check, 1000);
+    return () => clearInterval(id);
+  }, [deadline]);
+  const editingLocked = readOnly || locked || deadlinePassed;
 
   // Live editing (step 2.2): student members on an open document, when yjs_enabled is on.
   // Anything else, or a collab server that can't be reached, keeps the old Firestore sync.
@@ -494,8 +503,9 @@ export default function WorkspacePanel({
   // • At the 30-min mark, if the user is PRESENT → show a confirmation dialog with a
   //   countdown. They can "Submit now" or "Keep working" (dismiss). If AWAY → submit
   //   silently right away.
-  // • If they dismissed, they keep editing freely; at the ACTUAL deadline (msLeft ≤ 0)
-  //   it force-submits no matter what, so the work is never late.
+  // • If they dismissed, they keep editing; just before the deadline (FINAL_SUBMIT_MS) it
+  //   force-submits no matter what. After the deadline firestore.rules refuse every write and
+  //   the server submits the saved text (backend/src/jobs/deadlines).
   useEffect(() => {
     if (!deadline || !openFile || readOnly || autoSubmitFiredRef.current) return undefined;
     const warnedRef = { hour: false };
@@ -503,13 +513,13 @@ export default function WorkspacePanel({
       if (openFile.submitted || autoSubmitFiredRef.current) { clearInterval(id); return; }
       const msLeft = new Date(deadline) - Date.now();
 
-      // Hard deadline reached → force-submit regardless of dismissal/presence.
-      if (msLeft <= 0) {
+      const stage = deadlineStage(deadline);
+      if (stage !== 'open') {
         autoSubmitFiredRef.current = true;
         clearInterval(id);
         setAutoSubmitCountdown(null);
-        pushToast?.('Deadline reached — submitting now.');
-        handleCheckSubmit();
+        pushToast?.(stage === 'submit' ? 'The deadline is about to pass — submitting now.' : 'The deadline has passed. Your saved work is submitted automatically.');
+        if (stage === 'submit') handleCheckSubmit();
         return;
       }
 

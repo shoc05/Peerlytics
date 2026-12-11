@@ -21,7 +21,7 @@ before(async () => {
   });
   const g = db.collection('groups').doc('itest-g');
   // Zone-less datetime-local value, as group creation stores it: 21 Oct 00:00 in Thimphu.
-  await g.set({ name: 'Itest', deadline: '2026-10-21T00:00', memberIds: ['s1', 'l1'], lecturerIds: ['l1'], submittedToLecturers: [] });
+  await g.set({ name: 'Itest', deadline: '2026-10-21T00:00', deadlineAt: new Date(DEADLINE), locked: false, memberIds: ['s1', 'l1'], lecturerIds: ['l1'], submittedToLecturers: [] });
   await g.collection('files').doc('f1').set({ name: 'Report', type: 'document', submitted: false });
   await db.collection('documents').doc('f1').set({ fileId: 'f1', groupId: 'itest-g', text: TEXT, html: `<p>${TEXT}</p>` });
   await g.collection('pasteEvents').add({ fileId: 'f1', userId: 's1', changeType: 'paste', contentSnippet: 'hydropower', timestamp: 1 });
@@ -60,7 +60,7 @@ test('sweeps, submits and locks with the real Admin SDK; a second sweep does not
 
 test('a failed run is recorded with a dotted-path update and retried', async () => {
   const g = db.collection('groups').doc('itest-fail');
-  await g.set({ name: 'Fail', deadline: new Date(DEADLINE).toISOString(), lecturerIds: [] });
+  await g.set({ name: 'Fail', deadline: new Date(DEADLINE).toISOString(), deadlineAt: new Date(DEADLINE), locked: false, lecturerIds: [] });
   await g.collection('files').doc('f2').set({ name: 'Doc', type: 'document', submitted: false });
   await db.collection('documents').doc('f2').set({ fileId: 'f2', groupId: 'itest-fail', text: TEXT });
 
@@ -78,7 +78,7 @@ test('a failed run is recorded with a dotted-path update and retried', async () 
   const failed = (await g.get()).data();
   assert.equal(failed.autoSubmit.status, 'failed');
   assert.equal(failed.autoSubmit.attempts, 1);
-  assert.equal(failed.locked, undefined);
+  assert.equal(failed.locked, false);
 
   await runDeadlineSweep({ db, analyze: async () => ({ report: { id: 'x' } }), nowMs: DEADLINE + 60_000 });
   const done = (await g.get()).data();

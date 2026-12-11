@@ -2,7 +2,6 @@
 // saveFullSubmission + notifyLecturersSubmission write (src/firebase/firestoreService.js).
 // Document ids are fixed per file, so a retry after a crash overwrites instead of duplicating.
 import { detectContentDifficulty } from '../../../../src/utils/difficultyDetection.js';
-import { buildAuthorMetrics, countWords } from './postgres.js';
 
 export const AUTO_SUBMITTER = 'deadline';
 export const AUTO_SUBMITTER_NAME = 'Deadline auto-submit';
@@ -46,28 +45,6 @@ async function readContent(db, file) {
   const stored = contentSnap.exists ? contentSnap.data() : {};
   const html = stored.html || file.contentHtml || '';
   return { html, text: stored.text || file.content || stripHtml(html) };
-}
-
-/**
- * What the PostgreSQL `submissions` row records for a group after its files were submitted:
- * the latest submitted file, its word count and every member's counts (never text).
- * Null when nothing was submitted, for example a group whose only file was empty.
- */
-export async function describeSubmission({ db, groupId, memberIds }) {
-  const groupRef = db.collection('groups').doc(groupId);
-  const files = docsOf(await groupRef.collection('files').where('submitted', '==', true).get());
-  if (!files.length) return null;
-  const file = files.sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')) || a.id.localeCompare(b.id))[0];
-  const [{ text }, analyticsSnap, pasteSnap] = await Promise.all([
-    readContent(db, file),
-    db.collection('analytics').doc(groupId).collection('members').get(),
-    groupRef.collection('pasteEvents').get(),
-  ]);
-  return {
-    wordCount: countWords(text),
-    authorMetrics: buildAuthorMetrics(memberIds, docsOf(analyticsSnap), docsOf(pasteSnap)),
-    documentRef: `groups/${groupId}/files/${file.id}`,
-  };
 }
 
 /**

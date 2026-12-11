@@ -11,6 +11,10 @@ function setPath(obj, dotted, value) {
   cur[keys.at(-1)] = value;
 }
 
+// Dates and Firestore Timestamps compare as milliseconds.
+const ms = (v) => (typeof v?.toMillis === 'function' ? v.toMillis() : v instanceof Date ? v.getTime() : v);
+const OPS = { '==': (a, b) => a === b, '<=': (a, b) => a != null && a <= b, '>': (a, b) => a != null && a > b };
+
 export function fakeFirestore(seed = {}) {
   const store = new Map(); // 'groups/g1/files/f1' -> data
   for (const [path, data] of Object.entries(seed)) store.set(path, structuredClone(data));
@@ -34,6 +38,13 @@ export function fakeFirestore(seed = {}) {
       const prev = opts?.merge ? store.get(path) || {} : {};
       store.set(path, { ...prev, ...structuredClone(data) });
     },
+    async create(data) {
+      if (store.has(path)) throw Object.assign(new Error(`Already exists: ${path}`), { code: 6 });
+      store.set(path, structuredClone(data));
+    },
+    async delete() {
+      store.delete(path);
+    },
     async update(data) {
       if (!store.has(path)) throw Object.assign(new Error(`No document to update: ${path}`), { code: 5 });
       const next = structuredClone(store.get(path));
@@ -45,7 +56,7 @@ export function fakeFirestore(seed = {}) {
   const isDirectChild = (path, col) =>
     path.startsWith(`${col}/`) && !path.slice(col.length + 1).includes('/');
 
-  const collectionRef = (col, filters = []) => ({
+  const collectionRef = (col, filters = [], order = null) => ({
     // doc() with no id gets a fresh one, like the Admin SDK.
     doc: (id) => docRef(`${col}/${id ?? `auto${(autoId += 1)}`}`),
     async add(data) {
@@ -55,13 +66,15 @@ export function fakeFirestore(seed = {}) {
       return ref;
     },
     where: (field, op, value) => {
-      if (op !== '==') throw new Error(`fakeFirestore supports only ==, got ${op}`);
-      return collectionRef(col, [...filters, [field, value]]);
+      if (!OPS[op]) throw new Error(`fakeFirestore supports only ${Object.keys(OPS).join(' ')}, got ${op}`);
+      return collectionRef(col, [...filters, [field, op, value]], order);
     },
+    orderBy: (field) => collectionRef(col, filters, field),
     async get() {
       const docs = [...store.keys()]
         .filter((p) => isDirectChild(p, col))
-        .filter((p) => filters.every(([f, v]) => store.get(p)[f] === v))
+        .filter((p) => filters.every(([f, op, v]) => OPS[op](ms(store.get(p)[f]), ms(v))))
+        .sort((a, b) => (order ? ms(store.get(a)[order]) - ms(store.get(b)[order]) : 0))
         .map(snapshot);
       return { docs, size: docs.length };
     },

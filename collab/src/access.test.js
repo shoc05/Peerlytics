@@ -19,6 +19,12 @@ test('a student member writes', () => {
   assert.deepEqual(decideAccess({ uid: 'stu', role: null, group, file }), { allow: true, readOnly: false });
 });
 
+test('the deadline makes a document read-only, with or without the lock', () => {
+  const at = (ms) => ({ ...group, deadlineAt: { toMillis: () => ms } });
+  assert.equal(decideAccess({ uid: 'stu', role: 'student', group: at(1000), file, now: 999 }).readOnly, false);
+  assert.equal(decideAccess({ uid: 'stu', role: 'student', group: at(1000), file, now: 1000 }).readOnly, true);
+});
+
 test('a submitted file or a locked workspace is read-only for students', () => {
   assert.deepEqual(decideAccess({ uid: 'stu', role: 'student', group, file: { submitted: true } }), { allow: true, readOnly: true });
   assert.deepEqual(decideAccess({ uid: 'stu', role: 'student', group: { ...group, locked: true }, file }), { allow: true, readOnly: true });

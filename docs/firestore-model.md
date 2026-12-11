@@ -24,6 +24,7 @@ Firestore is the only database of Peerlytics. PostgreSQL was removed on purpose,
 | `groups/{id}/files`, `folders`, `versions`, `pasteEvents`, `activity`, `notifications`, `presence`, `feedback` | Used | workspace content and tracking | members, see `firestore.rules` |
 | `groups/{id}/grades/{uid}` | Used | the current grade per student | lecturer, after submission |
 | `groups/{id}/overrides` | Used | who changed a grade, when and why. **Write-once** | lecturer, after submission |
+| `remindersSent/{group_student_deadline}` | Used | which reminder emails were sent, so nobody gets one twice | backend |
 | `documents/{fileId}` | Used | document text | student members |
 | `collabDocs/{name}` | Used | live-editing state | collab server |
 | `submissions`, `reports`, `analytics/{groupId}/members` | Used | submitted work, its report (create-once) and activity totals | students; the deadline job |
@@ -40,7 +41,7 @@ Firestore is the only database of Peerlytics. PostgreSQL was removed on purpose,
 - `firestore.rules` stops student writes when `deadlineAt` passes, whether or not the job has run.
 - The deadline job asks for `locked == false` and `deadlineAt <= now`. There is no lower limit on the time, so deadlines missed while the server slept are found on the next run. Reminders use the same query for the next few hours.
 - For a module group only the backend writes `deadline` and `deadlineAt`. For a standalone workspace the browser writes them together, and members can't move them once the deadline has passed or been extended.
-- Groups made before `deadlineAt` existed are filled in once by the backend. Until then only `locked` protects them.
+- A group saved by an older version of the app has no `deadlineAt`. Saving its deadline again adds it; until then only `locked` protects it, and the job does not find it.
 
 ## Classes and modules
 

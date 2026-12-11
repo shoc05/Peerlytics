@@ -22,14 +22,6 @@ const schema = z.object({
   PORT: z.preprocess(emptyAsUndefined, z.coerce.number().int().min(1).max(65535).default(5000)),
   // Unset keeps today's behaviour (reflect any origin). Step 1.4 (Tshewang) makes it required.
   CORS_ORIGIN: optionalString,
-  DATABASE_URL: z.preprocess(
-    emptyAsUndefined,
-    z
-      .string()
-      .regex(/^postgres(ql)?:\/\//, 'DATABASE_URL must start with postgres:// or postgresql://')
-      .optional()
-  ),
-  DATABASE_POOL_MAX: z.preprocess(emptyAsUndefined, z.coerce.number().int().min(1).max(100).default(10)),
   // "false" keeps the reminder emails and the deadline lock off in this process. Production
   // blue/green runs two backends at once; only the live colour runs the jobs.
   RUN_JOBS: z.preprocess(emptyAsUndefined, z.enum(['true', 'false']).default('true')),
@@ -50,8 +42,6 @@ export function loadConfig(env = process.env) {
     env: e.NODE_ENV,
     port: e.PORT,
     corsOrigin: e.CORS_ORIGIN ?? true,
-    databaseUrl: e.DATABASE_URL ?? null,
-    databasePoolMax: e.DATABASE_POOL_MAX,
     runJobs: e.RUN_JOBS === 'true',
   });
 }
