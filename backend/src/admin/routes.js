@@ -37,19 +37,22 @@ export const licenceBody = z
     path: ['endsOn'],
   });
 
-const collegeIdParam = z.string().uuid();
+// Firestore ids: colleges added from the billing screens have automatic ones, not UUIDs.
+const collegeIdParam = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const wrap = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 
-export function createAdminRouter({ db, getClients = getAdmin, isEnabled = getFlag, store } = {}) {
+export function createAdminRouter({ getClients = getAdmin, isEnabled = getFlag, store } = {}) {
   const router = express.Router();
   const requireAuth = createRequireAuth(() => getClients()?.auth ?? null);
-  const admin = store ?? (db?.pool ? createAdminStore(db.pool) : null);
+  let admin = store ?? null;
 
   const gate = [
     requireAuth,
     requireRole('superAdmin'),
     wrap(async (_req, res, next) => {
       if (!(await isEnabled('licensing_enabled'))) return sendError(res, 404, 'FEATURE_DISABLED');
+      const firestore = getClients()?.db;
+      if (!admin && firestore) admin = createAdminStore(firestore);
       if (!admin) return sendError(res, 503, 'DATABASE_UNAVAILABLE');
       return next();
     }),

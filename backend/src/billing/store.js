@@ -311,15 +311,19 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
     // ── super admin: colleges and users ────────────────────────────────────────────────────
 
     async createCollege({ name, emailDomain }, actor) {
-      const taken = await col('colleges').where('emailDomain', '==', emailDomain).limit(1).get();
-      if (!taken.empty) fail(409, 'DOMAIN_TAKEN');
       const ref = col('colleges').doc();
-      const batch = db.batch();
-      batch.set(ref, { name, emailDomain, adminUids: [], createdAt: FieldValue.serverTimestamp(), createdBy: actor.uid });
-      // Public lookup by domain: sign-up shows "Your college: …" and lecturers join it (auth/collegeLink.js).
-      batch.set(col('collegeDomains').doc(emailDomain), { collegeId: ref.id, name });
-      batch.set(auditRef(), auditEntry(actor, 'College added', { target: `${name} · @${emailDomain}`, details: { collegeId: ref.id } }));
-      await batch.commit();
+      const domainRef = col('collegeDomains').doc(emailDomain);
+      await db.runTransaction(async (tx) => {
+        const [domain, taken] = await Promise.all([
+          tx.get(domainRef),
+          tx.get(col('colleges').where('emailDomain', '==', emailDomain).limit(1)),
+        ]);
+        if (domain.exists || !taken.empty) fail(409, 'DOMAIN_TAKEN');
+        tx.create(ref, { name, emailDomain, adminUids: [], createdAt: FieldValue.serverTimestamp(), createdBy: actor.uid });
+        // Public lookup by domain: sign-up shows "Your college: …" and lecturers join it (auth/collegeLink.js).
+        tx.create(domainRef, { collegeId: ref.id, name });
+        tx.create(auditRef(), auditEntry(actor, 'College added', { target: `${name} · @${emailDomain}`, details: { collegeId: ref.id } }));
+      });
       return { id: ref.id };
     },
 

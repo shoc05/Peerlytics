@@ -5,7 +5,6 @@ Firestore is the only database of Peerlytics. PostgreSQL was removed on purpose,
 **Status** below means:
 
 - **Used:** the app reads or writes it now.
-- **Moving:** the rules and shape are agreed here, and the backend code moves to it in the Firebase-only change.
 - **Planned:** documented only. No code or screen uses it.
 
 ## Conventions
@@ -49,27 +48,27 @@ No client reads these directly. Everything goes through `/api`.
 
 | Collection | Status | Holds |
 |---|---|---|
-| `classes/{id}` | Moving | `name`, `collegeId`, `ownerId`, `joinCode`, `lecturerCode`, `joinEnabled`, `lecturerIds`, `lecturerNames`, `studentCount`, `createdAt` |
-| `classes/{id}/members/{uid}` | Moving | `name`, `email`, `role`, `joinedAt` |
-| `courses/{id}` | Moving | a module: `classId`, `className`, `code`, `title`, `description`, `ownerId`, `lecturerIds`, `lecturerName`, `createdAt` |
-| `courses/{id}/announcements/{id}` | Moving | `body`, `authorId`, `authorName`, `createdAt` |
-| `assignments/{id}` | Moving | `courseId`, `courseCode`, `classId`, `title`, `brief`, `deadline`, `rubric`, `createdBy` |
+| `classes/{id}` | Used | `name`, `collegeId`, `ownerId`, `joinCode`, `lecturerCode`, `joinEnabled`, `lecturerIds`, `lecturers` (uid and name), `studentCount`, `createdAt` |
+| `classes/{id}/members/{uid}` | Used | `name`, `email`, `role`, `joinedAt` |
+| `courses/{id}` | Used | a module: `classId`, `className`, `code`, `title`, `description`, `ownerId`, `lecturerIds`, `lecturerName`, `createdAt` |
+| `courses/{id}/announcements/{id}` | Used | `body`, `authorId`, `authorName`, `createdAt` |
+| `assignments/{id}` | Used | `courseId`, `courseCode`, `classId`, `title`, `brief`, `deadline`, `rubric`, `createdBy` |
 
 | "Taken" record | Status | Makes sure that |
 |---|---|---|
-| `classNames/{scope and name}` | Moving | a college has one 1IT (without a college, a lecturer has one) |
-| `joinCodes/{code}` | Moving | a code opens one class, for students or for lecturers |
-| `studentClasses/{uid}` | Moving | a student is in one class |
-| `assignments/{id}/members/{uid}` | Moving | a student is in one group per assignment |
-| `assignments/{id}/groupNames/{name}` | Moving | group names differ within an assignment |
+| `classNames/{scope and name}` | Used | a college has one 1IT (without a college, a lecturer has one) |
+| `joinCodes/{code}` | Used | a code opens one class, for students or for lecturers |
+| `studentClasses/{uid}` | Used | a student is in one class |
+| `assignments/{id}/members/{uid}` | Used | a student is in one group per assignment |
+| `assignments/{id}/groupNames/{name}` | Used | group names differ within an assignment |
 
 ## Colleges and billing
 
 | Collection | Status | Holds | Read by |
 |---|---|---|---|
-| `colleges/{id}` | Used; `slug` and `currentLicence` moving | `name`, `emailDomain`, `adminUids` | super admin, that college's admin |
-| `colleges/{id}/licences/{id}` | Moving | `plan`, `seats`, `monthlyAiBudgetUsd`, `startsOn`, `endsOn`. Setting a licence adds one | super admin, that college's admin |
-| `collegeSlugs/{slug}` | Moving | which college has the slug | backend |
+| `colleges/{id}` | Used | `name`, `emailDomain`, `slug`, `currentLicence`, `adminUids` | super admin, that college's admin |
+| `colleges/{id}/licences/{id}` | Used | `plan`, `seats`, `monthlyAiBudgetUsd`, `startsOn`, `endsOn`. Setting a licence adds one | super admin, that college's admin |
+| `collegeSlugs/{slug}` | Used | which college has the slug | backend |
 | `collegeDomains/{domain}` | Used | which college an email domain belongs to | anyone, one at a time |
 | `colleges/{id}/seats/{uid}`, `invites/{email}` | Used | lecturer seats (given in a transaction) and invites | super admin, that college's admin |
 | `plans`, `subscriptions/{collegeId}`, `payments`, `paymentSettings` | Used | plans and manual payments | see `firestore.rules` |
@@ -81,10 +80,10 @@ No client reads these directly. Everything goes through `/api`.
 | Table | Firestore | Status |
 |---|---|---|
 | `users` | `users/{uid}` | Used |
-| `colleges`, `college_domains`, `licences` | `colleges`, `collegeDomains`, `colleges/{id}/licences` | Used; licences moving |
-| `classes`, `class_members` | `classes`, `classes/{id}/members` | Moving |
-| `courses`, `announcements`, `assignments` | the same names; announcements under their course | Moving |
-| `enrolments` | no separate collection: students through `classes/{id}/members`, lecturers through `courses.lecturerIds` | Moving |
+| `colleges`, `college_domains`, `licences` | `colleges`, `collegeDomains`, `colleges/{id}/licences` | Used |
+| `classes`, `class_members` | `classes`, `classes/{id}/members` | Used |
+| `courses`, `announcements`, `assignments` | the same names; announcements under their course | Used |
+| `enrolments` | no separate collection: students through `classes/{id}/members`, lecturers through `courses.lecturerIds` | Used |
 | `workspaces`, `workspace_members` | `groups/{id}` and the "taken" records above | Used |
 | `group_extensions` | `extension` on the group, with each change in `auditLog` | Used |
 | `submissions`, `grades`, `overrides` | `submissions`, `groups/{id}/grades`, `groups/{id}/overrides` | Used |

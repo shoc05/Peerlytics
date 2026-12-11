@@ -165,6 +165,16 @@ describe('college admin', () => {
     await store.assignSeat('cst', 'le-3', actor);
   });
 
+  test('two admins giving the last seat at once fill it once', async () => {
+    await store.grant({ collegeId: 'cst', planId: 'college20', days: 30, reason: 'Pilot' }, actor);
+    for (const [uid, name] of [['le-1', 'one'], ['le-2', 'two'], ['le-3', 'three']]) await lecturer(uid, `${name}@cst.edu.bt`);
+    await store.assignSeat('cst', 'le-1', actor);
+    const results = await Promise.allSettled([store.assignSeat('cst', 'le-2', actor), store.assignSeat('cst', 'le-3', actor)]);
+    assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+    assert.equal(results.find((r) => r.status === 'rejected').reason.code, 'NO_FREE_SEATS');
+    assert.equal((await db.collection('colleges/cst/seats').get()).size, 2);
+  });
+
   test('a lecturer from another college cannot get a seat', async () => {
     await store.grant({ collegeId: 'cst', planId: 'college20', days: 30, reason: 'Pilot' }, actor);
     await lecturer('le-9', 'nine@other.edu.bt');
@@ -230,6 +240,14 @@ describe('users', () => {
     // The public lookup by domain used by sign-up and the lecturer college link.
     const lookup = await db.collection('collegeDomains').doc('sherubtse.edu.bt').get();
     assert.deepEqual(lookup.data(), { collegeId: id, name: 'Sherubtse College' });
+  });
+
+  test('two admins adding the same domain at once make one college', async () => {
+    const add = (name) => store.createCollege({ name, emailDomain: 'race.edu.bt' }, actor);
+    const results = await Promise.allSettled([add('One'), add('Two')]);
+    assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+    assert.equal(results.find((r) => r.status === 'rejected').reason.code, 'DOMAIN_TAKEN');
+    assert.equal((await db.collection('colleges').where('emailDomain', '==', 'race.edu.bt').get()).size, 1);
   });
 
   test('settings save and record which fields changed', async () => {

@@ -84,6 +84,7 @@ export function fakeFirestore(seed = {}) {
       const writes = [];
       const tx = {
         get: (ref) => ref.get(),
+        getAll: (...refs) => Promise.all(refs.map((ref) => ref.get())),
         update: (ref, data) => writes.push(() => ref.update(data)),
         set: (ref, data, opts) => writes.push(() => ref.set(data, opts)),
       };

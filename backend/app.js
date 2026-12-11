@@ -15,7 +15,6 @@ import { createRequireAuth, requireRole } from './src/auth/middleware.js';
 import { ROLES } from './src/auth/roles.js';
 import { createAuthRouter } from './src/auth/routes.js';
 import { createCourseRouter } from './src/courses/routes.js';
-import { createCourseStore } from './src/courses/store.js';
 import { createExtensionRouter } from './src/jobs/deadlines/extensions.js';
 import { createMetrics } from './src/metrics/index.js';
 
@@ -69,10 +68,9 @@ export function createApp({ config, db, metrics = createMetrics(), getClients = 
   app.post('/api/analyze', validateBody(analyzeBody));
   app.use('/api/analyze', analyzeRouter);
   app.use('/api', createAuthRouter({ getClients }));
-  const courseStore = db?.pool ? createCourseStore(db.pool) : null;
-  app.use('/api', createExtensionRouter({ getClients, recordExtension: courseStore?.recordExtension }));
-  app.use('/api', createCourseRouter({ db, getClients, store: courseStore ?? undefined }));
-  app.use('/api', createAdminRouter({ db, getClients }));
+  app.use('/api', createExtensionRouter({ getClients }));
+  app.use('/api', createCourseRouter({ getClients }));
+  app.use('/api', createAdminRouter({ getClients }));
   app.use('/api', createBillingRouter({ getClients }));
 
   app.use((err, _req, res, _next) => {

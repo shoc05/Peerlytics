@@ -2,11 +2,13 @@
 // class shown on a student's profile, and the grades lecturers save.
 import { FieldValue } from 'firebase-admin/firestore';
 
-/** Create the live workspace, the same shape the app's own createProjectGroup makes. */
-export async function publishWorkspace(db, group, creator) {
-  const profiles = await Promise.all(group.members.map((m) => db.collection('users').doc(m.uid).get()));
-  const batch = db.batch();
-  batch.set(db.collection('groups').doc(group.id), {
+/**
+ * Create the live workspace inside the caller's transaction, the same shape the app's own
+ * createProjectGroup makes.
+ */
+export async function publishWorkspace(tx, db, group, creator) {
+  const profiles = await tx.getAll(...group.members.map((m) => db.collection('users').doc(m.uid)));
+  tx.set(db.collection('groups').doc(group.id), {
     id: group.id,
     name: group.name,
     createdDate: new Date().toISOString(),
@@ -24,7 +26,7 @@ export async function publishWorkspace(db, group, creator) {
     className: group.className,
   });
   group.members.forEach((m, i) => {
-    batch.set(db.collection('analytics').doc(group.id).collection('members').doc(m.uid), {
+    tx.set(db.collection('analytics').doc(group.id).collection('members').doc(m.uid), {
       uid: m.uid,
       name: m.name,
       role: 'student',
@@ -36,9 +38,9 @@ export async function publishWorkspace(db, group, creator) {
       heatmap: [0, 0, 0, 0, 0, 0, 0],
     });
     const user = db.collection('users').doc(m.uid);
-    if (profiles[i].exists && !profiles[i].get('groupId')) batch.set(user, { groupId: group.id }, { merge: true });
+    if (profiles[i].exists && !profiles[i].get('groupId')) tx.set(user, { groupId: group.id }, { merge: true });
     if (m.uid !== creator.uid) {
-      batch.set(user.collection('notifications').doc(), {
+      tx.set(user.collection('notifications').doc(), {
         type: 'invite',
         message: `${creator.name} added you to "${group.name}" for ${group.courseCode}: ${group.assignmentTitle}`,
         groupId: group.id,
@@ -51,13 +53,6 @@ export async function publishWorkspace(db, group, creator) {
       });
     }
   });
-  await batch.commit();
-}
-
-/** The ids whose live workspace no longer exists (a member deleted it). */
-export async function missingWorkspaces(db, ids) {
-  const snaps = await Promise.all(ids.map((id) => db.collection('groups').doc(id).get()));
-  return ids.filter((_, i) => !snaps[i].exists);
 }
 
 /** One row per member and group: the grade a lecturer saved, or null. Students get only their own. */

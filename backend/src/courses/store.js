@@ -1,7 +1,12 @@
-// Classes, modules (the courses table), announcements, assignments and group rows in PostgreSQL.
-// Access is checked here, inside the queries, so no route can forget it:
+// Classes, modules (courses), announcements, assignments and the "taken" records in Firestore
+// (docs/firestore-model.md). Clients can't read any of these, so access is checked here:
 //   - a student reaches the modules of their one class;
 //   - a lecturer reaches the classes they joined, and only the modules they teach.
+// Anything that must be unique is a document whose id is the thing being taken, read and written
+// in the same transaction, so two requests can't both get it.
+import { randomUUID } from 'node:crypto';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
+import { toMillis } from '../../../src/utils/billing.js';
 import { newCode } from './schemas.js';
 
 export class CourseError extends Error {
@@ -12,363 +17,365 @@ export class CourseError extends Error {
   }
 }
 
-const UNIQUE_VIOLATION = '23505';
-const LECTURERS_OF_CLASS = `ARRAY(SELECT u.display_name FROM class_members m JOIN users u ON u.id = m.user_id
-  WHERE m.class_id = c.id AND m.class_role = 'lecturer' ORDER BY m.joined_at, u.display_name)`;
-const LECTURERS_OF_COURSE = `(SELECT string_agg(u.display_name, ', ' ORDER BY e.joined_at, u.display_name)
-  FROM enrolments e JOIN users u ON u.id = e.user_id WHERE e.course_id = co.id AND e.course_role = 'lecturer')`;
-// $1 is the user. Students come through their class, lecturers through the module.
-const CAN_SEE_COURSE = `(EXISTS (SELECT 1 FROM class_members m WHERE m.class_id = co.class_id AND m.user_id = $1 AND m.class_role = 'student')
-  OR EXISTS (SELECT 1 FROM enrolments e WHERE e.course_id = co.id AND e.user_id = $1 AND e.course_role = 'lecturer'))`;
+const fail = (status, code) => {
+  throw new CourseError(status, code);
+};
+const iso = (value) => new Date(toMillis(value)).toISOString();
+const byName = (a, b) => a.name.localeCompare(b.name);
+const CODE = /^[A-HJKMNP-Z2-9]{8}$/;
+// One 1IT per college; without a college, one per lecturer.
+const classNameKey = (collegeId, ownerId, name) => `${collegeId ? `c:${collegeId}` : `u:${ownerId}`}|${name}`;
+// A group name may hold any character, a document id may not.
+const groupNameKey = (name) => `n:${encodeURIComponent(name)}`;
+const displayName = ({ name, email }) => String(name || email?.split('@')[0] || 'User').trim().slice(0, 100) || 'User';
 
-const assignmentRow = (a) => ({
-  id: a.id,
-  title: a.title,
-  brief: a.brief,
-  deadline: a.deadline.toISOString(),
-  rubric: { time: Number(a.weight_time), edits: Number(a.weight_edits), writing: Number(a.weight_writing), tasks: Number(a.weight_tasks) },
-});
+const assignmentView = (snap) => {
+  const a = snap.data();
+  return { id: snap.id, title: a.title, brief: a.brief, deadline: iso(a.deadline), rubric: a.rubric };
+};
 
-export function createCourseStore(pool) {
-  async function inTransaction(work) {
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      const result = await work(client);
-      await client.query('COMMIT');
-      return result;
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => {});
-      throw err;
-    } finally {
-      client.release();
-    }
-  }
+/** @param {FirebaseFirestore.Firestore} db */
+export function createCourseStore(db, { now = Date.now } = {}) {
+  const col = (name) => db.collection(name);
+  const classRef = (id) => col('classes').doc(id);
+  const courseRef = (id) => col('courses').doc(id);
+  const assignmentRef = (id) => col('assignments').doc(id);
+  const classOfStudent = (uid) => col('studentClasses').doc(uid);
 
-  /** The user's row, made on first use. Firebase is the source; this is a copy for joins. */
-  async function saveUser(client, { uid, email, name, role }) {
-    const display = String(name || email?.split('@')[0] || 'User').trim().slice(0, 100) || 'User';
-    // An address belongs to one live account; an older row with it is a deleted account.
-    if (email) await client.query('UPDATE users SET email = NULL WHERE lower(email) = lower($1) AND id <> $2', [email, uid]);
-    await client.query(
-      `INSERT INTO users (id, email, display_name, role) VALUES ($1, $2, $3, $4)
-       ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, display_name = EXCLUDED.display_name, role = EXCLUDED.role, updated_at = now()`,
-      [uid, email ?? null, display, role]
-    );
-  }
+  const classView = (id, c, uid) => ({
+    id,
+    name: c.name,
+    lecturerNames: c.lecturers.map((l) => l.name),
+    studentCount: c.studentCount,
+    // Only lecturers of the class get its codes.
+    ...(c.lecturerIds.includes(uid)
+      ? { joinCode: c.joinCode, lecturerCode: c.lecturerCode, joinEnabled: c.joinEnabled, isOwner: c.ownerId === uid }
+      : {}),
+  });
+
+  const memberDoc = (user, role) => ({ name: displayName(user), email: user.email ?? null, role, joinedAt: FieldValue.serverTimestamp() });
 
   /** The class, when `uid` is a lecturer in it (404 otherwise, so ids can't be probed). */
-  async function teachingClass(client, classId, uid, lock = '') {
-    const { rows } = await client.query(
-      `SELECT c.* FROM classes c WHERE c.id = $1
-         AND EXISTS (SELECT 1 FROM class_members m WHERE m.class_id = c.id AND m.user_id = $2 AND m.class_role = 'lecturer') ${lock}`,
-      [classId, uid]
-    );
-    if (!rows[0]) throw new CourseError(404, 'CLASS_NOT_FOUND');
-    return rows[0];
+  async function teachingClass(reader, classId, uid) {
+    const snap = await reader.get(classRef(classId));
+    if (!snap.exists || !snap.get('lecturerIds').includes(uid)) fail(404, 'CLASS_NOT_FOUND');
+    return snap.data();
   }
 
-  async function teachingCourse(client, courseId, uid) {
-    const { rows } = await client.query(
-      `SELECT co.id FROM courses co JOIN enrolments e ON e.course_id = co.id
-        WHERE co.id = $1 AND e.user_id = $2 AND e.course_role = 'lecturer'`,
-      [courseId, uid]
-    );
-    if (!rows[0]) throw new CourseError(404, 'COURSE_NOT_FOUND');
+  async function teachingCourse(reader, courseId, uid) {
+    const snap = await reader.get(courseRef(courseId));
+    if (!snap.exists || !snap.get('lecturerIds').includes(uid)) fail(404, 'COURSE_NOT_FOUND');
+    return snap.data();
   }
 
-  async function listClasses(client, uid, classId = null) {
-    const { rows } = await client.query(
-      `SELECT c.*, me.class_role, ${LECTURERS_OF_CLASS} AS lecturers,
-              (SELECT count(*)::int FROM class_members s WHERE s.class_id = c.id AND s.class_role = 'student') AS students
-         FROM classes c JOIN class_members me ON me.class_id = c.id AND me.user_id = $1
-        WHERE $2::uuid IS NULL OR c.id = $2
-        ORDER BY c.name, c.created_at`,
-      [uid, classId]
-    );
-    return rows.map((c) => ({
-      id: c.id,
-      name: c.name,
-      lecturerNames: c.lecturers,
-      studentCount: c.students,
-      // Only lecturers of the class get its codes.
-      ...(c.class_role === 'lecturer'
-        ? { joinCode: c.join_code, lecturerCode: c.lecturer_code, joinEnabled: c.join_enabled, isOwner: c.owner_id === uid }
-        : {}),
-    }));
+  async function canSeeCourse(reader, course, uid) {
+    if (course.lecturerIds.includes(uid)) return true;
+    const mine = await reader.get(classOfStudent(uid));
+    return mine.exists && mine.get('classId') === course.classId;
   }
 
-  async function listCourses(client, uid, courseId = null) {
-    const { rows } = await client.query(
-      `SELECT co.id, co.code, co.title, co.description, co.class_id, c.name AS class_name, ${LECTURERS_OF_COURSE} AS lecturer_name,
-              next.title AS next_title, next.deadline AS next_deadline
-         FROM courses co JOIN classes c ON c.id = co.class_id
-         LEFT JOIN LATERAL (SELECT a.title, a.deadline FROM assignments a WHERE a.course_id = co.id AND a.deadline > now()
-                             ORDER BY a.deadline LIMIT 1) next ON true
-        WHERE co.archived_at IS NULL AND ${CAN_SEE_COURSE} AND ($2::uuid IS NULL OR co.id = $2)
-        ORDER BY c.name, co.code, co.title`,
-      [uid, courseId]
-    );
-    return rows.map((r) => ({
-      id: r.id,
-      code: r.code,
-      title: r.title,
-      description: r.description ?? '',
-      classId: r.class_id,
-      className: r.class_name,
-      lecturerName: r.lecturer_name ?? '',
-      nextAssignment: r.next_deadline ? { title: r.next_title, deadline: r.next_deadline.toISOString() } : null,
-    }));
+  const direct = { get: (ref) => ref.get() };
+
+  async function courseView(id, c) {
+    const next = await col('assignments')
+      .where('courseId', '==', id)
+      .where('deadline', '>', Timestamp.fromMillis(now()))
+      .orderBy('deadline')
+      .limit(1)
+      .get();
+    return {
+      id,
+      code: c.code,
+      title: c.title,
+      description: c.description,
+      classId: c.classId,
+      className: c.className,
+      lecturerName: c.lecturerName,
+      nextAssignment: next.empty ? null : { title: next.docs[0].get('title'), deadline: iso(next.docs[0].get('deadline')) },
+    };
   }
 
   return {
-    listClasses: (uid) => listClasses(pool, uid),
+    async listClasses(uid) {
+      const [teaching, mine] = await Promise.all([
+        col('classes').where('lecturerIds', 'array-contains', uid).get(),
+        classOfStudent(uid).get(),
+      ]);
+      const snaps = [...teaching.docs];
+      if (mine.exists) snaps.push(await classRef(mine.get('classId')).get());
+      return snaps.filter((s) => s.exists).map((s) => classView(s.id, s.data(), uid)).sort(byName);
+    },
 
     async createClass(user, { name, collegeRef }) {
-      try {
-        return await inTransaction(async (client) => {
-          await saveUser(client, user);
-          const { rows } = await client.query(
-            `INSERT INTO classes (name, college_ref, owner_id, join_code, lecturer_code) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-            [name, collegeRef ?? null, user.uid, newCode(), newCode()]
-          );
-          await client.query(`INSERT INTO class_members (class_id, user_id, class_role) VALUES ($1, $2, 'lecturer')`, [rows[0].id, user.uid]);
-          return (await listClasses(client, user.uid, rows[0].id))[0];
-        });
-      } catch (err) {
-        if (err.code === UNIQUE_VIOLATION && err.constraint === 'classes_scope_name_key') throw new CourseError(409, 'CLASS_NAME_TAKEN');
-        throw err;
-      }
+      const id = randomUUID();
+      const nameRef = col('classNames').doc(classNameKey(collegeRef, user.uid, name));
+      const data = {
+        name,
+        collegeId: collegeRef ?? null,
+        ownerId: user.uid,
+        joinCode: newCode(),
+        lecturerCode: newCode(),
+        joinEnabled: true,
+        lecturerIds: [user.uid],
+        lecturers: [{ uid: user.uid, name: displayName(user) }],
+        studentCount: 0,
+      };
+      await db.runTransaction(async (tx) => {
+        if ((await tx.get(nameRef)).exists) fail(409, 'CLASS_NAME_TAKEN');
+        tx.create(nameRef, { classId: id });
+        // `create` fails if a code is already used, however unlikely.
+        tx.create(col('joinCodes').doc(data.joinCode), { classId: id, role: 'student' });
+        tx.create(col('joinCodes').doc(data.lecturerCode), { classId: id, role: 'lecturer' });
+        tx.create(classRef(id), { ...data, createdAt: FieldValue.serverTimestamp() });
+        tx.set(classRef(id).collection('members').doc(user.uid), memberDoc(user, 'lecturer'));
+      });
+      return classView(id, data, user.uid);
     },
 
     /** Students use the student code, lecturers the lecturer code. Joining twice is harmless. */
     async joinClass(user, code) {
-      try {
-        return await inTransaction(async (client) => {
-          const column = user.role === 'lecturer' ? 'lecturer_code' : 'join_code';
-          const { rows } = await client.query(`SELECT id, join_enabled FROM classes WHERE ${column} = $1 FOR SHARE`, [code]);
-          if (!rows[0]) throw new CourseError(404, 'JOIN_CODE_INVALID');
-          const classId = rows[0].id;
-          const already = await client.query('SELECT 1 FROM class_members WHERE class_id = $1 AND user_id = $2', [classId, user.uid]);
-          if (!already.rowCount) {
-            if (!rows[0].join_enabled) throw new CourseError(409, 'JOINING_CLOSED');
-            await saveUser(client, user);
-            await client.query('INSERT INTO class_members (class_id, user_id, class_role) VALUES ($1, $2, $3)', [classId, user.uid, user.role]);
+      if (!CODE.test(code)) fail(404, 'JOIN_CODE_INVALID');
+      return db.runTransaction(async (tx) => {
+        const found = await tx.get(col('joinCodes').doc(code));
+        if (!found.exists || found.get('role') !== user.role) fail(404, 'JOIN_CODE_INVALID');
+        const ref = classRef(found.get('classId'));
+        const memberRef = ref.collection('members').doc(user.uid);
+        const [snap, member, mine] = await Promise.all([tx.get(ref), tx.get(memberRef), tx.get(classOfStudent(user.uid))]);
+        const c = snap.data();
+        if (!member.exists) {
+          if (!c.joinEnabled) fail(409, 'JOINING_CLOSED');
+          if (user.role === 'student') {
+            if (mine.exists) fail(409, 'ALREADY_IN_CLASS');
+            tx.create(classOfStudent(user.uid), { classId: ref.id });
+            c.studentCount += 1;
+            tx.update(ref, { studentCount: c.studentCount });
+          } else {
+            c.lecturerIds = [...c.lecturerIds, user.uid];
+            c.lecturers = [...c.lecturers, { uid: user.uid, name: displayName(user) }];
+            tx.update(ref, { lecturerIds: c.lecturerIds, lecturers: c.lecturers });
           }
-          return (await listClasses(client, user.uid, classId))[0];
-        });
-      } catch (err) {
-        if (err.code === UNIQUE_VIOLATION && err.constraint === 'class_members_one_class_per_student') throw new CourseError(409, 'ALREADY_IN_CLASS');
-        throw err;
-      }
+          tx.create(memberRef, memberDoc(user, user.role));
+        }
+        return classView(ref.id, c, user.uid);
+      });
     },
 
     async updateClass(uid, classId, { joinEnabled, newCodes }) {
-      return inTransaction(async (client) => {
-        await teachingClass(client, classId, uid, 'FOR UPDATE');
-        if (joinEnabled !== undefined) await client.query('UPDATE classes SET join_enabled = $2, updated_at = now() WHERE id = $1', [classId, joinEnabled]);
-        if (newCodes) await client.query('UPDATE classes SET join_code = $2, lecturer_code = $3, updated_at = now() WHERE id = $1', [classId, newCode(), newCode()]);
-        return (await listClasses(client, uid, classId))[0];
+      return db.runTransaction(async (tx) => {
+        const c = await teachingClass(tx, classId, uid);
+        const change = {};
+        if (joinEnabled !== undefined) change.joinEnabled = joinEnabled;
+        if (newCodes) {
+          Object.assign(change, { joinCode: newCode(), lecturerCode: newCode() });
+          tx.delete(col('joinCodes').doc(c.joinCode));
+          tx.delete(col('joinCodes').doc(c.lecturerCode));
+          tx.create(col('joinCodes').doc(change.joinCode), { classId, role: 'student' });
+          tx.create(col('joinCodes').doc(change.lecturerCode), { classId, role: 'lecturer' });
+        }
+        tx.update(classRef(classId), change);
+        return classView(classId, { ...c, ...change }, uid);
       });
     },
 
     /** Only the lecturer who made it, and only while it is empty (for a mistyped name). */
     async deleteClass(uid, classId) {
-      return inTransaction(async (client) => {
-        const found = await teachingClass(client, classId, uid, 'FOR UPDATE');
-        if (found.owner_id !== uid) throw new CourseError(403, 'FORBIDDEN');
-        const { rows } = await client.query(
-          `SELECT EXISTS (SELECT 1 FROM courses WHERE class_id = $1) OR EXISTS (SELECT 1 FROM class_members WHERE class_id = $1 AND user_id <> $2) AS used`,
-          [classId, uid]
-        );
-        if (rows[0].used) throw new CourseError(409, 'CLASS_NOT_EMPTY');
-        await client.query('DELETE FROM classes WHERE id = $1', [classId]);
+      await db.runTransaction(async (tx) => {
+        const c = await teachingClass(tx, classId, uid);
+        if (c.ownerId !== uid) fail(403, 'FORBIDDEN');
+        const modules = await tx.get(col('courses').where('classId', '==', classId).limit(1));
+        if (!modules.empty || c.studentCount > 0 || c.lecturerIds.length > 1) fail(409, 'CLASS_NOT_EMPTY');
+        tx.delete(classRef(classId).collection('members').doc(uid));
+        tx.delete(col('classNames').doc(classNameKey(c.collegeId, c.ownerId, c.name)));
+        tx.delete(col('joinCodes').doc(c.joinCode));
+        tx.delete(col('joinCodes').doc(c.lecturerCode));
+        tx.delete(classRef(classId));
       });
     },
 
     async listClassMembers(uid, classId) {
-      await teachingClass(pool, classId, uid);
-      const { rows } = await pool.query(
-        `SELECT u.id AS uid, u.display_name AS name, u.email, m.class_role AS role
-           FROM class_members m JOIN users u ON u.id = m.user_id WHERE m.class_id = $1 ORDER BY m.class_role, u.display_name`,
-        [classId]
-      );
-      return rows;
+      await teachingClass(direct, classId, uid);
+      const snap = await classRef(classId).collection('members').get();
+      return snap.docs
+        .map((d) => ({ uid: d.id, name: d.get('name'), email: d.get('email'), role: d.get('role') }))
+        .sort((a, b) => a.role.localeCompare(b.role) || byName(a, b));
     },
 
     /** Any lecturer of the class may remove a student; a lecturer leaves by removing themselves. */
     async removeClassMember(uid, classId, memberId) {
-      return inTransaction(async (client) => {
-        const found = await teachingClass(client, classId, uid, 'FOR UPDATE');
-        const { rows } = await client.query('SELECT class_role FROM class_members WHERE class_id = $1 AND user_id = $2', [classId, memberId]);
-        if (!rows[0]) throw new CourseError(404, 'MEMBER_NOT_FOUND');
-        const role = rows[0].class_role;
+      return db.runTransaction(async (tx) => {
+        const c = await teachingClass(tx, classId, uid);
+        const memberRef = classRef(classId).collection('members').doc(memberId);
+        const member = await tx.get(memberRef);
+        if (!member.exists) fail(404, 'MEMBER_NOT_FOUND');
+        const role = member.get('role');
         if (role === 'lecturer') {
-          if (memberId === found.owner_id) throw new CourseError(409, 'CLASS_OWNER_STAYS');
-          if (uid !== memberId && uid !== found.owner_id) throw new CourseError(403, 'FORBIDDEN');
-          const teaches = await client.query(
-            `SELECT 1 FROM enrolments e JOIN courses co ON co.id = e.course_id WHERE co.class_id = $1 AND e.user_id = $2 LIMIT 1`,
-            [classId, memberId]
-          );
-          if (teaches.rowCount) throw new CourseError(409, 'TEACHES_MODULES');
+          if (memberId === c.ownerId) fail(409, 'CLASS_OWNER_STAYS');
+          if (uid !== memberId && uid !== c.ownerId) fail(403, 'FORBIDDEN');
+          const modules = await tx.get(col('courses').where('classId', '==', classId));
+          if (modules.docs.some((m) => m.get('lecturerIds').includes(memberId))) fail(409, 'TEACHES_MODULES');
+          tx.update(classRef(classId), {
+            lecturerIds: c.lecturerIds.filter((id) => id !== memberId),
+            lecturers: c.lecturers.filter((l) => l.uid !== memberId),
+          });
+        } else {
+          tx.update(classRef(classId), { studentCount: c.studentCount - 1 });
+          tx.delete(classOfStudent(memberId));
         }
-        await client.query('DELETE FROM class_members WHERE class_id = $1 AND user_id = $2', [classId, memberId]);
+        tx.delete(memberRef);
         return { role };
       });
     },
 
-    listCourses: (uid) => listCourses(pool, uid),
-
-    async createCourse(user, { classId, code, title, description }) {
-      return inTransaction(async (client) => {
-        await teachingClass(client, classId, user.uid, 'FOR SHARE');
-        await saveUser(client, user);
-        const { rows } = await client.query(
-          `INSERT INTO courses (class_id, code, title, description, join_code, join_code_enabled, owner_id)
-           VALUES ($1, $2, $3, $4, $5, false, $6) RETURNING id`, // joining is by class, so the module's own code stays off
-          [classId, code.toUpperCase(), title, description || null, newCode(), user.uid]
-        );
-        await client.query(`INSERT INTO enrolments (course_id, user_id, course_role, joined_via) VALUES ($1, $2, 'lecturer', 'owner')`, [rows[0].id, user.uid]);
-        return (await listCourses(client, user.uid, rows[0].id))[0];
-      });
+    async listCourses(uid) {
+      const [teaching, mine] = await Promise.all([
+        col('courses').where('lecturerIds', 'array-contains', uid).get(),
+        classOfStudent(uid).get(),
+      ]);
+      const studying = mine.exists ? (await col('courses').where('classId', '==', mine.get('classId')).get()).docs : [];
+      const unique = new Map([...teaching.docs, ...studying].map((s) => [s.id, s]));
+      const views = await Promise.all([...unique.values()].map((s) => courseView(s.id, s.data())));
+      return views.sort((a, b) => a.className.localeCompare(b.className) || a.code.localeCompare(b.code) || a.title.localeCompare(b.title));
     },
 
-    /** Everything on a module page except live group data and grades, which are in Firestore. */
+    async createCourse(user, { classId, code, title, description }) {
+      const id = randomUUID();
+      const data = await db.runTransaction(async (tx) => {
+        const c = await teachingClass(tx, classId, user.uid);
+        const course = {
+          classId,
+          className: c.name,
+          code: code.toUpperCase(),
+          title,
+          description: description || '',
+          ownerId: user.uid,
+          lecturerIds: [user.uid],
+          lecturerName: displayName(user),
+        };
+        tx.create(courseRef(id), { ...course, createdAt: FieldValue.serverTimestamp() });
+        // Also marks the class as changed, so deleting it at the same moment can't win.
+        tx.update(classRef(classId), { updatedAt: FieldValue.serverTimestamp() });
+        return course;
+      });
+      return courseView(id, data);
+    },
+
+    /** Everything on a module page except grades, which the route reads for the viewer. */
     async getCourse(uid, courseId) {
-      const [course] = await listCourses(pool, uid, courseId);
-      if (!course) throw new CourseError(404, 'COURSE_NOT_FOUND');
-      const [announcements, assignments, members, groups] = await Promise.all([
-        pool.query(
-          `SELECT a.id, a.body, a.created_at, u.display_name FROM announcements a JOIN users u ON u.id = a.author_id
-            WHERE a.course_id = $1 ORDER BY a.pinned DESC, a.created_at DESC`,
-          [courseId]
-        ),
-        pool.query('SELECT * FROM assignments WHERE course_id = $1 ORDER BY deadline, title', [courseId]),
-        pool.query(
-          `SELECT u.id AS uid, u.display_name AS name, e.course_role AS role FROM enrolments e JOIN users u ON u.id = e.user_id
-            WHERE e.course_id = $1 AND e.course_role = 'lecturer'
-           UNION ALL
-           (SELECT u.id, u.display_name, m.class_role FROM class_members m JOIN users u ON u.id = m.user_id
-            WHERE m.class_id = $2 AND m.class_role = 'student' ORDER BY u.display_name)`,
-          [courseId, course.classId]
-        ),
-        pool.query(
-          `SELECT w.id, w.name, w.assignment_id, w.status, a.title AS assignment_title,
-                  json_agg(json_build_object('uid', u.id, 'name', u.display_name) ORDER BY u.display_name) AS members
-             FROM workspaces w JOIN assignments a ON a.id = w.assignment_id
-             JOIN workspace_members wm ON wm.workspace_id = w.id JOIN users u ON u.id = wm.user_id
-            WHERE a.course_id = $1 GROUP BY w.id, a.title, a.deadline ORDER BY a.deadline, w.name`,
-          [courseId]
-        ),
+      const snap = await courseRef(courseId).get();
+      if (!snap.exists || !(await canSeeCourse(direct, snap.data(), uid))) fail(404, 'COURSE_NOT_FOUND');
+      const course = snap.data();
+      const [view, announcements, assignments, students, workspaces] = await Promise.all([
+        courseView(courseId, course),
+        courseRef(courseId).collection('announcements').orderBy('createdAt', 'desc').get(),
+        col('assignments').where('courseId', '==', courseId).orderBy('deadline').get(),
+        classRef(course.classId).collection('members').where('role', '==', 'student').get(),
+        col('groups').where('courseId', '==', courseId).get(),
       ]);
+      const names = new Map(students.docs.map((d) => [d.id, d.get('name')]));
+      const order = new Map(assignments.docs.map((d, i) => [d.id, i]));
+      const groups = workspaces.docs.map((d) => ({ id: d.id, ...d.data() }));
+      // A member who has since left the class: their name comes from the profile.
+      const missing = [...new Set(groups.flatMap((g) => g.memberIds))].filter((id) => !names.has(id));
+      if (missing.length) {
+        const profiles = await db.getAll(...missing.map((id) => col('users').doc(id)));
+        for (const p of profiles) names.set(p.id, displayName(p.data() ?? {}));
+      }
       return {
-        ...course,
-        announcements: announcements.rows.map((a) => ({ id: a.id, body: a.body, authorName: a.display_name, createdAt: a.created_at.toISOString() })),
-        assignments: assignments.rows.map(assignmentRow),
-        members: members.rows,
-        groups: groups.rows.map((g) => ({ id: g.id, name: g.name, assignmentId: g.assignment_id, assignmentTitle: g.assignment_title, status: g.status, members: g.members })),
+        ...view,
+        announcements: announcements.docs.map((d) => ({ id: d.id, body: d.get('body'), authorName: d.get('authorName'), createdAt: iso(d.get('createdAt')) })),
+        assignments: assignments.docs.map(assignmentView),
+        members: [
+          ...course.lecturerIds.map((id) => ({ uid: id, name: course.lecturerName, role: 'lecturer' })),
+          ...students.docs.map((d) => ({ uid: d.id, name: d.get('name'), role: 'student' })).sort(byName),
+        ],
+        groups: groups
+          .sort((a, b) => order.get(a.assignmentId) - order.get(b.assignmentId) || byName(a, b))
+          .map((g) => ({
+            id: g.id,
+            name: g.name,
+            assignmentId: g.assignmentId,
+            assignmentTitle: g.assignmentTitle,
+            status: g.locked === true ? 'locked' : 'open',
+            members: g.memberIds.map((id) => ({ uid: id, name: names.get(id) })).sort(byName),
+          })),
       };
     },
 
     async postAnnouncement(user, courseId, { body }) {
-      return inTransaction(async (client) => {
-        await teachingCourse(client, courseId, user.uid);
-        await saveUser(client, user);
-        const { rows } = await client.query(
-          `INSERT INTO announcements (course_id, author_id, title, body) VALUES ($1, $2, $3, $4) RETURNING id, created_at,
-             (SELECT display_name FROM users WHERE id = $2) AS name`,
-          [courseId, user.uid, body.split('\n')[0].trim().slice(0, 200), body]
-        );
-        return { id: rows[0].id, body, authorName: rows[0].name, createdAt: rows[0].created_at.toISOString() };
-      });
+      await teachingCourse(direct, courseId, user.uid);
+      const createdAt = Timestamp.fromMillis(now());
+      const authorName = displayName(user);
+      const ref = courseRef(courseId).collection('announcements').doc(randomUUID());
+      await ref.set({ body, authorId: user.uid, authorName, createdAt });
+      return { id: ref.id, body, authorName, createdAt: iso(createdAt) };
     },
 
     async createAssignment(user, courseId, { title, brief, deadline, rubric }) {
-      return inTransaction(async (client) => {
-        await teachingCourse(client, courseId, user.uid);
-        const w = ['time', 'edits', 'writing', 'tasks'].map((k) => (Math.round(rubric[k] * 100) / 100).toFixed(2));
-        const { rows } = await client.query(
-          `INSERT INTO assignments (course_id, title, brief, deadline, weight_time, weight_edits, weight_writing, weight_tasks, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
-          [courseId, title, brief, new Date(deadline), ...w, user.uid]
-        );
-        return assignmentRow(rows[0]);
+      const course = await teachingCourse(direct, courseId, user.uid);
+      const weights = Object.fromEntries(['time', 'edits', 'writing', 'tasks'].map((k) => [k, Math.round(rubric[k] * 100) / 100]));
+      const ref = assignmentRef(randomUUID());
+      await ref.create({
+        courseId,
+        courseCode: course.code,
+        classId: course.classId,
+        title,
+        brief,
+        deadline: Timestamp.fromDate(new Date(deadline)),
+        rubric: weights,
+        createdBy: user.uid,
+        createdAt: FieldValue.serverTimestamp(),
       });
-    },
-
-    /** Which groups of one assignment exist here, to drop rows whose workspace was deleted. */
-    async assignmentGroupIds(assignmentId) {
-      const { rows } = await pool.query(
-        `SELECT w.id FROM workspaces w WHERE w.assignment_id = $1 AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.workspace_id = w.id)`,
-        [assignmentId]
-      );
-      return rows.map((r) => r.id);
-    },
-
-    async forgetGroups(ids) {
-      if (ids.length) await pool.query('DELETE FROM workspaces WHERE id = ANY($1::text[])', [ids]);
+      return { id: ref.id, title, brief, deadline: new Date(deadline).toISOString(), rubric: weights };
     },
 
     /**
-     * Add a group. `publish` writes the Firestore workspace inside this transaction: if it
-     * fails, nothing is kept here either.
+     * Add a group. `publish(tx, group)` writes the workspace in the same transaction, so a group
+     * is either complete or not there at all. It must do its reads before its writes.
      */
     async createGroup(user, assignmentId, { id, name, memberIds }, publish) {
-      try {
-        return await inTransaction(async (client) => {
-          const { rows } = await client.query(
-            `SELECT a.id, a.title, a.deadline, a.deadline <= now() AS closed, co.id AS course_id, co.code, co.class_id, c.name AS class_name
-               FROM assignments a JOIN courses co ON co.id = a.course_id JOIN classes c ON c.id = co.class_id
-              WHERE a.id = $2 AND ${CAN_SEE_COURSE}`,
-            [user.uid, assignmentId]
-          );
-          const a = rows[0];
-          if (!a) throw new CourseError(404, 'ASSIGNMENT_NOT_FOUND');
-          if (a.closed) throw new CourseError(409, 'DEADLINE_PASSED');
-          const uids = [...new Set(user.role === 'student' ? [user.uid, ...memberIds] : memberIds)];
-          if (uids.length < 1 || uids.length > 20) throw new CourseError(400, 'INVALID_BODY');
-          const members = await client.query(
-            `SELECT u.id AS uid, u.display_name AS name FROM class_members m JOIN users u ON u.id = m.user_id
-              WHERE m.class_id = $1 AND m.class_role = 'student' AND u.id = ANY($2::text[]) ORDER BY u.display_name FOR SHARE OF m`,
-            [a.class_id, uids]
-          );
-          if (members.rowCount !== uids.length) throw new CourseError(400, 'NOT_IN_CLASS');
-          const lecturers = await client.query(`SELECT user_id FROM enrolments WHERE course_id = $1 AND course_role = 'lecturer'`, [a.course_id]);
-          await client.query(`INSERT INTO workspaces (id, assignment_id, name, created_via, created_by) VALUES ($1, $2, $3, 'manual', $4)`, [id, a.id, name, user.uid]);
-          await client.query(`INSERT INTO workspace_members (workspace_id, user_id, assignment_id) SELECT $1, unnest($2::text[]), $3`, [id, uids, a.id]);
-          await publish({
-            id,
-            name,
-            members: members.rows,
-            lecturerIds: lecturers.rows.map((r) => r.user_id),
-            deadline: a.deadline.toISOString(),
-            assignmentId: a.id,
-            assignmentTitle: a.title,
-            courseId: a.course_id,
-            courseCode: a.code,
-            className: a.class_name,
-          });
-          return { id, name, assignmentId: a.id, assignmentTitle: a.title, status: 'open', members: members.rows };
-        });
-      } catch (err) {
-        if (err.code === UNIQUE_VIOLATION && err.constraint === 'workspaces_assignment_name_key') throw new CourseError(409, 'GROUP_NAME_TAKEN');
-        if (err.code === UNIQUE_VIOLATION && err.constraint === 'workspace_members_one_group_per_assignment') throw new CourseError(409, 'ALREADY_IN_GROUP');
-        throw err;
-      }
-    },
+      return db.runTransaction(async (tx) => {
+        const snap = await tx.get(assignmentRef(assignmentId));
+        if (!snap.exists) fail(404, 'ASSIGNMENT_NOT_FOUND');
+        const a = snap.data();
+        const course = (await tx.get(courseRef(a.courseId))).data();
+        if (!course || !(await canSeeCourse(tx, course, user.uid))) fail(404, 'ASSIGNMENT_NOT_FOUND');
+        if (toMillis(a.deadline) <= now()) fail(409, 'DEADLINE_PASSED');
 
-    /** Copy a lecturer's extension here: the deadline job reads this one for module groups. */
-    async recordExtension({ workspaceId, deadline, previous, reason, user }) {
-      const { rowCount } = await pool.query('SELECT 1 FROM workspaces WHERE id = $1', [workspaceId]);
-      if (!rowCount) return false; // a workspace outside any module: Firestore has its deadline
-      await inTransaction(async (client) => {
-        await saveUser(client, user);
-        await client.query(
-          `INSERT INTO group_extensions (workspace_id, deadline, previous_deadline, reason, granted_by) VALUES ($1, $2, $3, $4, $5)`,
-          [workspaceId, deadline, previous, reason, user.uid]
-        );
+        const uids = [...new Set(user.role === 'student' ? [user.uid, ...memberIds] : memberIds)];
+        if (uids.length < 1 || uids.length > 20) fail(400, 'INVALID_BODY');
+        if (uids.some((uid) => uid.includes('/'))) fail(400, 'NOT_IN_CLASS');
+        const found = await tx.getAll(...uids.map((uid) => classRef(a.classId).collection('members').doc(uid)));
+        if (found.some((m) => !m.exists || m.get('role') !== 'student')) fail(400, 'NOT_IN_CLASS');
+        const members = found.map((m) => ({ uid: m.id, name: m.get('name') })).sort(byName);
+
+        // A place or name is taken only while its workspace exists, and a place only while the
+        // student is still in it, so deleting a workspace frees both.
+        const nameRef = snap.ref.collection('groupNames').doc(groupNameKey(name));
+        const placeRefs = uids.map((uid) => snap.ref.collection('members').doc(uid));
+        const [nameSnap, ...places] = await tx.getAll(nameRef, ...placeRefs);
+        const groupOf = async (record) => (record.exists ? tx.get(col('groups').doc(record.get('groupId'))) : null);
+        if ((await groupOf(nameSnap))?.exists) fail(409, 'GROUP_NAME_TAKEN');
+        for (const place of places) {
+          const group = await groupOf(place);
+          if (group?.exists && group.get('memberIds').includes(place.id)) fail(409, 'ALREADY_IN_GROUP');
+        }
+
+        await publish(tx, {
+          id,
+          name,
+          members,
+          lecturerIds: course.lecturerIds,
+          deadline: iso(a.deadline),
+          assignmentId,
+          assignmentTitle: a.title,
+          courseId: a.courseId,
+          courseCode: course.code,
+          className: course.className,
+        });
+        tx.set(nameRef, { groupId: id });
+        for (const ref of placeRefs) tx.set(ref, { groupId: id });
+        return { id, name, assignmentId, assignmentTitle: a.title, status: 'open', members };
       });
-      return true;
     },
   };
 }

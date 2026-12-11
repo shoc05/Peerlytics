@@ -4,8 +4,7 @@
 //
 // Only a lecturer of that group may do it, and only while the workspace is still open:
 // once the deadline job has submitted and locked it, an extension would not undo that.
-// Every change is logged with who, when and why. Until the PostgreSQL audit_log table
-// (docs/db-schema.md) exists, the log is the server-only Firestore collection auditLog.
+// Every change is logged in auditLog with who, when and why.
 import express from 'express';
 import { z } from 'zod';
 import { createRequireAuth, requireRole } from '../../auth/middleware.js';
@@ -24,10 +23,7 @@ export const extensionBody = z
 const groupIdParam = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const wrap = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 
-const nameOf = async (db, uid) => (await db.collection('users').doc(uid).get()).data()?.name;
-
-/** `recordExtension` (courses/store.js) keeps PostgreSQL, where module groups have their deadline, in step. */
-export function createExtensionRouter({ getClients = getAdmin, recordExtension = null, now = Date.now, timeZone = process.env.DEADLINE_TIMEZONE } = {}) {
+export function createExtensionRouter({ getClients = getAdmin, now = Date.now, timeZone = process.env.DEADLINE_TIMEZONE } = {}) {
   const router = express.Router();
   const requireAuth = createRequireAuth(() => getClients()?.auth ?? null);
 
@@ -90,15 +86,6 @@ export function createExtensionRouter({ getClients = getAdmin, recordExtension =
       });
 
       if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
-      if (recordExtension) {
-        await recordExtension({
-          workspaceId: groupId.data,
-          deadline: to,
-          previous: outcome.from,
-          reason: body.data.reason,
-          user: { uid, email: req.user.email, role: req.user.role, name: await nameOf(db, uid) },
-        });
-      }
       return res.json({ groupId: groupId.data, deadline: to, previous: outcome.from, reason: body.data.reason });
     })
   );

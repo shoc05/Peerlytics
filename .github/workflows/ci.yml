@@ -153,3 +153,5 @@ jobs:
         run: npm run test:deadlines
       - name: Test the billing and college admin store in the emulators
         run: npm run test:billing
+      - name: Test the class and admin stores in the emulator
+        run: npm run test:stores

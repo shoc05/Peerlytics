@@ -1,5 +1,5 @@
 // Class and module routes: who may call them, what they accept, and the Firestore side.
-// The store is stubbed here; store.pg.itest.js runs it on a real PostgreSQL.
+// The store is stubbed here; store.emulator.itest.js runs it on the Firestore emulator.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import express from 'express';
@@ -30,7 +30,7 @@ before(async () => {
   const getClients = () => ({ auth: fakeAuth({ tokens: TOKENS }), db: fs });
   const proxy = new Proxy({}, { get: (_t, name) => store[name] });
   app.use('/api', createCourseRouter({ getClients, store: proxy, now: () => clock }));
-  app.use('/none', createCourseRouter({ getClients, db: { pool: null } }));
+  app.use('/none', createCourseRouter({ getClients: () => ({ ...getClients(), db: null }) }));
   await new Promise((r) => { server = app.listen(0, r); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -129,10 +129,8 @@ const published = {
 
 test('a group becomes a live workspace, and members are told', async () => {
   fs.store.set('users/stu2', { name: 'Dorji', groupId: 'old-group' });
-  store.assignmentGroupIds = record('assignmentGroupIds', ['gone']);
-  store.forgetGroups = record('forgetGroups');
   store.createGroup = async (user, _id, body, publish) => {
-    await publish({ ...published, id: body.id });
+    await fs.runTransaction((tx) => publish(tx, { ...published, id: body.id }));
     return { id: body.id, name: body.name };
   };
   const r = await call('POST', `/api/assignments/${ID}/groups`, 'stu', { name: 'Team A', memberIds: ['stu2'] });
@@ -147,17 +145,15 @@ test('a group becomes a live workspace, and members are told', async () => {
   const notes = [...fs.store.keys()].filter((k) => k.includes('/notifications/'));
   assert.equal(notes.length, 1);
   assert.ok(notes[0].startsWith('users/stu2/'));
-  assert.deepEqual(calls.find((c) => c[0] === 'forgetGroups')[1], ['gone']);
 });
 
 test('a student sees only their own grade; the lecturer sees the group', async () => {
   fs.store.set('groups/g1', {});
   fs.store.set('groups/g1/grades/stu', { grade: 8 });
   fs.store.set('groups/g1/grades/stu2', { grade: 5 });
-  store.getCourse = async () => ({ id: ID, groups: [{ id: 'g1', members: published.members, assignmentTitle: 'Report' }, { id: 'deleted', members: published.members, assignmentTitle: 'Report' }] });
+  store.getCourse = async () => ({ id: ID, groups: [{ id: 'g1', members: published.members, assignmentTitle: 'Report' }] });
   const own = (await call('GET', `/api/courses/${ID}`, 'stu')).body;
   assert.deepEqual(own.grades.map((g) => [g.studentName, g.grade]), [['Pema', 8]]);
-  assert.deepEqual(own.groups.map((g) => g.id), ['g1'], 'a deleted workspace is not listed');
   const all = (await call('GET', `/api/courses/${ID}`, 'lec')).body;
   assert.deepEqual(all.grades.map((g) => g.grade), [8, 5]);
 });

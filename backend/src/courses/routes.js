@@ -1,6 +1,6 @@
 // Classes (1IT, 4EE) and modules: /api/classes, /api/courses, /api/assignments. Students and
-// lecturers only. The data is in PostgreSQL (store.js); group workspaces and grades stay in
-// Firestore (workspaces.js). Join codes are guessable in theory, so joining is rate limited.
+// lecturers only. The data is in Firestore: classes and modules in store.js, group
+// workspaces and grades in workspaces.js. Join codes are guessable in theory, so joining is rate limited.
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { sendError, zodDetails } from '../auth/errors.js';
@@ -10,7 +10,7 @@ import {
   announcementBody, assignmentBody, classBody, classPatch, courseBody, groupBody, joinBody, uidParam, uuidParam,
 } from './schemas.js';
 import { CourseError, createCourseStore } from './store.js';
-import { mirrorClass, missingWorkspaces, publishWorkspace, readGrades } from './workspaces.js';
+import { mirrorClass, publishWorkspace, readGrades } from './workspaces.js';
 
 export const JOIN_LIMIT = { max: 10, windowMs: 60_000 };
 
@@ -29,14 +29,18 @@ const idOf = (req, name = 'id') => {
   return out.data;
 };
 
-/** @param {{ db?: { pool: import('pg').Pool | null }, getClients?: typeof getAdmin, store?: ReturnType<typeof createCourseStore>, now?: () => number }} deps */
-export function createCourseRouter({ db, getClients = getAdmin, store, now = Date.now } = {}) {
+/** @param {{ getClients?: typeof getAdmin, store?: ReturnType<typeof createCourseStore>, now?: () => number }} deps */
+export function createCourseRouter({ getClients = getAdmin, store, now = Date.now } = {}) {
   const router = express.Router();
   const requireAuth = createRequireAuth(() => getClients()?.auth ?? null);
-  const courses = store ?? (db?.pool ? createCourseStore(db.pool) : null);
-  const firestore = () => getClients().db;
+  const firestore = () => getClients()?.db ?? null;
 
-  const ready = (_req, res, next) => (courses ? next() : sendError(res, 503, 'DATABASE_UNAVAILABLE'));
+  // Firebase may be set up after this router is built, so the store is made on first use.
+  let courses = store ?? null;
+  function ready(_req, res, next) {
+    if (!courses && firestore()) courses = createCourseStore(firestore(), { now });
+    return courses ? next() : sendError(res, 503, 'DATABASE_UNAVAILABLE');
+  }
   const anyone = [requireAuth, requireRole('student', 'lecturer'), ready];
   const lecturer = [requireAuth, requireRole('lecturer'), ready];
 
@@ -117,9 +121,7 @@ export function createCourseRouter({ db, getClients = getAdmin, store, now = Dat
 
   router.get('/courses/:id', anyone, wrap(async (req, res) => {
     const course = await courses.getCourse(req.user.uid, idOf(req));
-    const gone = new Set(await missingWorkspaces(firestore(), course.groups.map((g) => g.id)));
-    const groups = course.groups.filter((g) => !gone.has(g.id));
-    res.json({ ...course, groups, grades: await readGrades(firestore(), groups, req.user) });
+    res.json({ ...course, grades: await readGrades(firestore(), course.groups, req.user) });
   }));
 
   router.post('/courses/:id/announcements', lecturer, wrap(async (req, res) => {
@@ -138,9 +140,8 @@ export function createCourseRouter({ db, getClients = getAdmin, store, now = Dat
     const assignmentId = idOf(req);
     const body = parse(groupBody, req.body);
     const user = await person(req);
-    // A deleted workspace must not keep its members from starting a new group.
-    await courses.forgetGroups(await missingWorkspaces(firestore(), await courses.assignmentGroupIds(assignmentId)));
-    const group = await courses.createGroup(user, assignmentId, { ...body, id: `group-${randomUUID()}` }, (g) => publishWorkspace(firestore(), g, user));
+    const id = `group-${randomUUID()}`;
+    const group = await courses.createGroup(user, assignmentId, { ...body, id }, (tx, g) => publishWorkspace(tx, firestore(), g, user));
     res.status(201).json(group);
   }));
 

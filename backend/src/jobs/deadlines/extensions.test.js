@@ -114,25 +114,3 @@ test('the body is checked: a real future instant and a reason', async () => {
   assert.equal((await extend('lec', { deadline: '2026-10-20T06:00:30Z', reason: 'Already passed' })).body.code, 'DEADLINE_IN_PAST');
   assert.equal(db.store.get('groups/g1').extendedDeadline, undefined);
 });
-
-test('PostgreSQL gets the extension too, for module groups', async () => {
-  const recorded = [];
-  const app = express();
-  app.use(express.json());
-  app.use('/api', createExtensionRouter({ getClients: () => clients, now: () => NOW, recordExtension: async (x) => recorded.push(x) }));
-  setup();
-  const s = await new Promise((resolve) => { const l = app.listen(0, () => resolve(l)); });
-  try {
-    const res = await fetch(`http://127.0.0.1:${s.address().port}/api/groups/g1/extension`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer lec' },
-      body: JSON.stringify({ deadline: LATER, reason: 'Field trip' }),
-    });
-    assert.equal(res.status, 200);
-    assert.equal(recorded[0].workspaceId, 'g1');
-    assert.equal(recorded[0].deadline, new Date(LATER).toISOString());
-    assert.equal(recorded[0].user.uid, 'lec-1');
-  } finally {
-    await new Promise((resolve) => s.close(resolve));
-  }
-});

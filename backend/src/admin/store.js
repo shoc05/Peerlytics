@@ -1,7 +1,9 @@
-// Colleges and licences in PostgreSQL. A college's licence history is kept: setting a licence adds
-// a row, and the one with the latest start date is current. Each write and its audit_log row go in
-// one transaction. audit_log.actor_id points at the PostgreSQL users table, which doesn't hold
-// every Firebase account yet, so the admin's uid goes in details.
+// Colleges and licences in Firestore, on the same colleges/{id} documents billing uses
+// (docs/firestore-model.md). A college's licence history is kept: setting a licence adds one, and
+// the one with the latest start date is copied to the college as `currentLicence`. Each write and
+// its auditLog entry go in one transaction.
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
+import { toMillis } from '../../../src/utils/billing.js';
 
 export class StoreError extends Error {
   constructor(code) {
@@ -10,95 +12,64 @@ export class StoreError extends Error {
   }
 }
 
-const UNIQUE_VIOLATION = '23505';
-const FOREIGN_KEY_VIOLATION = '23503';
+const isoOrNull = (value) => (value == null ? null : new Date(toMillis(value)).toISOString());
+const licenceView = (l) => (l ? { ...l, createdAt: isoOrNull(l.createdAt) } : null);
 
-const LICENCE_COLUMNS = `id, plan, seats, monthly_ai_budget_usd::float8 AS "monthlyAiBudgetUsd",
-  starts_on::text AS "startsOn", ends_on::text AS "endsOn", created_at AS "createdAt"`;
-
-export function createAdminStore(pool) {
-  async function inTransaction(work) {
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      const result = await work(client);
-      await client.query('COMMIT');
-      return result;
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
-  }
-
-  const audit = (client, action, targetType, targetId, details) =>
-    client.query(
-      `INSERT INTO audit_log (actor_id, action, target_type, target_id, details)
-       VALUES (NULL, $1, $2, $3, $4)`,
-      [action, targetType, targetId, JSON.stringify(details)]
-    );
+/** @param {FirebaseFirestore.Firestore} db */
+export function createAdminStore(db, { now = Date.now } = {}) {
+  const colleges = db.collection('colleges');
+  const audit = (tx, actorUid, action, target, details) =>
+    tx.create(db.collection('auditLog').doc(), {
+      at: FieldValue.serverTimestamp(),
+      actorUid,
+      actorName: actorUid,
+      action,
+      target,
+      reason: '',
+      details,
+    });
 
   return {
     async listColleges() {
-      const { rows } = await pool.query(
-        `SELECT c.id, c.name, c.slug, c.created_at AS "createdAt", current_licence.licence
-         FROM colleges c
-         LEFT JOIN LATERAL (
-           SELECT to_jsonb(l) AS licence
-           FROM (
-             SELECT ${LICENCE_COLUMNS} FROM licences
-             WHERE college_id = c.id
-             ORDER BY starts_on DESC, created_at DESC
-             LIMIT 1
-           ) l
-         ) current_licence ON true
-         ORDER BY c.name`
-      );
-      return rows.map((row) => ({ ...row, licence: row.licence ?? null }));
+      const snap = await colleges.orderBy('name').get();
+      return snap.docs.map((d) => ({
+        id: d.id,
+        name: d.get('name'),
+        slug: d.get('slug') ?? null, // colleges added from the billing screens have none
+        createdAt: isoOrNull(d.get('createdAt')),
+        licence: licenceView(d.get('currentLicence')),
+      }));
     },
 
     async createCollege({ name, slug }, actorUid) {
-      try {
-        return await inTransaction(async (client) => {
-          const { rows } = await client.query(
-            `INSERT INTO colleges (name, slug) VALUES ($1, $2)
-             RETURNING id, name, slug, created_at AS "createdAt"`,
-            [name, slug]
-          );
-          await audit(client, 'college.created', 'college', rows[0].id, { by: actorUid, name, slug });
-          return { ...rows[0], licence: null };
-        });
-      } catch (err) {
-        if (err.code === UNIQUE_VIOLATION) throw new StoreError('SLUG_TAKEN');
-        throw err;
-      }
+      const ref = colleges.doc();
+      const slugRef = db.collection('collegeSlugs').doc(slug);
+      const createdAt = Timestamp.fromMillis(now());
+      await db.runTransaction(async (tx) => {
+        if ((await tx.get(slugRef)).exists) throw new StoreError('SLUG_TAKEN');
+        tx.create(slugRef, { collegeId: ref.id });
+        tx.create(ref, { name, slug, emailDomain: '', adminUids: [], createdAt, createdBy: actorUid });
+        audit(tx, actorUid, 'college.created', name, { collegeId: ref.id, slug });
+      });
+      return { id: ref.id, name, slug, createdAt: isoOrNull(createdAt), licence: null };
     },
 
     async addLicence(collegeId, { plan, seats, monthlyAiBudgetUsd, startsOn, endsOn }, actorUid) {
-      try {
-        return await inTransaction(async (client) => {
-          const { rows } = await client.query(
-            `INSERT INTO licences (college_id, plan, seats, monthly_ai_budget_usd, starts_on, ends_on)
-             VALUES ($1, $2, $3, $4, $5, $6)
-             RETURNING ${LICENCE_COLUMNS}`,
-            [collegeId, plan, seats, monthlyAiBudgetUsd, startsOn, endsOn]
-          );
-          await audit(client, 'licence.created', 'college', collegeId, {
-            by: actorUid,
-            licenceId: rows[0].id,
-            plan,
-            seats,
-            monthlyAiBudgetUsd,
-            startsOn,
-            endsOn,
-          });
-          return rows[0];
-        });
-      } catch (err) {
-        if (err.code === FOREIGN_KEY_VIOLATION) throw new StoreError('NOT_FOUND');
-        throw err;
-      }
+      const ref = colleges.doc(collegeId);
+      const licenceRef = ref.collection('licences').doc();
+      const fields = { plan, seats, monthlyAiBudgetUsd, startsOn, endsOn };
+      const createdAt = Timestamp.fromMillis(now());
+      await db.runTransaction(async (tx) => {
+        const college = await tx.get(ref);
+        if (!college.exists) throw new StoreError('NOT_FOUND');
+        tx.create(licenceRef, { ...fields, createdAt });
+        const current = college.get('currentLicence');
+        if (!current || startsOn >= current.startsOn) {
+          tx.update(ref, { currentLicence: { id: licenceRef.id, ...fields, createdAt } });
+        }
+        audit(tx, actorUid, 'licence.created', college.get('name'), { collegeId, licenceId: licenceRef.id, ...fields });
+      });
+      return licenceView({ id: licenceRef.id, ...fields, createdAt });
     },
   };
 }
