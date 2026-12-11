@@ -3,7 +3,7 @@ import React, { useId, useState } from 'react';
 import { normalizeJoinCode, validateJoinCode } from './joinCode';
 import { Field, FormFooter, describe, useSubmit } from './formParts';
 
-export function JoinClassForm({ t, ui, isLecturer, initialCode = '', onSubmit }) {
+export function JoinClassForm({ t, ui, isLecturer, title = null, initialCode = '', onSubmit }) {
   const id = useId();
   const [code, setCode] = useState(initialCode);
   const [error, setError] = useState(null);
@@ -19,7 +19,7 @@ export function JoinClassForm({ t, ui, isLecturer, initialCode = '', onSubmit })
 
   return (
     <form onSubmit={submit} noValidate className="grid gap-3">
-      <h2 className="m-0 text-base font-bold">{t(isLecturer ? 'joinClassLecturer' : 'joinClass')}</h2>
+      <h2 className="m-0 text-base font-bold">{title ?? t(isLecturer ? 'joinClassLecturer' : 'joinClass')}</h2>
       <Field
         id={`${id}-code`}
         label={t(isLecturer ? 'lecturerCode' : 'joinCodeLabel')}

@@ -4,6 +4,7 @@ import React, { useId, useState } from 'react';
 import { buildDeadline } from './deadline';
 import { RUBRIC_CRITERIA, rubricFromPercents, toPercentInputs } from './rubric';
 import { Field, FormFooter, describe, useSubmit } from './formParts';
+import { MAX_GROUPS, MAX_GROUP_SIZE } from '../utils/billing';
 
 const capitalise = (s) => s[0].toUpperCase() + s.slice(1);
 
@@ -85,13 +86,16 @@ export function AnnouncementForm({ t, ui, onSubmit }) {
 
 export function AssignmentForm({ t, ui, onSubmit }) {
   const id = useId();
-  const empty = () => ({ title: '', brief: '', date: '', time: '', weights: toPercentInputs() });
+  const empty = () => ({ title: '', brief: '', date: '', time: '', groupCount: '10', groupSize: '5', weights: toPercentInputs() });
   const [values, setValues] = useState(empty);
   const [errors, setErrors] = useState({});
   const { busy, formError, run } = useSubmit(t);
   const set = (key) => (e) => setValues((v) => ({ ...v, [key]: e.target.value }));
   const setWeight = (key) => (e) => setValues((v) => ({ ...v, weights: { ...v.weights, [key]: e.target.value } }));
   const { total } = rubricFromPercents(values.weights);
+  const whole = (value, max) => (/^\d{1,3}$/.test(value.trim()) && Number(value) >= 1 && Number(value) <= max ? Number(value) : null);
+  const groupCount = whole(values.groupCount, MAX_GROUPS);
+  const groupSize = whole(values.groupSize, MAX_GROUP_SIZE);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -101,11 +105,13 @@ export function AssignmentForm({ t, ui, onSubmit }) {
     const { deadline, error } = buildDeadline(values.date, values.time);
     if (error === 'timeInvalid') next.time = t(error);
     else if (error) next.date = t(error);
+    if (!groupCount) next.groupCount = t('groupCountInvalid', { max: MAX_GROUPS });
+    if (!groupSize) next.groupSize = t('groupSizeInvalid', { max: MAX_GROUP_SIZE });
     const { rubric, errors: rubricErrors } = rubricFromPercents(values.weights);
     for (const [k, v] of Object.entries(rubricErrors)) next[k] = t(v);
     setErrors(next);
     if (Object.keys(next).length) return;
-    const body = { title: values.title.trim(), brief: values.brief.trim(), deadline: deadline.toISOString(), rubric };
+    const body = { title: values.title.trim(), brief: values.brief.trim(), deadline: deadline.toISOString(), rubric, groupCount, groupSize };
     if (await run(() => onSubmit(body))) setValues(empty());
   };
 
@@ -126,6 +132,17 @@ export function AssignmentForm({ t, ui, onSubmit }) {
           <input {...describe(`${id}-time`, { error: errors.time })} className={ui.input} value={values.time} onChange={set('time')} placeholder="hh:mm" inputMode="numeric" autoComplete="off" maxLength={5} />
         </Field>
       </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field id={`${id}-groups`} label={t('groupCount')} error={errors.groupCount} ui={ui}>
+          <input {...describe(`${id}-groups`, { error: errors.groupCount })} className={ui.input} value={values.groupCount} onChange={set('groupCount')} inputMode="numeric" autoComplete="off" maxLength={2} />
+        </Field>
+        <Field id={`${id}-size`} label={t('groupSize')} error={errors.groupSize} ui={ui}>
+          <input {...describe(`${id}-size`, { error: errors.groupSize })} className={ui.input} value={values.groupSize} onChange={set('groupSize')} inputMode="numeric" autoComplete="off" maxLength={2} />
+        </Field>
+      </div>
+      <p aria-live="polite" className={`m-0 text-xs font-semibold ${ui.sub}`}>
+        {groupCount && groupSize ? t('groupTotal', { groups: groupCount, size: groupSize, places: groupCount * groupSize }) : ''}
+      </p>
       <fieldset className="m-0 p-0 border-0 grid gap-2" aria-describedby={`${id}-rubric-help ${id}-rubric-total`}>
         <legend className={`${ui.label} mb-1`}>{t('rubricWeights')}</legend>
         <p id={`${id}-rubric-help`} className={`m-0 text-xs ${ui.sub}`}>{t('rubricHelp')}</p>
@@ -145,46 +162,3 @@ export function AssignmentForm({ t, ui, onSubmit }) {
   );
 }
 
-/** Start a group for one assignment. `students` are classmates who are not in a group yet. */
-export function GroupForm({ t, ui, isLecturer, students, onSubmit, onCancel }) {
-  const id = useId();
-  const [name, setName] = useState('');
-  const [chosen, setChosen] = useState([]);
-  const [errors, setErrors] = useState({});
-  const { busy, formError, run } = useSubmit(t);
-  const toggle = (uid) => setChosen((list) => (list.includes(uid) ? list.filter((x) => x !== uid) : [...list, uid]));
-
-  const submit = async (e) => {
-    e.preventDefault();
-    const next = {};
-    if (!name.trim()) next.name = t('fieldRequired');
-    if (isLecturer && chosen.length === 0) next.members = t('chooseMembers');
-    setErrors(next);
-    if (Object.keys(next).length) return;
-    await run(() => onSubmit({ name: name.trim(), memberIds: chosen }));
-  };
-
-  return (
-    <form onSubmit={submit} noValidate className={`grid gap-3 mt-3 pt-3 border-t ${ui.divider}`}>
-      <Field id={`${id}-name`} label={t('groupName')} error={errors.name} ui={ui}>
-        <input {...describe(`${id}-name`, { error: errors.name })} className={ui.input} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoComplete="off" />
-      </Field>
-      <fieldset className="m-0 p-0 border-0">
-        <legend className={ui.label}>{t(isLecturer ? 'groupMembersLecturer' : 'groupMembers')}</legend>
-        {!isLecturer && <p className={`m-0 mb-2 text-xs ${ui.sub}`}>{t('groupMembersHelp')}</p>}
-        <div className="grid gap-1 sm:grid-cols-2 max-h-56 overflow-auto">
-          {students.map((s) => (
-            <label key={s.uid} className="flex items-center gap-2 text-sm cursor-pointer">
-              <input type="checkbox" checked={chosen.includes(s.uid)} onChange={() => toggle(s.uid)} className={ui.focus} />
-              <span className="truncate">{s.name}</span>
-            </label>
-          ))}
-        </div>
-        {errors.members && <p className={`m-0 mt-1 text-xs font-medium ${ui.error}`}>{errors.members}</p>}
-      </fieldset>
-      <FormFooter ui={ui} busy={busy} label={t('createGroup')} busyLabel={t('creating')} formError={formError}>
-        <button type="button" onClick={onCancel} className={ui.ghostBtn}>{t('cancel')}</button>
-      </FormFooter>
-    </form>
-  );
-}

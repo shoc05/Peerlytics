@@ -1,16 +1,15 @@
 // Classes (1IT, 4EE) and modules: /api/classes, /api/courses, /api/assignments. Students and
 // lecturers only. The data is in Firestore: classes and modules in store.js, group
 // workspaces and grades in workspaces.js. Join codes are guessable in theory, so joining is rate limited.
-import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { sendError, zodDetails } from '../auth/errors.js';
 import { getAdmin } from '../auth/firebaseAdmin.js';
 import { createRequireAuth, requireRole } from '../auth/middleware.js';
 import {
-  announcementBody, assignmentBody, classBody, classPatch, courseBody, groupBody, joinBody, uidParam, uuidParam,
+  announcementBody, assignmentBody, assignmentPatch, classBody, classPatch, courseBody, joinBody, joinGroupBody, moveBody, uidParam, uuidParam,
 } from './schemas.js';
 import { CourseError, createCourseStore } from './store.js';
-import { mirrorClass, publishWorkspace, readGrades } from './workspaces.js';
+import { mirrorClass, readGrades } from './workspaces.js';
 
 export const JOIN_LIMIT = { max: 10, windowMs: 60_000 };
 
@@ -43,6 +42,7 @@ export function createCourseRouter({ getClients = getAdmin, store, now = Date.no
   }
   const anyone = [requireAuth, requireRole('student', 'lecturer'), ready];
   const lecturer = [requireAuth, requireRole('lecturer'), ready];
+  const student = [requireAuth, requireRole('student'), ready];
 
   // The name people see comes from the profile, not from the request.
   async function person(req) {
@@ -82,10 +82,11 @@ export function createCourseRouter({ getClients = getAdmin, store, now = Date.no
     res.status(201).json(await courses.createClass(user, { name, collegeRef: user.collegeId }));
   }));
 
-  router.post('/classes/join', anyone, limitJoins, wrap(async (req, res) => {
+  // One box for every code: a class code joins the class, an assignment code shows its groups.
+  router.post('/join', anyone, limitJoins, wrap(async (req, res) => {
     const { code } = parse(joinBody, req.body);
-    const joined = await courses.joinClass(await person(req), code);
-    if (req.user.role === 'student') await mirror(req.user.uid, joined.name);
+    const joined = await courses.useCode(await person(req), code);
+    if (req.user.role === 'student' && joined.kind === 'class') await mirror(req.user.uid, joined.name);
     res.json(joined);
   }));
 
@@ -135,14 +136,26 @@ export function createCourseRouter({ getClients = getAdmin, store, now = Date.no
     res.status(201).json(await courses.createAssignment(await person(req), idOf(req), body));
   }));
 
-  // ── Groups: one live workspace per group, for one assignment ──
-  router.post('/assignments/:id/groups', anyone, wrap(async (req, res) => {
+  // ── Groups: one live workspace per group, made with the assignment ──
+  router.patch('/assignments/:id', lecturer, wrap(async (req, res) => {
+    res.json(await courses.updateAssignment(req.user.uid, idOf(req), parse(assignmentPatch, req.body)));
+  }));
+
+  router.post('/assignments/:id/groups', lecturer, wrap(async (req, res) => {
+    res.status(201).json(await courses.addGroup(await person(req), idOf(req)));
+  }));
+
+  router.post('/assignments/:id/join', student, limitJoins, wrap(async (req, res) => {
     const assignmentId = idOf(req);
-    const body = parse(groupBody, req.body);
-    const user = await person(req);
-    const id = `group-${randomUUID()}`;
-    const group = await courses.createGroup(user, assignmentId, { ...body, id }, (tx, g) => publishWorkspace(tx, firestore(), g, user));
-    res.status(201).json(group);
+    const body = parse(joinGroupBody, req.body);
+    res.json(await courses.joinGroup(await person(req), assignmentId, body));
+  }));
+
+  router.put('/assignments/:id/students/:uid', lecturer, wrap(async (req, res) => {
+    const assignmentId = idOf(req);
+    const uid = parse(uidParam, req.params.uid);
+    const { groupId } = parse(moveBody, req.body);
+    res.json(await courses.moveStudent(await person(req), assignmentId, uid, groupId));
   }));
 
   return router;

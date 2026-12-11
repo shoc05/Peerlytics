@@ -13,6 +13,7 @@ import { CreateCourseForm } from './CourseForms';
 import { CreateClassForm, JoinClassForm } from './ClassForms';
 import ClassCard from './ClassCard';
 import CoursePage from './CoursePage';
+import GroupPicker from './GroupPicker';
 
 function UnavailableNotice({ t, ui }) {
   return (
@@ -91,6 +92,7 @@ export default function CoursesPanel({
   const [openCourseId, setOpenCourseId] = useState(null);
   const [classId, setClassId] = useState('');
   const [search, setSearch] = useState('');
+  const [opened, setOpened] = useState(null); // { code, assignment } after an assignment code
   // From a join link or the sign-up form. Kept in state, so it is used once and then forgotten.
   const [pendingCode] = useState(() => readPendingJoinCode());
   useEffect(() => { savePendingJoinCode(''); }, []);
@@ -131,11 +133,27 @@ export default function CoursesPanel({
   const putClass = (next) => setClasses((list) => (list.some((c) => c.id === next.id) ? list.map((c) => (c.id === next.id ? next : c)) : [...list, next]));
 
   const onJoin = async (code) => {
-    const joined = await api.joinClass(code);
+    const joined = await api.useCode(code);
+    if (joined.kind === 'assignment') {
+      setOpened({ code, assignment: joined });
+      return;
+    }
     putClass(joined);
     pushToast(t('joined', { title: joined.name }));
     onClassJoined?.();
     load();
+  };
+  const onPickGroup = async (groupId) => {
+    const { code, assignment } = opened;
+    try {
+      const group = await api.joinGroup(assignment.id, { groupId, code });
+      pushToast(t('joinedGroup', { name: group.name }));
+      onOpenWorkspace(group.id);
+    } catch (err) {
+      const fresh = await api.useCode(code).catch(() => null); // someone else may have taken the place
+      if (fresh) setOpened({ code, assignment: fresh });
+      throw err;
+    }
   };
   const onCreateClass = async (body) => {
     const made = await api.createClass(body);
@@ -172,6 +190,30 @@ export default function CoursesPanel({
     );
   }
 
+  if (opened) {
+    const { assignment } = opened;
+    const mine = assignment.groups.find((g) => g.members.some((m) => m.uid === uid));
+    return (
+      <div className={`p-4 sm:p-8 overflow-auto ${ui.txt}`}>
+        <button type="button" onClick={() => setOpened(null)} className={`${ui.ghostBtn} mb-4`}><span aria-hidden="true">←</span> {t('back')}</button>
+        <section className={`${ui.card} max-w-3xl`}>
+          <div className={`text-xs font-semibold ${ui.sub}`}>{assignment.courseCode}</div>
+          <h1 className="m-0 text-xl font-bold break-words">{assignment.title}</h1>
+          <p className={`m-0 mt-1 mb-4 text-xs font-semibold ${ui.sub}`}>{t('due', { date: formatDateTime(assignment.deadline) })}</p>
+          <p className="m-0 mb-5 text-sm whitespace-pre-wrap break-words">{assignment.brief}</p>
+          {mine ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-semibold">{t('yourGroup', { name: mine.name })}</span>
+              <button type="button" className={ui.primaryBtn} onClick={() => onOpenWorkspace(mine.id)}>{t('openWorkspace')}</button>
+            </div>
+          ) : (
+            <GroupPicker assignment={assignment} groups={assignment.groups} t={t} ui={ui} onJoin={onPickGroup} />
+          )}
+        </section>
+      </div>
+    );
+  }
+
   const myClass = isLecturer ? null : classes[0];
   if (!isLecturer && !myClass) {
     return (
@@ -180,7 +222,7 @@ export default function CoursesPanel({
         <section className={`${ui.card} max-w-lg`}>
           <p className="m-0 text-lg font-bold">{t('noClassTitle')}</p>
           <p className={`m-0 mt-1 mb-5 text-sm ${ui.sub}`}>{t('noClassBody')}</p>
-          <JoinClassForm t={t} ui={ui} initialCode={pendingCode} onSubmit={onJoin} />
+          <JoinClassForm t={t} ui={ui} title={t('haveCode')} initialCode={pendingCode} onSubmit={onJoin} />
         </section>
       </div>
     );
@@ -250,6 +292,7 @@ export default function CoursesPanel({
               <p className={`m-0 mt-1 text-xs ${ui.sub}`}>{t('classLecturers', { names: myClass.lecturerNames.join(', ') })}</p>
             </section>
           )}
+          {myClass && <section className={ui.card}><JoinClassForm t={t} ui={ui} title={t('haveCode')} initialCode={pendingCode} onSubmit={onJoin} /></section>}
           <Upcoming courses={courses} t={t} ui={ui} onOpen={setOpenCourseId} />
           {isLecturer && (
             <>

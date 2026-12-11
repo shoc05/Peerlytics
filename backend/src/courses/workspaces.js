@@ -3,56 +3,86 @@
 import { FieldValue } from 'firebase-admin/firestore';
 
 /**
- * Create the live workspace inside the caller's transaction, the same shape the app's own
- * createProjectGroup makes.
+ * An empty workspace for one group of an assignment. Clients can't change who is in it
+ * (firestore.rules): students take a place and lecturers move them through the store.
  */
-export async function publishWorkspace(tx, db, group, creator) {
-  const profiles = await tx.getAll(...group.members.map((m) => db.collection('users').doc(m.uid)));
-  tx.set(db.collection('groups').doc(group.id), {
-    id: group.id,
-    name: group.name,
+export function createGroupWorkspace(tx, db, { id, name, number, course, assignment }) {
+  tx.create(db.collection('groups').doc(id), {
+    id,
+    name,
+    groupNumber: number,
     createdDate: new Date().toISOString(),
-    deadline: group.deadline,
-    deadlineAt: new Date(group.deadline), // what firestore.rules and the deadline job compare with
+    deadline: assignment.deadline,
+    deadlineAt: new Date(assignment.deadline), // what firestore.rules and the deadline job compare with
     locked: false,
-    memberIds: group.members.map((m) => m.uid),
-    lecturerIds: group.lecturerIds,
+    memberIds: [],
+    memberNames: {},
+    maxPeople: assignment.groupSize,
+    lecturerIds: course.lecturerIds,
     submittedToLecturers: [],
     createdAt: FieldValue.serverTimestamp(),
-    assignmentId: group.assignmentId,
-    assignmentTitle: group.assignmentTitle,
-    courseId: group.courseId,
-    courseCode: group.courseCode,
-    className: group.className,
+    assignmentId: assignment.id,
+    assignmentTitle: assignment.title,
+    courseId: assignment.courseId,
+    courseCode: course.code,
+    className: course.className,
+    collegeId: assignment.collegeId,
   });
-  group.members.forEach((m, i) => {
-    tx.set(db.collection('analytics').doc(group.id).collection('members').doc(m.uid), {
-      uid: m.uid,
-      name: m.name,
-      role: 'student',
-      edits: 0,
-      timeSpent: 0,
-      taskCompletion: 0,
-      difficulty: 1,
-      contributions: [0, 0, 0, 0, 0, 0],
-      heatmap: [0, 0, 0, 0, 0, 0, 0],
+}
+
+const contribution = (db, groupId, uid) => db.collection('analytics').doc(groupId).collection('members').doc(uid);
+
+/**
+ * Put one student in `to` and take them out of `from` (either may be null), both
+ * { ref, data }. `movedBy` is the lecturer, whose student is then told. Reads come first.
+ */
+export async function moveMember(tx, db, { student, from, to, movedBy = null }) {
+  const userRef = db.collection('users').doc(student.uid);
+  const [profile, had, has] = await Promise.all([
+    tx.get(userRef),
+    from ? tx.get(contribution(db, from.ref.id, student.uid)) : null,
+    to ? tx.get(contribution(db, to.ref.id, student.uid)) : null,
+  ]);
+  if (from) {
+    tx.update(from.ref, {
+      memberIds: from.data.memberIds.filter((id) => id !== student.uid),
+      [`memberNames.${student.uid}`]: FieldValue.delete(),
     });
-    const user = db.collection('users').doc(m.uid);
-    if (profiles[i].exists && !profiles[i].get('groupId')) tx.set(user, { groupId: group.id }, { merge: true });
-    if (m.uid !== creator.uid) {
-      tx.set(user.collection('notifications').doc(), {
-        type: 'invite',
-        message: `${creator.name} added you to "${group.name}" for ${group.courseCode}: ${group.assignmentTitle}`,
-        groupId: group.id,
-        workspaceName: group.name,
-        invitedByName: creator.name,
-        invitedByUid: creator.uid,
+    // Keep the record of anyone who did work there.
+    if (had.exists && !had.get('edits') && !had.get('timeSpent')) tx.delete(had.ref);
+  }
+  if (to) {
+    tx.update(to.ref, { memberIds: [...to.data.memberIds, student.uid], [`memberNames.${student.uid}`]: student.name });
+    if (!has.exists) {
+      tx.set(has.ref, {
+        uid: student.uid,
+        name: student.name,
         role: 'student',
-        read: false,
-        createdAt: FieldValue.serverTimestamp(),
+        edits: 0,
+        timeSpent: 0,
+        taskCompletion: 0,
+        difficulty: 1,
+        contributions: [0, 0, 0, 0, 0, 0],
+        heatmap: [0, 0, 0, 0, 0, 0, 0],
       });
     }
-  });
+  }
+  const current = profile.exists ? profile.get('groupId') : null;
+  if (to && (!current || current === from?.ref.id)) tx.set(userRef, { groupId: to.ref.id }, { merge: true });
+  if (!to && from && current === from.ref.id) tx.set(userRef, { groupId: null }, { merge: true });
+  if (to && movedBy) {
+    tx.set(userRef.collection('notifications').doc(), {
+      type: 'invite',
+      message: `${movedBy.name} put you in "${to.data.name}" for ${to.data.courseCode}: ${to.data.assignmentTitle}`,
+      groupId: to.ref.id,
+      workspaceName: to.data.name,
+      invitedByName: movedBy.name,
+      invitedByUid: movedBy.uid,
+      role: 'student',
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  }
 }
 
 /** One row per member and group: the grade a lecturer saved, or null. Students get only their own. */

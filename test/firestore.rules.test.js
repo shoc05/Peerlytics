@@ -606,6 +606,13 @@ test("a module group's assignment and deadline are the server's; its members kee
   const db = testEnvironment.authenticatedContext('mod-stu', { role: 'student' }).firestore();
   await assertFails(update(doc(db, 'groups/mod-g'), { deadline: '2028-01-01T00:00:00Z' }));
   await assertFails(update(doc(db, 'groups/mod-g'), { assignmentId: 'as-2' }));
+  // Places are the server's: nobody lets a friend in, leaves, or deletes the group.
+  await assertFails(update(doc(db, 'groups/mod-g'), { memberIds: ['mod-stu', 'friend'] }));
+  await assertFails(update(doc(db, 'groups/mod-g'), { memberIds: [] }));
+  await assertFails(update(doc(db, 'groups/mod-g'), { lecturerIds: ['mod-lec', 'someone'] }));
+  await assertFails(update(doc(db, 'groups/mod-g'), { memberNames: { 'mod-stu': 'Other' } }));
+  await assertFails(deleteDoc(doc(db, 'groups/mod-g')));
+  await assertSucceeds(update(doc(db, 'groups/mod-g'), { submittedToLecturers: arrayUnion('mod-lec') }));
   await assertFails(update(doc(db, 'groups/free-g'), { assignmentId: 'as-1' }));
   await assertFails(setDoc(doc(db, 'groups/mod-new'), { name: 'X', memberIds: ['mod-stu'], lecturerIds: [], submittedToLecturers: [], assignmentId: 'as-1' }));
   await assertSucceeds(update(doc(db, 'groups/mod-g'), { name: 'Renamed' }));
@@ -747,7 +754,7 @@ test('licences: read by super admins and that college\'s admin, written by no cl
 test('classes, modules, assignments and the "taken" records are closed to every client', async () => {
   const paths = [
     'classes/c1', 'classes/c1/members/model-stu', 'courses/m1', 'courses/m1/announcements/a1',
-    'assignments/as1', 'assignments/as1/members/model-stu', 'assignments/as1/groupNames/n1',
+    'assignments/as1', 'assignments/as1/members/model-stu',
     'classNames/k1', 'joinCodes/ABCDEFGH', 'studentClasses/model-stu', 'collegeSlugs/cst',
   ];
   await testEnvironment.withSecurityRulesDisabled(async (context) => {

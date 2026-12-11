@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterCourses, freeStudents, groupOf, upcomingDeadlines } from './courseList.js';
+import { filterCourses, groupOf, placesOf, upcomingDeadlines } from './courseList.js';
 
 const courses = [
   { id: 'a', code: 'CTE101', title: 'Programming', lecturerName: 'Karma', classId: 'x', className: '1IT', nextAssignment: { title: 'Late', deadline: '2027-03-01T00:00:00Z' } },
@@ -21,13 +21,13 @@ test('deadlines are soonest first, without modules that have none', () => {
   assert.deepEqual(ids(upcomingDeadlines(courses, 1)), ['b']);
 });
 
-test('a student in a group is not offered again for that assignment only', () => {
-  const course = {
-    members: [{ uid: 'l', role: 'lecturer' }, { uid: 's1', role: 'student' }, { uid: 's2', role: 'student' }],
-    groups: [{ id: 'g', assignmentId: 'as1', members: [{ uid: 's1' }] }],
-  };
-  assert.deepEqual(freeStudents(course, 'as1').map((m) => m.uid), ['s2']);
-  assert.deepEqual(freeStudents(course, 'as2').map((m) => m.uid), ['s1', 's2']);
-  assert.equal(groupOf(course, 'as1', 's1').id, 'g');
-  assert.equal(groupOf(course, 'as1', 's2'), null);
+test('a student has a group per assignment, and places are counted', () => {
+  const groups = [
+    { id: 'g1', assignmentId: 'as1', status: 'submitted', members: [{ uid: 's1' }, { uid: 's2' }] },
+    { id: 'g2', assignmentId: 'as1', status: 'open', members: [] },
+  ];
+  assert.equal(groupOf({ groups }, 'as1', 's1').id, 'g1');
+  assert.equal(groupOf({ groups }, 'as2', 's1'), null);
+  assert.equal(groupOf({ groups }, 'as1', 's3'), null);
+  assert.deepEqual(placesOf({ groupSize: 5 }, groups), { taken: 2, places: 10, submitted: 1 });
 });

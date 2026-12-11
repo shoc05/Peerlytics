@@ -52,7 +52,7 @@ async function call(method, path, token, body) {
 }
 
 test('every route needs a sign-in and a student or lecturer role', async () => {
-  for (const [method, path] of [['GET', '/classes'], ['POST', '/classes/join'], ['GET', '/courses'], ['GET', `/courses/${ID}`], ['POST', `/assignments/${ID}/groups`]]) {
+  for (const [method, path] of [['GET', '/classes'], ['POST', '/join'], ['GET', '/courses'], ['GET', `/courses/${ID}`], ['POST', `/assignments/${ID}/join`]]) {
     assert.equal((await call(method, `/api${path}`)).status, 401, path);
     assert.equal((await call(method, `/api${path}`, 'boss')).status, 403, path);
     assert.equal((await call(method, `/api${path}`, 'new')).body.code, 'NO_ROLE', path);
@@ -63,6 +63,7 @@ test('students cannot use the lecturer routes', async () => {
   for (const [method, path] of [
     ['POST', '/classes'], ['PATCH', `/classes/${ID}`], ['DELETE', `/classes/${ID}`], ['GET', `/classes/${ID}/members`],
     ['DELETE', `/classes/${ID}/members/x`], ['POST', '/courses'], ['POST', `/courses/${ID}/announcements`], ['POST', `/courses/${ID}/assignments`],
+    ['PATCH', `/assignments/${ID}`], ['POST', `/assignments/${ID}/groups`], ['PUT', `/assignments/${ID}/students/stu2`],
   ]) assert.equal((await call(method, `/api${path}`, 'stu', method === 'GET' ? undefined : {})).status, 403, path);
 });
 
@@ -71,31 +72,34 @@ test('without a database the routes say so', async () => {
 });
 
 test('joining cleans the code, uses the profile name and puts the class on the profile', async () => {
-  store.joinClass = record('joinClass', { id: ID, name: '1IT' });
-  const r = await call('POST', '/api/classes/join', 'stu', { code: ' abcd-2345 ' });
+  store.useCode = record('useCode', { kind: 'class', id: ID, name: '1IT' });
+  const r = await call('POST', '/api/join', 'stu', { code: ' abcd-2345 ' });
   assert.equal(r.status, 200);
   assert.equal(calls[0][1].name, 'Pema');
   assert.equal(calls[0][1].role, 'student');
   assert.equal(calls[0][2], 'ABCD2345');
   assert.equal(fs.store.get('users/stu').classSection, '1IT');
-  await call('POST', '/api/classes/join', 'lec', { code: 'ABCD2345' });
+  await call('POST', '/api/join', 'lec', { code: 'ABCD2345' });
   assert.equal(fs.store.get('users/lec').classSection, undefined, 'a lecturer has no single class');
+  store.useCode = async () => ({ kind: 'assignment', id: ID, title: 'Report', name: 'not a class' });
+  await call('POST', '/api/join', 'stu', { code: 'ABCD2345' });
+  assert.equal(fs.store.get('users/stu').classSection, '1IT', 'an assignment code changes no class');
 });
 
 test('a second class is refused with a clear message', async () => {
-  store.joinClass = async () => { throw new CourseError(409, 'ALREADY_IN_CLASS'); };
-  const r = await call('POST', '/api/classes/join', 'stu', { code: 'ABCD2345' });
+  store.useCode = async () => { throw new CourseError(409, 'ALREADY_IN_CLASS'); };
+  const r = await call('POST', '/api/join', 'stu', { code: 'ABCD2345' });
   assert.equal(r.status, 409);
   assert.match(r.body.error, /one class only/);
 });
 
 test('guessing codes is rate limited per person', async () => {
-  store.joinClass = async () => { throw new CourseError(404, 'JOIN_CODE_INVALID'); };
-  for (let i = 0; i < JOIN_LIMIT.max; i += 1) assert.equal((await call('POST', '/api/classes/join', 'stu', { code: 'X' })).status, 404);
-  const r = await call('POST', '/api/classes/join', 'stu', { code: 'X' });
+  store.useCode = async () => { throw new CourseError(404, 'JOIN_CODE_INVALID'); };
+  for (let i = 0; i < JOIN_LIMIT.max; i += 1) assert.equal((await call('POST', '/api/join', 'stu', { code: 'X' })).status, 404);
+  const r = await call('POST', '/api/join', 'stu', { code: 'X' });
   assert.equal(r.status, 429);
   assert.equal(r.retryAfter, '60');
-  assert.equal((await call('POST', '/api/classes/join', 'lec', { code: 'X' })).status, 404);
+  assert.equal((await call('POST', '/api/join', 'lec', { code: 'X' })).status, 404);
 });
 
 test('removing a student clears the class on their profile', async () => {
@@ -108,10 +112,13 @@ test('removing a student clears the class on their profile', async () => {
 test('bodies are checked; bad ids are 404', async () => {
   assert.equal((await call('POST', '/api/classes', 'lec', { name: '1IT!' })).body.details[0].path, 'name');
   assert.equal((await call('GET', '/api/courses/nope', 'stu')).status, 404);
-  const good = { title: 'Report', brief: 'Do it', deadline: new Date(clock + 1000).toISOString(), rubric: { time: 0.3333, edits: 0.3333, writing: 0.3334, tasks: 0 } };
+  const good = { title: 'Report', brief: 'Do it', deadline: new Date(clock + 1000).toISOString(), groupCount: 10, groupSize: 5, rubric: { time: 0.3333, edits: 0.3333, writing: 0.3334, tasks: 0 } };
   assert.equal(assignmentBody.safeParse(good).success, false, 'rounds to 99%');
   good.rubric = { time: 0.1, edits: 0.2, writing: 0.5, tasks: 0.2 };
   assert.equal(assignmentBody.safeParse(good).success, true);
+  for (const bad of [{ groupCount: 0 }, { groupCount: 61 }, { groupSize: 0 }, { groupSize: 11 }, { groupSize: 2.5 }]) {
+    assert.equal(assignmentBody.safeParse({ ...good, ...bad }).success, false, JSON.stringify(bad));
+  }
   assert.equal((await call('POST', `/api/courses/${ID}/assignments`, 'lec', { ...good, deadline: new Date(clock).toISOString() })).body.code, 'DEADLINE_IN_PAST');
 });
 
@@ -122,36 +129,26 @@ test('class names and codes are normalised', () => {
   for (let i = 0; i < 50; i += 1) assert.match(newCode(), /^[A-HJKMNP-Z2-9]{8}$/);
 });
 
-const published = {
-  name: 'Team A', members: [{ uid: 'stu', name: 'Pema' }, { uid: 'stu2', name: 'Dorji' }], lecturerIds: ['lec'], deadline: '2027-01-01T00:00:00.000Z',
-  assignmentId: ID, assignmentTitle: 'Report', courseId: ID, courseCode: 'CTE101', className: '1IT',
-};
+test('a student joins one group; the lecturer cannot take a place', async () => {
+  store.joinGroup = record('joinGroup', { id: 'group-1' });
+  assert.equal((await call('POST', `/api/assignments/${ID}/join`, 'lec', { groupId: 'group-1' })).status, 403);
+  assert.equal((await call('POST', `/api/assignments/${ID}/join`, 'stu', { groupId: 'a/b' })).body.code, 'INVALID_BODY');
+  assert.equal((await call('POST', `/api/assignments/${ID}/join`, 'stu', { groupId: 'group-1', code: 'abcd 2345' })).status, 200);
+  assert.deepEqual([calls[0][1].name, calls[0][2], calls[0][3]], ['Pema', ID, { groupId: 'group-1', code: 'ABCD2345' }]);
+});
 
-test('a group becomes a live workspace, and members are told', async () => {
-  fs.store.set('users/stu2', { name: 'Dorji', groupId: 'old-group' });
-  store.createGroup = async (user, _id, body, publish) => {
-    await fs.runTransaction((tx) => publish(tx, { ...published, id: body.id }));
-    return { id: body.id, name: body.name };
-  };
-  const r = await call('POST', `/api/assignments/${ID}/groups`, 'stu', { name: 'Team A', memberIds: ['stu2'] });
-  assert.equal(r.status, 201);
-  const group = fs.store.get(`groups/${r.body.id}`);
-  assert.deepEqual(group.memberIds, ['stu', 'stu2']);
-  assert.deepEqual(group.lecturerIds, ['lec']);
-  assert.deepEqual(group.submittedToLecturers, [], 'lecturers see nothing before submission');
-  assert.equal(group.deadline, published.deadline);
-  assert.equal(fs.store.get('users/stu').groupId, r.body.id);
-  assert.equal(fs.store.get('users/stu2').groupId, 'old-group');
-  const notes = [...fs.store.keys()].filter((k) => k.includes('/notifications/'));
-  assert.equal(notes.length, 1);
-  assert.ok(notes[0].startsWith('users/stu2/'));
+test('the lecturer moves a student by uid, and takes them out with null', async () => {
+  store.moveStudent = record('moveStudent', {});
+  for (const groupId of ['group-2', null]) assert.equal((await call('PUT', `/api/assignments/${ID}/students/stu`, 'lec', { groupId })).status, 200);
+  assert.deepEqual(calls.map((c) => c.slice(2)), [[ID, 'stu', 'group-2'], [ID, 'stu', null]]);
+  assert.equal((await call('PUT', `/api/assignments/${ID}/students/stu`, 'lec', {})).body.code, 'INVALID_BODY');
 });
 
 test('a student sees only their own grade; the lecturer sees the group', async () => {
   fs.store.set('groups/g1', {});
   fs.store.set('groups/g1/grades/stu', { grade: 8 });
   fs.store.set('groups/g1/grades/stu2', { grade: 5 });
-  store.getCourse = async () => ({ id: ID, groups: [{ id: 'g1', members: published.members, assignmentTitle: 'Report' }] });
+  store.getCourse = async () => ({ id: ID, groups: [{ id: 'g1', members: [{ uid: 'stu', name: 'Pema' }, { uid: 'stu2', name: 'Dorji' }], assignmentTitle: 'Report' }] });
   const own = (await call('GET', `/api/courses/${ID}`, 'stu')).body;
   assert.deepEqual(own.grades.map((g) => [g.studentName, g.grade]), [['Pema', 8]]);
   const all = (await call('GET', `/api/courses/${ID}`, 'lec')).body;

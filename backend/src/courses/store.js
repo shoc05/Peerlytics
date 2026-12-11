@@ -7,7 +7,10 @@
 import { randomUUID } from 'node:crypto';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { toMillis } from '../../../src/utils/billing.js';
+import { MAX_GROUPS } from '../../../src/utils/billing.js';
+import { lecturerCovered } from '../billing/coverage.js';
 import { newCode } from './schemas.js';
+import { createGroupWorkspace, moveMember } from './workspaces.js';
 
 export class CourseError extends Error {
   constructor(status, code) {
@@ -21,21 +24,39 @@ const fail = (status, code) => {
   throw new CourseError(status, code);
 };
 const iso = (value) => new Date(toMillis(value)).toISOString();
-const byName = (a, b) => a.name.localeCompare(b.name);
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }); // Group 2 before Group 10
 const CODE = /^[A-HJKMNP-Z2-9]{8}$/;
 // One 1IT per college; without a college, one per lecturer.
 const classNameKey = (collegeId, ownerId, name) => `${collegeId ? `c:${collegeId}` : `u:${ownerId}`}|${name}`;
-// A group name may hold any character, a document id may not.
-const groupNameKey = (name) => `n:${encodeURIComponent(name)}`;
 const displayName = ({ name, email }) => String(name || email?.split('@')[0] || 'User').trim().slice(0, 100) || 'User';
 
-const assignmentView = (snap) => {
-  const a = snap.data();
-  return { id: snap.id, title: a.title, brief: a.brief, deadline: iso(a.deadline), rubric: a.rubric };
-};
+const assignmentView = (id, a, teaches) => ({
+  id,
+  title: a.title,
+  brief: a.brief,
+  deadline: iso(a.deadline),
+  rubric: a.rubric,
+  groupCount: a.groupCount,
+  groupSize: a.groupSize,
+  joinOpen: a.joinOpen,
+  ...(teaches ? { joinCode: a.joinCode } : {}), // only its lecturers get the code
+});
 
-/** @param {FirebaseFirestore.Firestore} db */
-export function createCourseStore(db, { now = Date.now } = {}) {
+const groupView = (id, g) => ({
+  id,
+  name: g.name,
+  assignmentId: g.assignmentId,
+  assignmentTitle: g.assignmentTitle,
+  status: g.submittedToLecturers.length > 0 ? 'submitted' : g.locked === true ? 'locked' : 'open',
+  members: g.memberIds.map((uid) => ({ uid, name: g.memberNames[uid] || 'User' })).sort(byName),
+});
+
+/**
+ * @param {FirebaseFirestore.Firestore} db
+ * @param {{ now?: () => number, covered?: (user: object) => Promise<boolean> }} deps
+ *   covered: may this lecturer use a running plan (billing/coverage.js)?
+ */
+export function createCourseStore(db, { now = Date.now, covered = (user) => lecturerCovered(db, user, now()) } = {}) {
   const col = (name) => db.collection(name);
   const classRef = (id) => col('classes').doc(id);
   const courseRef = (id) => col('courses').doc(id);
@@ -73,6 +94,24 @@ export function createCourseStore(db, { now = Date.now } = {}) {
     const mine = await reader.get(classOfStudent(uid));
     return mine.exists && mine.get('classId') === course.classId;
   }
+
+  /** The assignment and its course, when `uid` teaches it. */
+  async function teachingAssignment(reader, assignmentId, uid) {
+    const snap = await reader.get(assignmentRef(assignmentId));
+    const course = snap.exists ? await reader.get(courseRef(snap.get('courseId'))) : null;
+    if (!course?.exists || !course.get('lecturerIds').includes(uid)) fail(404, 'ASSIGNMENT_NOT_FOUND');
+    return { a: snap.data(), course: course.data() };
+  }
+
+  /** One group of this assignment as { ref, data }. */
+  async function groupFor(tx, assignmentId, groupId) {
+    const ref = col('groups').doc(groupId);
+    const snap = await tx.get(ref);
+    if (!snap.exists || snap.get('assignmentId') !== assignmentId) fail(404, 'GROUP_NOT_FOUND');
+    return { ref, data: snap.data() };
+  }
+
+  const isLocked = (group) => group.locked === true || toMillis(group.deadlineAt) <= now();
 
   const direct = { get: (ref) => ref.get() };
 
@@ -137,7 +176,7 @@ export function createCourseStore(db, { now = Date.now } = {}) {
       if (!CODE.test(code)) fail(404, 'JOIN_CODE_INVALID');
       return db.runTransaction(async (tx) => {
         const found = await tx.get(col('joinCodes').doc(code));
-        if (!found.exists || found.get('role') !== user.role) fail(404, 'JOIN_CODE_INVALID');
+        if (!found.exists || !found.get('classId') || found.get('role') !== user.role) fail(404, 'JOIN_CODE_INVALID');
         const ref = classRef(found.get('classId'));
         const memberRef = ref.collection('members').doc(user.uid);
         const [snap, member, mine] = await Promise.all([tx.get(ref), tx.get(memberRef), tx.get(classOfStudent(user.uid))]);
@@ -158,6 +197,26 @@ export function createCourseStore(db, { now = Date.now } = {}) {
         }
         return classView(ref.id, c, user.uid);
       });
+    },
+
+    /** What a code opens: a class (which is joined) or an assignment (whose groups are shown). */
+    async useCode(user, code) {
+      if (!CODE.test(code)) fail(404, 'JOIN_CODE_INVALID');
+      const found = await col('joinCodes').doc(code).get();
+      const assignmentId = found.exists ? found.get('assignmentId') : null;
+      if (!assignmentId) return { kind: 'class', ...(await this.joinClass(user, code)) };
+      if (user.role !== 'student') fail(404, 'JOIN_CODE_INVALID');
+      const [snap, groups] = await Promise.all([
+        assignmentRef(assignmentId).get(),
+        col('groups').where('assignmentId', '==', assignmentId).get(),
+      ]);
+      const a = snap.data();
+      return {
+        kind: 'assignment',
+        ...assignmentView(assignmentId, a, false),
+        courseCode: a.courseCode,
+        groups: groups.docs.map((d) => groupView(d.id, d.data())).sort(byName),
+      };
     },
 
     async updateClass(uid, classId, { joinEnabled, newCodes }) {
@@ -271,33 +330,19 @@ export function createCourseStore(db, { now = Date.now } = {}) {
         classRef(course.classId).collection('members').where('role', '==', 'student').get(),
         col('groups').where('courseId', '==', courseId).get(),
       ]);
-      const names = new Map(students.docs.map((d) => [d.id, d.get('name')]));
       const order = new Map(assignments.docs.map((d, i) => [d.id, i]));
       const groups = workspaces.docs.map((d) => ({ id: d.id, ...d.data() }));
-      // A member who has since left the class: their name comes from the profile.
-      const missing = [...new Set(groups.flatMap((g) => g.memberIds))].filter((id) => !names.has(id));
-      if (missing.length) {
-        const profiles = await db.getAll(...missing.map((id) => col('users').doc(id)));
-        for (const p of profiles) names.set(p.id, displayName(p.data() ?? {}));
-      }
       return {
         ...view,
         announcements: announcements.docs.map((d) => ({ id: d.id, body: d.get('body'), authorName: d.get('authorName'), createdAt: iso(d.get('createdAt')) })),
-        assignments: assignments.docs.map(assignmentView),
+        assignments: assignments.docs.map((d) => assignmentView(d.id, d.data(), course.lecturerIds.includes(uid))),
         members: [
           ...course.lecturerIds.map((id) => ({ uid: id, name: course.lecturerName, role: 'lecturer' })),
           ...students.docs.map((d) => ({ uid: d.id, name: d.get('name'), role: 'student' })).sort(byName),
         ],
         groups: groups
           .sort((a, b) => order.get(a.assignmentId) - order.get(b.assignmentId) || byName(a, b))
-          .map((g) => ({
-            id: g.id,
-            name: g.name,
-            assignmentId: g.assignmentId,
-            assignmentTitle: g.assignmentTitle,
-            status: g.locked === true ? 'locked' : 'open',
-            members: g.memberIds.map((id) => ({ uid: id, name: names.get(id) })).sort(byName),
-          })),
+          .map((g) => groupView(g.id, g)),
       };
     },
 
@@ -310,72 +355,124 @@ export function createCourseStore(db, { now = Date.now } = {}) {
       return { id: ref.id, body, authorName, createdAt: iso(createdAt) };
     },
 
-    async createAssignment(user, courseId, { title, brief, deadline, rubric }) {
-      const course = await teachingCourse(direct, courseId, user.uid);
+    /** The assignment, its empty groups and its one student code, all or nothing. */
+    async createAssignment(user, courseId, { title, brief, deadline, rubric, groupCount, groupSize }) {
+      if (!(await covered(user))) fail(403, 'PLAN_NEEDED');
       const weights = Object.fromEntries(['time', 'edits', 'writing', 'tasks'].map((k) => [k, Math.round(rubric[k] * 100) / 100]));
-      const ref = assignmentRef(randomUUID());
-      await ref.create({
-        courseId,
-        courseCode: course.code,
-        classId: course.classId,
+      const id = randomUUID();
+      const a = {
         title,
         brief,
-        deadline: Timestamp.fromDate(new Date(deadline)),
+        deadline: new Date(deadline).toISOString(),
         rubric: weights,
-        createdBy: user.uid,
-        createdAt: FieldValue.serverTimestamp(),
+        groupCount,
+        groupSize,
+        joinCode: newCode(),
+        joinOpen: true,
+        courseId,
+        collegeId: user.collegeId ?? null,
+      };
+      await db.runTransaction(async (tx) => {
+        const course = await teachingCourse(tx, courseId, user.uid);
+        tx.create(assignmentRef(id), {
+          ...a,
+          deadline: Timestamp.fromDate(new Date(deadline)),
+          courseCode: course.code,
+          classId: course.classId,
+          createdBy: user.uid,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        tx.create(col('joinCodes').doc(a.joinCode), { assignmentId: id, role: 'student' });
+        for (let number = 1; number <= groupCount; number += 1) {
+          createGroupWorkspace(tx, db, { id: `group-${randomUUID()}`, name: `Group ${number}`, number, course, assignment: { id, ...a } });
+        }
       });
-      return { id: ref.id, title, brief, deadline: new Date(deadline).toISOString(), rubric: weights };
+      return assignmentView(id, a, true);
+    },
+
+    /** Close or open joining, or replace a code that got out. */
+    async updateAssignment(uid, assignmentId, { joinOpen, newCode: replace }) {
+      return db.runTransaction(async (tx) => {
+        const { a } = await teachingAssignment(tx, assignmentId, uid);
+        const change = {};
+        if (joinOpen !== undefined) change.joinOpen = joinOpen;
+        if (replace) {
+          change.joinCode = newCode();
+          tx.delete(col('joinCodes').doc(a.joinCode));
+          tx.create(col('joinCodes').doc(change.joinCode), { assignmentId, role: 'student' });
+        }
+        tx.update(assignmentRef(assignmentId), change);
+        return assignmentView(assignmentId, { ...a, ...change }, true);
+      });
+    },
+
+    async addGroup(user, assignmentId) {
+      if (!(await covered(user))) fail(403, 'PLAN_NEEDED');
+      const id = `group-${randomUUID()}`;
+      await db.runTransaction(async (tx) => {
+        const { a, course } = await teachingAssignment(tx, assignmentId, user.uid);
+        if (toMillis(a.deadline) <= now()) fail(409, 'DEADLINE_PASSED');
+        if (a.groupCount >= MAX_GROUPS) fail(409, 'TOO_MANY_GROUPS');
+        const number = a.groupCount + 1;
+        tx.update(assignmentRef(assignmentId), { groupCount: number });
+        createGroupWorkspace(tx, db, { id, name: `Group ${number}`, number, course, assignment: { ...a, id: assignmentId, deadline: iso(a.deadline) } });
+      });
+      return groupView(id, (await col('groups').doc(id).get()).data());
     },
 
     /**
-     * Add a group. `publish(tx, group)` writes the workspace in the same transaction, so a group
-     * is either complete or not there at all. It must do its reads before its writes.
+     * A student takes a place in a group. They need the assignment's code, or to be in its class.
+     * The place is assignments/{id}/members/{uid}, so nobody is in two groups of one assignment.
      */
-    async createGroup(user, assignmentId, { id, name, memberIds }, publish) {
+    async joinGroup(user, assignmentId, { groupId, code }) {
       return db.runTransaction(async (tx) => {
         const snap = await tx.get(assignmentRef(assignmentId));
         if (!snap.exists) fail(404, 'ASSIGNMENT_NOT_FOUND');
         const a = snap.data();
-        const course = (await tx.get(courseRef(a.courseId))).data();
-        if (!course || !(await canSeeCourse(tx, course, user.uid))) fail(404, 'ASSIGNMENT_NOT_FOUND');
-        if (toMillis(a.deadline) <= now()) fail(409, 'DEADLINE_PASSED');
-
-        const uids = [...new Set(user.role === 'student' ? [user.uid, ...memberIds] : memberIds)];
-        if (uids.length < 1 || uids.length > 20) fail(400, 'INVALID_BODY');
-        if (uids.some((uid) => uid.includes('/'))) fail(400, 'NOT_IN_CLASS');
-        const found = await tx.getAll(...uids.map((uid) => classRef(a.classId).collection('members').doc(uid)));
-        if (found.some((m) => !m.exists || m.get('role') !== 'student')) fail(400, 'NOT_IN_CLASS');
-        const members = found.map((m) => ({ uid: m.id, name: m.get('name') })).sort(byName);
-
-        // A place or name is taken only while its workspace exists, and a place only while the
-        // student is still in it, so deleting a workspace frees both.
-        const nameRef = snap.ref.collection('groupNames').doc(groupNameKey(name));
-        const placeRefs = uids.map((uid) => snap.ref.collection('members').doc(uid));
-        const [nameSnap, ...places] = await tx.getAll(nameRef, ...placeRefs);
-        const groupOf = async (record) => (record.exists ? tx.get(col('groups').doc(record.get('groupId'))) : null);
-        if ((await groupOf(nameSnap))?.exists) fail(409, 'GROUP_NAME_TAKEN');
-        for (const place of places) {
-          const group = await groupOf(place);
-          if (group?.exists && group.get('memberIds').includes(place.id)) fail(409, 'ALREADY_IN_GROUP');
+        if (code) {
+          if (code !== a.joinCode) fail(404, 'JOIN_CODE_INVALID');
+        } else {
+          const mine = await tx.get(classOfStudent(user.uid));
+          if (!mine.exists || mine.get('classId') !== a.classId) fail(404, 'ASSIGNMENT_NOT_FOUND');
         }
-
-        await publish(tx, {
-          id,
-          name,
-          members,
-          lecturerIds: course.lecturerIds,
-          deadline: iso(a.deadline),
-          assignmentId,
-          assignmentTitle: a.title,
-          courseId: a.courseId,
-          courseCode: course.code,
-          className: course.className,
+        const placeRef = snap.ref.collection('members').doc(user.uid);
+        const place = await tx.get(placeRef);
+        const to = await groupFor(tx, assignmentId, groupId);
+        if (place.exists) {
+          if (place.get('groupId') !== groupId) fail(409, 'ALREADY_IN_GROUP');
+          return groupView(groupId, to.data); // joining twice is harmless
+        }
+        if (!a.joinOpen) fail(409, 'GROUPS_CLOSED');
+        if (isLocked(to.data)) fail(409, 'DEADLINE_PASSED');
+        if (to.data.memberIds.length >= a.groupSize) fail(409, 'GROUP_FULL');
+        const student = { uid: user.uid, name: displayName(user) };
+        await moveMember(tx, db, { student, from: null, to });
+        tx.create(placeRef, { groupId });
+        return groupView(groupId, {
+          ...to.data,
+          memberIds: [...to.data.memberIds, student.uid],
+          memberNames: { ...to.data.memberNames, [student.uid]: student.name },
         });
-        tx.set(nameRef, { groupId: id });
-        for (const ref of placeRefs) tx.set(ref, { groupId: id });
-        return { id, name, assignmentId, assignmentTitle: a.title, status: 'open', members };
       });
+    },
+
+    /** The lecturer moves a student to another group, or out of their group (groupId null). */
+    async moveStudent(lecturer, assignmentId, uid, groupId) {
+      await db.runTransaction(async (tx) => {
+        const { a } = await teachingAssignment(tx, assignmentId, lecturer.uid);
+        const placeRef = assignmentRef(assignmentId).collection('members').doc(uid);
+        const place = await tx.get(placeRef);
+        if (!place.exists) fail(404, 'MEMBER_NOT_FOUND');
+        if (place.get('groupId') === groupId) return;
+        const from = await groupFor(tx, assignmentId, place.get('groupId'));
+        const to = groupId ? await groupFor(tx, assignmentId, groupId) : null;
+        if (isLocked(from.data) || (to && isLocked(to.data))) fail(409, 'DEADLINE_PASSED');
+        if (to && to.data.memberIds.length >= a.groupSize) fail(409, 'GROUP_FULL');
+        await moveMember(tx, db, { student: { uid, name: from.data.memberNames[uid] || 'User' }, from, to, movedBy: lecturer });
+        if (to) tx.set(placeRef, { groupId });
+        else tx.delete(placeRef);
+      });
+      return { uid, groupId };
     },
   };
 }

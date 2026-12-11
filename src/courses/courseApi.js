@@ -1,28 +1,29 @@
 // What the Modules tab needs from the backend (backend/src/courses/routes.js). src/api/index.js
 // passes these methods as `courseApi`; each returns a promise and throws ApiError on failure.
 //
-//   listClasses()  createClass({ name })  joinClass(code)  updateClass(id, { joinEnabled | newCodes })
+//   listClasses()  createClass({ name })  useCode(code)  updateClass(id, { joinEnabled | newCodes })
 //   deleteClass(id)  listClassMembers(id)  removeClassMember(id, uid)
 //   listMyCourses()  createCourse({ classId, code, title, description })  getCourse(id)
 //   postAnnouncement(courseId, { body })
-//   createAssignment(courseId, { title, brief, deadline, rubric })
+//   createAssignment(courseId, { title, brief, deadline, rubric, groupCount, groupSize })
 //       deadline: ISO string; rubric: { time, edits, writing, tasks } fractions summing to 1
-//   createGroup(assignmentId, { name, memberIds })
+//   updateAssignment(id, { joinOpen | newCode })  addGroup(assignmentId)
+//   joinGroup(assignmentId, { groupId, code? })  moveStudent(assignmentId, uid, groupId | null)
 //
 // Shapes:
 //   Class         { id, name, lecturerNames[], studentCount } + for its lecturers { joinCode, lecturerCode, joinEnabled, isOwner }
 //   Course        { id, code, title, description, classId, className, lecturerName, nextAssignment: { title, deadline } | null }
 //   CourseDetail  Course + { announcements[], assignments[], groups[], members[], grades[] }
 //   Announcement  { id, body, authorName, createdAt }
-//   Assignment    { id, title, brief, deadline, rubric }
-//   Group         { id, name, assignmentId, assignmentTitle, status, members: { uid, name }[] }   id = the workspace id
+//   Assignment    { id, title, brief, deadline, rubric, groupCount, groupSize, joinOpen } + for its lecturers { joinCode }
+//   Group         { id, name, assignmentId, assignmentTitle, status, members: { uid, name }[] }   id = the workspace id; status open | locked | submitted
 //   Member        { uid, name, role }
 //   Grade         { id, studentName, assignmentTitle, grade }   grade 0-10, or null if not graded
 
 export const COURSE_API_METHODS = Object.freeze([
   'listClasses',
   'createClass',
-  'joinClass',
+  'useCode',
   'updateClass',
   'deleteClass',
   'listClassMembers',
@@ -32,7 +33,10 @@ export const COURSE_API_METHODS = Object.freeze([
   'getCourse',
   'postAnnouncement',
   'createAssignment',
-  'createGroup',
+  'updateAssignment',
+  'addGroup',
+  'joinGroup',
+  'moveStudent',
 ]);
 
 /** True only when `api` provides every method the Modules tab calls. */

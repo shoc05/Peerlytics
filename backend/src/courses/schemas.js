@@ -1,6 +1,7 @@
 // Request bodies and codes for classes and modules.
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
+import { MAX_GROUPS, MAX_GROUP_SIZE } from '../../../src/utils/billing.js';
 
 // No 0/O, 1/I/L: codes are read aloud and copied from a board.
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -32,6 +33,8 @@ export const assignmentBody = z
     title: text(2, 200),
     brief: text(1, 20_000),
     deadline: z.string().datetime({ offset: true }),
+    groupCount: z.number().int().min(1).max(MAX_GROUPS),
+    groupSize: z.number().int().min(1).max(MAX_GROUP_SIZE),
     rubric: z
       .object({ time: weight, edits: weight, writing: weight, tasks: weight })
       .strict()
@@ -39,9 +42,16 @@ export const assignmentBody = z
   })
   .strict();
 
-export const groupBody = z
-  .object({ name: text(1, 100), memberIds: z.array(z.string().min(1).max(128)).max(20) })
-  .strict();
+export const assignmentPatch = z
+  .object({ joinOpen: z.boolean().optional(), newCode: z.literal(true).optional() })
+  .strict()
+  .refine((b) => b.joinOpen !== undefined || b.newCode, 'Nothing to change.');
+
+const groupId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+/** The code is for students who are not in the class. Classmates join from the module page. */
+export const joinGroupBody = z.object({ groupId, code: joinBody.shape.code.optional() }).strict();
+/** null takes the student out of their group. */
+export const moveBody = z.object({ groupId: groupId.nullable() }).strict();
 
 export const uuidParam = z.string().uuid();
-export const uidParam = z.string().min(1).max(128);
+export const uidParam = z.string().min(1).max(128).refine((v) => !v.includes('/'));

@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { before, describe, test } from 'node:test';
 import { getAdmin } from '../auth/firebaseAdmin.js';
 import { createCourseStore } from './store.js';
-import { publishWorkspace } from './workspaces.js';
 
 if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error('Run this through `npm run test:stores` so the emulator is up.');
 
@@ -23,10 +22,10 @@ before(async () => {
   ({ db } = getAdmin());
   const project = process.env.GCLOUD_PROJECT || 'demo-peerlytics';
   await fetch(`http://${process.env.FIRESTORE_EMULATOR_HOST}/emulator/v1/projects/${project}/databases/(default)/documents`, { method: 'DELETE' });
-  store = createCourseStore(db, { now: () => clock });
+  store = createCourseStore(db, { now: () => clock, covered: async (user) => user.uid !== 'lec-free' });
 });
 
-const publishAs = (user) => (tx, g) => publishWorkspace(tx, db, g, user);
+const GROUPS = { groupCount: 2, groupSize: 2 };
 const oneOf = (results, errorCode) => {
   assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
   assert.equal(results.find((r) => r.status === 'rejected').reason.code, errorCode);
@@ -103,46 +102,112 @@ describe('classes and modules on Firestore', () => {
   test('announcements and assignments come from the module lecturer', async () => {
     await store.postAnnouncement(lec1, course.id, { body: 'Welcome\nBring a laptop' });
     await assert.rejects(store.postAnnouncement(lec2, course.id, { body: 'x' }), code('COURSE_NOT_FOUND'));
-    await assert.rejects(store.createAssignment(lec2, course.id, { title: 'x', brief: 'x', deadline: new Date(clock + DAY).toISOString(), rubric: RUBRIC }), code('COURSE_NOT_FOUND'));
-    assignment = await store.createAssignment(lec1, course.id, { title: 'Report', brief: 'Write it', deadline: new Date(clock + DAY).toISOString(), rubric: RUBRIC });
+    await assert.rejects(store.createAssignment(lec2, course.id, { title: 'x', brief: 'x', deadline: new Date(clock + DAY).toISOString(), rubric: RUBRIC, ...GROUPS }), code('COURSE_NOT_FOUND'));
+    const body = { title: 'Report', brief: 'Write it', deadline: new Date(clock + DAY).toISOString(), rubric: RUBRIC, ...GROUPS };
+    await assert.rejects(store.createAssignment({ ...lec1, uid: 'lec-free' }, course.id, body), code('PLAN_NEEDED'));
+    assignment = await store.createAssignment(lec1, course.id, body);
     const page = await store.getCourse('stu1', course.id);
     assert.equal(page.announcements[0].authorName, 'LEC1');
-    assert.deepEqual(page.assignments, [assignment]);
+    const { joinCode, ...shown } = assignment;
+    assert.match(joinCode, /^[A-HJKMNP-Z2-9]{8}$/);
+    assert.deepEqual(page.assignments, [shown], 'students do not see the code');
+    assert.deepEqual((await store.getCourse('lec1', course.id)).assignments, [assignment]);
     assert.equal(page.nextAssignment.title, 'Report');
     assert.deepEqual(page.members.map((m) => [m.name, m.role]), [['LEC1', 'lecturer'], ['STU1', 'student'], ['STU2', 'student']]);
     assert.equal(JSON.stringify(page.members).includes('@'), false, 'no email addresses');
   });
 
-  test('a group needs classmates, and nothing is kept when the workspace cannot be written', async () => {
-    const body = (id, name, ...memberIds) => ({ id, name, memberIds });
-    await assert.rejects(store.createGroup(stu1, assignment.id, body('g-x', 'A', 'stu3'), publishAs(stu1)), code('NOT_IN_CLASS'));
-    await assert.rejects(store.createGroup(stu3, assignment.id, body('g-x', 'A', 'stu3'), publishAs(stu3)), code('ASSIGNMENT_NOT_FOUND'));
-    const broken = async () => { throw new Error('could not write'); };
-    await assert.rejects(store.createGroup(stu1, assignment.id, body('g-x', 'A', 'stu2'), broken), /could not write/);
+  const groups = async () => (await store.getCourse('lec1', course.id)).groups;
+  const people = async () => (await groups()).map((g) => g.members.map((m) => m.uid));
+  const outsider = (n) => person(`out${n}`, 'student'); // has the code, is in no class
 
-    const group = await store.createGroup(stu1, assignment.id, body('g-1', 'A/1', 'stu2'), publishAs(stu1));
-    assert.deepEqual(group.members.map((m) => m.uid), ['stu1', 'stu2'], 'the student who makes it is in it');
-    const live = (await db.doc('groups/g-1').get()).data();
-    assert.deepEqual(live.lecturerIds, ['lec1']);
-    assert.equal(live.locked, false);
+  test('an assignment comes with its empty groups', async () => {
+    const made = await groups();
+    assert.deepEqual(made.map((g) => [g.name, g.status, g.members]), [['Group 1', 'open', []], ['Group 2', 'open', []]]);
+    const live = (await db.doc(`groups/${made[0].id}`).get()).data();
+    assert.deepEqual([live.lecturerIds, live.memberIds, live.maxPeople, live.locked], [['lec1'], [], 2, false]);
     assert.equal(live.deadlineAt.toDate().toISOString(), assignment.deadline);
-    await assert.rejects(store.createGroup(stu2, assignment.id, body('g-2', 'B', 'stu2'), publishAs(stu2)), code('ALREADY_IN_GROUP'));
-    const page = await store.getCourse('lec1', course.id);
-    assert.deepEqual(page.groups.map((g) => [g.id, g.assignmentTitle, g.status, g.members.map((m) => m.name)]), [['g-1', 'Report', 'open', ['STU1', 'STU2']]]);
   });
 
-  test('a deleted workspace frees its name and members; two groups racing for a student make one', async () => {
-    await db.doc('groups/g-1').delete();
-    const make = (user, id, name, memberIds) => store.createGroup(user, assignment.id, { id, name, memberIds }, publishAs(user));
-    oneOf(await Promise.allSettled([make(stu1, 'g-3', 'A/1', ['stu2']), make(stu2, 'g-4', 'C', ['stu2'])]), 'ALREADY_IN_GROUP');
-    for (const id of ['g-3', 'g-4']) await db.doc(`groups/${id}`).delete();
-    await make(stu1, 'g-5', 'Same', ['stu1']);
-    await assert.rejects(make(stu2, 'g-6', 'Same', ['stu2']), code('GROUP_NAME_TAKEN'));
+  test('a classmate joins from the module; others need the code', async () => {
+    const [g1, g2] = await groups();
+    await store.joinGroup(stu1, assignment.id, { groupId: g1.id });
+    await store.joinGroup(stu1, assignment.id, { groupId: g1.id }); // harmless
+    await assert.rejects(store.joinGroup(stu1, assignment.id, { groupId: g2.id }), code('ALREADY_IN_GROUP'));
+    await assert.rejects(store.joinGroup(outsider(1), assignment.id, { groupId: g1.id }), code('ASSIGNMENT_NOT_FOUND'));
+    await assert.rejects(store.joinGroup(outsider(1), assignment.id, { groupId: g1.id, code: 'ABCDEFGH' }), code('JOIN_CODE_INVALID'));
+    await assert.rejects(store.joinGroup(outsider(1), assignment.id, { groupId: 'no-such', code: assignment.joinCode }), code('GROUP_NOT_FOUND'));
+    assert.equal((await db.doc('users/stu1').get()).get('groupId'), g1.id);
+    assert.equal((await db.doc(`analytics/${g1.id}/members/stu1`).get()).get('name'), 'STU1');
   });
 
-  test('no new groups after the deadline', async () => {
+  test('one box takes both kinds of code', async () => {
+    const seen = await store.useCode(outsider(1), assignment.joinCode);
+    assert.deepEqual([seen.kind, seen.title, seen.courseCode, seen.groupSize], ['assignment', 'Report', 'CTE101', 2]);
+    assert.deepEqual(seen.groups.map((g) => g.members.map((m) => m.name)), [['STU1'], []]);
+    assert.equal('joinCode' in seen, false);
+    await assert.rejects(store.useCode(lec2, assignment.joinCode), code('JOIN_CODE_INVALID'));
+    await assert.rejects(store.joinClass(outsider(1), assignment.joinCode), code('JOIN_CODE_INVALID'));
+    assert.equal((await store.useCode(stu3, ee1.joinCode)).kind, 'class');
+  });
+
+  test('the last place goes to one student when two ask at once', async () => {
+    const [g1] = await groups();
+    const join = (n) => store.joinGroup(outsider(n), assignment.id, { groupId: g1.id, code: assignment.joinCode });
+    oneOf(await Promise.allSettled([join(1), join(2)]), 'GROUP_FULL');
+    assert.equal((await people())[0].length, 2);
+  });
+
+  test('one student asking for two groups at once gets one', async () => {
+    const [, g2] = await groups();
+    const g3 = await store.addGroup(lec1, assignment.id);
+    assert.equal(g3.name, 'Group 3');
+    const join = (groupId) => store.joinGroup(outsider(5), assignment.id, { groupId, code: assignment.joinCode });
+    oneOf(await Promise.allSettled([join(g2.id), join(g3.id)]), 'ALREADY_IN_GROUP');
+    assert.equal((await people()).flat().filter((uid) => uid === 'out5').length, 1);
+  });
+
+  test('joining can be closed and the code replaced', async () => {
+    const [, g2] = await groups();
+    await assert.rejects(store.updateAssignment('lec2', assignment.id, { joinOpen: false }), code('ASSIGNMENT_NOT_FOUND'));
+    await store.updateAssignment('lec1', assignment.id, { joinOpen: false });
+    await assert.rejects(store.joinGroup(stu2, assignment.id, { groupId: g2.id }), code('GROUPS_CLOSED'));
+    const changed = await store.updateAssignment('lec1', assignment.id, { joinOpen: true, newCode: true });
+    await assert.rejects(store.useCode(stu2, assignment.joinCode), code('JOIN_CODE_INVALID'));
+    assignment = changed;
+  });
+
+  test('the lecturer moves a student, or takes them out', async () => {
+    const [g1, g2, g3] = await groups();
+    const free = [g2, g3].find((g) => g.members.length === 0);
+    await assert.rejects(store.moveStudent(lec2, assignment.id, 'stu1', free.id), code('ASSIGNMENT_NOT_FOUND'));
+    await assert.rejects(store.moveStudent(lec1, assignment.id, 'nobody', free.id), code('MEMBER_NOT_FOUND'));
+    await assert.rejects(store.moveStudent(lec1, assignment.id, 'out5', g1.id), code('GROUP_FULL'));
+    await store.moveStudent(lec1, assignment.id, 'stu1', free.id);
+    assert.deepEqual((await groups()).find((g) => g.id === free.id).members, [{ uid: 'stu1', name: 'STU1' }]);
+    assert.equal((await people())[0].includes('stu1'), false);
+    assert.equal((await db.doc('users/stu1').get()).get('groupId'), free.id);
+    assert.equal((await db.doc(`analytics/${g1.id}/members/stu1`).get()).exists, false, 'no work there, so no trace');
+    assert.equal((await db.collection('users/stu1/notifications').get()).size, 1);
+    await store.moveStudent(lec1, assignment.id, 'out5', null);
+    assert.equal((await people()).flat().includes('out5'), false);
+    await store.joinGroup(outsider(5), assignment.id, { groupId: g1.id, code: assignment.joinCode }); // the place is free again
+  });
+
+  test('a student with work in a group leaves a record of it', async () => {
+    const [g1, ...rest] = await groups();
+    await db.doc(`analytics/${g1.id}/members/out5`).update({ edits: 12 });
+    const to = rest.find((g) => g.members.length < 2);
+    await store.moveStudent(lec1, assignment.id, 'out5', to.id);
+    assert.equal((await db.doc(`analytics/${g1.id}/members/out5`).get()).get('edits'), 12);
+  });
+
+  test('nothing about groups changes after the deadline', async () => {
+    const [g1] = await groups();
     clock += 2 * DAY;
-    await assert.rejects(store.createGroup(stu2, assignment.id, { id: 'g-7', name: 'Late', memberIds: ['stu2'] }, publishAs(stu2)), code('DEADLINE_PASSED'));
+    await assert.rejects(store.joinGroup(stu2, assignment.id, { groupId: g1.id }), code('DEADLINE_PASSED'));
+    await assert.rejects(store.addGroup(lec1, assignment.id), code('DEADLINE_PASSED'));
+    await assert.rejects(store.moveStudent(lec1, assignment.id, 'stu1', null), code('DEADLINE_PASSED'));
     assert.equal((await store.listCourses('stu1'))[0].nextAssignment, null);
   });
 
@@ -153,7 +218,7 @@ describe('classes and modules on Firestore', () => {
     await assert.rejects(store.removeClassMember('lec1', it1.id, 'stu3'), code('MEMBER_NOT_FOUND'));
     await store.removeClassMember('lec1', it1.id, 'stu1');
     assert.deepEqual(await store.listCourses('stu1'), [], 'a removed student loses the modules');
-    assert.deepEqual((await store.getCourse('lec1', course.id)).groups[0].members, [{ uid: 'stu1', name: 'User' }], 'their group is still listed');
+    assert.ok((await people()).flat().includes('stu1'), 'their group still lists them');
     await store.joinClass(stu1, ee1.joinCode); // and can now join another class
     const extra = await store.createCourse(lec2, { classId: it1.id, code: 'x1', title: 'Other' });
     await assert.rejects(store.removeClassMember('lec2', it1.id, 'lec2'), code('TEACHES_MODULES'));

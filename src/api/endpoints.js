@@ -51,7 +51,8 @@ export function createApi(client, { warn = () => {} } = {}) {
     // Classes (1IT, 4EE) and modules: backend/src/courses/routes.js.
     listClasses: async () => (await client.request('/api/classes')).classes,
     createClass: (body) => client.request('/api/classes', { method: 'POST', body }),
-    joinClass: (code) => client.request('/api/classes/join', { method: 'POST', body: { code } }),
+    /** Any code: { kind: 'class', ...class } once joined, or { kind: 'assignment', ...assignment, groups }. */
+    useCode: (code) => client.request('/api/join', { method: 'POST', body: { code } }),
     updateClass: (id, body) => client.request(`/api/classes/${seg(id)}`, { method: 'PATCH', body }),
     deleteClass: (id) => client.request(`/api/classes/${seg(id)}`, { method: 'DELETE' }),
     listClassMembers: async (id) => (await client.request(`/api/classes/${seg(id)}/members`)).members,
@@ -61,7 +62,11 @@ export function createApi(client, { warn = () => {} } = {}) {
     getCourse: (id) => client.request(`/api/courses/${seg(id)}`),
     postAnnouncement: (id, body) => client.request(`/api/courses/${seg(id)}/announcements`, { method: 'POST', body }),
     createAssignment: (id, body) => client.request(`/api/courses/${seg(id)}/assignments`, { method: 'POST', body }),
-    createGroup: (assignmentId, body) => client.request(`/api/assignments/${seg(assignmentId)}/groups`, { method: 'POST', body }),
+    updateAssignment: (id, body) => client.request(`/api/assignments/${seg(id)}`, { method: 'PATCH', body }),
+    addGroup: (assignmentId) => client.request(`/api/assignments/${seg(assignmentId)}/groups`, { method: 'POST', body: {} }),
+    joinGroup: (assignmentId, body) => client.request(`/api/assignments/${seg(assignmentId)}/join`, { method: 'POST', body }),
+    moveStudent: (assignmentId, uid, groupId) =>
+      client.request(`/api/assignments/${seg(assignmentId)}/students/${seg(uid)}`, { method: 'PUT', body: { groupId } }),
 
     /** Lecturer: give one group a new deadline (step 4.6). deadline is an ISO string. */
     grantExtension: (groupId, { deadline, reason }) =>

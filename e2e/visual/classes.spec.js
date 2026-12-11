@@ -1,14 +1,14 @@
 // Classes and modules end to end, on the Firebase emulators:
 //   npm run test:visual
-// A lecturer makes a class and a module; a student signs up from the invite link, verifies
-// their email, joins, starts a group and opens its workspace.
+// A lecturer sets an assignment with its groups; a student signs up from its one link without
+// choosing a role, verifies their email, takes a place in a group and opens its workspace.
 import { test, expect } from '@playwright/test';
 
 const PASSWORD = 'visual-check-only';
 const OUT = `visual-shots/${process.env.SHOT_DIR || 'latest'}`;
 const shot = (page, name) => page.screenshot({ path: `${OUT}/classes-${name}.png`, fullPage: true, animations: 'disabled' });
 
-test('a class from invite link to open workspace', async ({ page: lecturer, browser, request }) => {
+test('an assignment, from its link to a place in a group', async ({ page: lecturer, browser, request }) => {
   await lecturer.setViewportSize({ width: 1400, height: 900 });
   await lecturer.goto('/login');
   await lecturer.getByPlaceholder('your@email.com').fill('lecturer@college.test');
@@ -32,21 +32,24 @@ test('a class from invite link to open workspace', async ({ page: lecturer, brow
   await lecturer.getByLabel('Instructions').fill('Write a report together.');
   await lecturer.getByLabel('Deadline date').fill(`01/12/${new Date().getFullYear() + 1}`);
   await lecturer.getByLabel('Time (24-hour').fill('17:00');
+  await lecturer.getByLabel('Number of groups').fill('12');
+  await lecturer.getByLabel('Students in each group').fill('2');
+  await expect(lecturer.getByText('12 groups of 2: 24 places.')).toBeVisible();
   await lecturer.getByRole('button', { name: 'Create assignment' }).click();
   await expect(lecturer.getByRole('heading', { name: 'Group report' })).toBeVisible();
+  await expect(lecturer.getByText('0 of 24 places taken')).toBeVisible();
   await shot(lecturer, 'lecturer-module');
+  const code = (await lecturer.locator('.font-mono').first().textContent()).trim();
   await lecturer.getByRole('button', { name: 'All modules' }).click();
   await expect(lecturer.getByText('Next: Group report')).toBeVisible();
   await shot(lecturer, 'lecturer');
 
-  const card = lecturer.getByRole('listitem').filter({ has: lecturer.getByRole('heading', { name: '1IT' }) });
-  const code = (await card.locator('.font-mono').first().textContent()).trim();
 
   // ── The student, in another browser ──
   const student = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
   const email = `new-${Date.now()}@visual.test`;
   await student.goto(`/join/${code}`);
-  await expect(student.getByLabel('Class code (optional)')).toHaveValue(code);
+  await expect(student.getByLabel('Code from your lecturer (optional)')).toHaveValue(code);
   await student.getByLabel('Name', { exact: true }).fill('New Student');
   await student.getByLabel('Email', { exact: true }).fill(email);
   await student.getByLabel('Password', { exact: true }).fill(PASSWORD);
@@ -67,33 +70,31 @@ test('a class from invite link to open workspace', async ({ page: lecturer, brow
   }).toPass();
   await student.getByRole('button', { name: "I've verified my email" }).click();
 
-  await expect(student.getByText('You are not in a class yet')).toBeVisible({ timeout: 20_000 });
-  await expect(student.getByLabel('Class code')).toHaveValue(code);
+  // No role to choose: the account is set up and the code is waiting.
+  await expect(student.getByLabel('Code from your lecturer')).toHaveValue(code, { timeout: 20_000 });
   await shot(student, 'join');
   await student.getByRole('button', { name: 'Join', exact: true }).click();
-  await student.getByRole('button', { name: 'Open Programming (1IT)' }).waitFor();
-  await shot(student, 'student');
-
-  await student.getByRole('button', { name: 'Open Programming (1IT)' }).click();
-  await student.getByRole('tab', { name: 'Assignments' }).click();
-  await student.getByRole('button', { name: 'Start a group' }).click();
-  await student.getByLabel('Group name').fill('Team A');
-  await student.getByRole('button', { name: 'Create group' }).click();
-  await expect(student.getByText('Your group: Team A')).toBeVisible();
-  await shot(student, 'student-module');
-  await student.getByRole('button', { name: 'Open workspace' }).click();
-  await expect(student.getByText('Team A').first()).toBeVisible();
+  await expect(student.getByRole('heading', { name: 'Group report' })).toBeVisible();
+  await shot(student, 'pick-group');
+  await student.getByRole('button', { name: 'Join Group 10', exact: true }).click();
+  await expect(student.getByText('Group 10').first()).toBeVisible();
   await shot(student, 'workspace');
+  await student.reload();
+  await expect(student.getByText(/made 0 of 2 free workspaces/)).toBeVisible();
+  await expect(student.getByText('Group 10').first()).toBeVisible();
 
-  // The lecturer sees the student and the group, but is offered no way into the workspace.
+  // The lecturer sees the place taken and moves the student, but has no way into the workspace.
   await lecturer.reload();
   await lecturer.getByRole('button', { name: 'Modules' }).click();
-  await card.getByRole('button', { name: 'Show members' }).click();
-  await expect(card.getByText('New Student')).toBeVisible();
-  await shot(lecturer, 'lecturer-members');
   await lecturer.getByRole('button', { name: 'Open Programming (1IT)' }).click();
+  await lecturer.getByRole('tab', { name: 'Assignments' }).click();
+  await expect(lecturer.getByText('1 of 24 places taken')).toBeVisible();
   await lecturer.getByRole('tab', { name: 'Groups' }).click();
-  await expect(lecturer.getByText('Team A')).toBeVisible();
+  await lecturer.getByLabel('Move New Student to').selectOption({ label: 'Group 3' });
+  await expect(lecturer.getByText('New Student was moved.')).toBeVisible();
+  const group3 = lecturer.getByRole('listitem').filter({ hasText: 'Group 3' }).first();
+  await expect(group3.getByText('New Student')).toBeVisible();
+  await shot(lecturer, 'lecturer-groups');
   await expect(lecturer.getByRole('button', { name: 'Open workspace' })).toHaveCount(0);
 });
 

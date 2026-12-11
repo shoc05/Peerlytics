@@ -1,4 +1,4 @@
-// Filtering and ordering for the Modules tab and group forms. Pure, for node --test.
+// Filtering, ordering and counting for the Modules tab. Pure, for node --test.
 
 /** Modules of one class (or all) whose code, title or lecturer contains every search word. */
 export function filterCourses(courses, { classId = '', search = '' } = {}) {
@@ -18,10 +18,13 @@ export function upcomingDeadlines(courses, limit = 5) {
     .slice(0, limit);
 }
 
-/** Students of the module who are not yet in a group for this assignment. */
-export function freeStudents(course, assignmentId) {
-  const taken = new Set((course.groups || []).filter((g) => g.assignmentId === assignmentId).flatMap((g) => g.members.map((m) => m.uid)));
-  return (course.members || []).filter((m) => m.role === 'student' && !taken.has(m.uid));
+/** Places taken and offered, and how many groups have submitted, for one assignment. */
+export function placesOf(assignment, groups) {
+  return {
+    taken: groups.reduce((n, g) => n + g.members.length, 0),
+    places: groups.length * assignment.groupSize,
+    submitted: groups.filter((g) => g.status === 'submitted').length,
+  };
 }
 
 /** The group `uid` is in for this assignment, or null. */

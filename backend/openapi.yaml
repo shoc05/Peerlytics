@@ -748,9 +748,78 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
     post:
       tags: [Groups]
-      operationId: createGroup
-      summary: Create a group workspace by hand
-      description: Creates the Firestore `groups/{id}` workspace and takes its name and places in one transaction. Members get an in-app notification.
+      operationId: addGroup
+      summary: Add one more empty group
+      description: Named "Group N" after the last one, with the assignment's group size.
+      x-roles: [lecturer]
+      x-access: Lecturer of its course
+      x-owner: Sonam
+      x-step: '2.1'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssignmentGroup' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`TOO_MANY_GROUPS` (60 at most) or `DEADLINE_PASSED`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /assignments/{assignmentId}/join:
+    parameters:
+      - $ref: '#/components/parameters/AssignmentId'
+    post:
+      tags: [Groups]
+      operationId: joinGroup
+      summary: Take a place in a group
+      description: |
+        The place is taken in a transaction, so a group never goes over its size and a student is in one
+        group per assignment. Students outside the class send the assignment's code. 10 tries a minute.
+      x-roles: [student]
+      x-access: In the class, or has the assignment's code
+      x-owner: Sonam
+      x-step: '2.1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [groupId]
+              properties:
+                groupId: { $ref: '#/components/schemas/WorkspaceIdValue' }
+                code: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        '200':
+          description: The group, with the student in it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssignmentGroup' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`GROUP_FULL`, `GROUPS_CLOSED`, `DEADLINE_PASSED` or `ALREADY_IN_GROUP`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /assignments/{assignmentId}/students/{uid}:
+    parameters:
+      - $ref: '#/components/parameters/AssignmentId'
+      - { name: uid, in: path, required: true, schema: { $ref: '#/components/schemas/Uid' } }
+    put:
+      tags: [Groups]
+      operationId: moveStudent
+      summary: Move a student to another group, or out of their group
       x-roles: [lecturer]
       x-access: Lecturer of its course
       x-owner: Sonam
@@ -759,44 +828,37 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/WorkspaceCreate' }
+            schema:
+              type: object
+              additionalProperties: false
+              required: [groupId]
+              properties:
+                groupId:
+                  oneOf: [{ $ref: '#/components/schemas/WorkspaceIdValue' }, { type: 'null' }]
+                  description: null takes the student out of their group
       responses:
-        '201':
-          description: Created
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Workspace' }
-        '400':
-          description: '`INVALID_BODY`, or `NOT_ENROLLED` when a member isn''t a student in the course'
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+        '200': { description: OK }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: '`ALREADY_IN_GROUP` (a member already has a group for this assignment) or `CONFLICT` (the name is taken)'
+          description: '`GROUP_FULL` or `DEADLINE_PASSED`'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
-  /assignments/{assignmentId}/groups/auto:
-    parameters:
-      - $ref: '#/components/parameters/AssignmentId'
+  /join:
     post:
-      tags: [Groups]
-      operationId: autoCreateGroups
-      summary: Shuffle ungrouped students into random groups
+      tags: [Enrolment]
+      operationId: useCode
+      summary: Use any code
       description: |
-        Takes every student enrolled in the course who has no group for this assignment, shuffles them
-        (`crypto.randomInt`, Fisher–Yates) and splits them into groups of `size`. If the remainder is smaller
-        than `size`, those students join the last groups one each, so groups are `size` or `size + 1`, never
-        smaller. Groups are named "Group N", continuing after existing ones. Each member is notified, and
-        `groups.auto_created` is written to `audit_log`. It runs in one transaction: all groups or none.
-      x-roles: [lecturer]
-      x-access: Lecturer of its course
+        A class code joins the class. An assignment code shows its groups, and the student then takes a
+        place with `joinGroup`. Spaces, dashes and case don't matter. 10 tries a minute.
+      x-roles: [student, lecturer]
       x-owner: Sonam
-      x-step: '3.7'
+      x-step: '2.1'
       requestBody:
         required: true
         content:
@@ -804,30 +866,35 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [size]
+              required: [code]
               properties:
-                size: { type: integer, minimum: 2, maximum: 20 }
+                code: { type: string, minLength: 1, maxLength: 64 }
       responses:
-        '201':
-          description: Created
+        '200':
+          description: '`kind` is `class` or `assignment`; an assignment also has `groups`'
           content:
             application/json:
               schema:
                 type: object
-                required: [groups]
+                required: [kind]
                 properties:
+                  kind: { type: string, enum: [class, assignment] }
                   groups:
                     type: array
-                    items: { $ref: '#/components/schemas/Workspace' }
+                    items: { $ref: '#/components/schemas/AssignmentGroup' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409':
-          description: '`NOT_ENOUGH_STUDENTS`: fewer ungrouped students than `size`'
+        '404':
+          description: '`JOIN_CODE_INVALID`'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: '`JOINING_CLOSED` or `ALREADY_IN_CLASS`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /me/workspaces:
     get:
@@ -2286,7 +2353,7 @@ components:
       type: object
       additionalProperties: false
       required: [time, edits, writing, tasks]
-      description: Each 0–1 in steps of 0.01. The four must add up to exactly 1.00 (checked by Zod and by a database CHECK).
+      description: Each 0–1 in steps of 0.01. The four must add up to exactly 1.00 (checked by Zod).
       properties:
         time: { type: number, minimum: 0, maximum: 1, multipleOf: 0.01, default: 0.25 }
         edits: { type: number, minimum: 0, maximum: 1, multipleOf: 0.01, default: 0.25 }
@@ -2300,12 +2367,13 @@ components:
         deadline: { type: string, format: date-time, description: Must be in the future }
         weights: { $ref: '#/components/schemas/RubricWeights' }
         timeCapMinutes: { type: [integer, 'null'], minimum: 1, maximum: 10000 }
-        groupSize: { type: [integer, 'null'], minimum: 1, maximum: 20 }
+        groupCount: { type: integer, minimum: 1, maximum: 60, description: Set when it is made. More can be added one at a time }
+        groupSize: { type: integer, minimum: 1, maximum: 10 }
     AssignmentCreate:
       allOf:
         - $ref: '#/components/schemas/AssignmentFields'
         - type: object
-          required: [title, brief, deadline]
+          required: [title, brief, deadline, groupCount, groupSize]
       unevaluatedProperties: false
     AssignmentUpdate:
       allOf:
@@ -2338,17 +2406,18 @@ components:
               description: Students only; includes their group's extension
 
     # ── Groups ──
-    WorkspaceCreate:
+    AssignmentGroup:
       type: object
-      additionalProperties: false
-      required: [name]
+      required: [id, name, assignmentId, assignmentTitle, status, members]
       properties:
-        name: { type: string, minLength: 1, maxLength: 100 }
-        memberIds:
+        id: { $ref: '#/components/schemas/WorkspaceIdValue' }
+        name: { type: string }
+        assignmentId: { type: string, format: uuid }
+        assignmentTitle: { type: string }
+        status: { type: string, enum: [open, submitted, locked] }
+        members:
           type: array
-          maxItems: 20
-          uniqueItems: true
-          items: { $ref: '#/components/schemas/Uid' }
+          items: { $ref: '#/components/schemas/UserRef' }
     Workspace:
       allOf:
         - $ref: '#/components/schemas/Timestamps'

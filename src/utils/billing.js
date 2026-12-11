@@ -11,6 +11,9 @@ export const FREE_WORKSPACES = 2;
 export const FREE_PEOPLE = 5;
 // Students in a workspace made by a lecturer with a seat in a running plan.
 export const PAID_PEOPLE = 10;
+// An assignment: this many groups at most, and this many students in each at most.
+export const MAX_GROUPS = 60;
+export const MAX_GROUP_SIZE = 10;
 export const INSTITUTION_TYPES = ['college', 'university', 'school'];
 export const REFERENCE_PATTERN = /^PL-[A-HJ-NP-Z2-9]{4}$/;
 export const PAYMENT_METHODS = ['mBoB transfer (Bank of Bhutan)', 'mBoB QR scan', 'Transfer from another bank'];

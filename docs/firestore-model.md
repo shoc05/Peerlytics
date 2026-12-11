@@ -20,7 +20,7 @@ Firestore is the only database of Peerlytics. PostgreSQL was removed on purpose,
 
 | Collection | Status | Holds | Who writes |
 |---|---|---|---|
-| `groups/{id}` | Used | name, `memberIds`, `lecturerIds`, `submittedToLecturers`, deadline fields; for a module group also `assignmentId`, `assignmentTitle`, `courseId`, `courseCode`, `className` | members; the backend for module and lock fields |
+| `groups/{id}` | Used | name, `memberIds`, `lecturerIds`, `submittedToLecturers`, deadline fields; `ownerId` and `maxPeople`; for an assignment's group also `groupNumber`, `memberNames`, `assignmentId`, `assignmentTitle`, `courseId`, `courseCode`, `className`, `collegeId` | the backend makes every workspace and decides who is in an assignment's group; members change the rest |
 | `groups/{id}/files`, `folders`, `versions`, `pasteEvents`, `activity`, `notifications`, `presence`, `feedback` | Used | workspace content and tracking | members, see `firestore.rules` |
 | `groups/{id}/grades/{uid}` | Used | the current grade per student | lecturer, after submission |
 | `groups/{id}/overrides` | Used | who changed a grade, when and why. **Write-once** | lecturer, after submission |
@@ -53,15 +53,14 @@ No client reads these directly. Everything goes through `/api`.
 | `classes/{id}/members/{uid}` | Used | `name`, `email`, `role`, `joinedAt` |
 | `courses/{id}` | Used | a module: `classId`, `className`, `code`, `title`, `description`, `ownerId`, `lecturerIds`, `lecturerName`, `createdAt` |
 | `courses/{id}/announcements/{id}` | Used | `body`, `authorId`, `authorName`, `createdAt` |
-| `assignments/{id}` | Used | `courseId`, `courseCode`, `classId`, `title`, `brief`, `deadline`, `rubric`, `createdBy` |
+| `assignments/{id}` | Used | `courseId`, `courseCode`, `classId`, `title`, `brief`, `deadline`, `rubric`, `groupCount`, `groupSize`, `joinCode`, `joinOpen`, `collegeId`, `createdBy` |
 
 | "Taken" record | Status | Makes sure that |
 |---|---|---|
 | `classNames/{scope and name}` | Used | a college has one 1IT (without a college, a lecturer has one) |
-| `joinCodes/{code}` | Used | a code opens one class, for students or for lecturers |
+| `joinCodes/{code}` | Used | a code opens one thing: a class (for students or for lecturers) or an assignment's groups (students) |
 | `studentClasses/{uid}` | Used | a student is in one class |
 | `assignments/{id}/members/{uid}` | Used | a student is in one group per assignment |
-| `assignments/{id}/groupNames/{name}` | Used | group names differ within an assignment |
 
 ## Colleges and billing
 

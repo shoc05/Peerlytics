@@ -17,7 +17,7 @@ export const PASSWORD = 'visual-check-only';
 export const ACCOUNTS = {
   student: { uid: 'vis-student', email: 'student@visual.test', name: 'Student One', role: 'student' },
   student2: { uid: 'vis-student2', email: 'student2@visual.test', name: 'Student Two', role: 'student' },
-  lecturer: { uid: 'vis-lecturer', email: 'lecturer@college.test', name: 'Lecturer One', role: 'lecturer' },
+  lecturer: { uid: 'vis-lecturer', email: 'lecturer@college.test', name: 'Lecturer One', role: 'lecturer', collegeId: 'vis-paid' },
   collegeAdmin: { uid: 'vis-cadmin', email: 'cadmin@college.test', name: 'College Admin', role: 'collegeAdmin', collegeId: 'vis-college' },
   superAdmin: { uid: 'vis-sadmin', email: 'sadmin@visual.test', name: 'Super Admin', role: 'superAdmin' },
 };
@@ -106,5 +106,13 @@ await db.doc('colleges/vis-college').set({
   adminUids: [ACCOUNTS.collegeAdmin.uid],
   createdAt: AT,
 });
+
+// The lecturer's own institution has a running plan and gives them a seat, so they can set work.
+await db.doc('colleges/vis-paid').set({ name: 'Paid Visual School', type: 'school', emailDomain: '', adminUids: [], createdAt: AT });
+await db.doc('subscriptions/vis-paid').set({
+  collegeId: 'vis-paid', collegeName: 'Paid Visual School', planName: 'Visual plan', status: 'active', seats: 5, aiPerMonth: 100,
+  startsAt: AT, endsAt: Timestamp.fromMillis(Date.now() + 400 * 86_400_000),
+});
+await db.doc(`colleges/vis-paid/seats/${ACCOUNTS.lecturer.uid}`).set({ uid: ACCOUNTS.lecturer.uid, assignedAt: AT });
 
 console.log('Visual check fixtures written to the emulators.');

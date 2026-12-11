@@ -53,10 +53,13 @@ const MESSAGES = {
   COURSE_NOT_FOUND: 'That module does not exist, or you do not have access to it.',
   ASSIGNMENT_NOT_FOUND: 'That assignment does not exist, or you do not have access to it.',
   DEADLINE_IN_PAST: 'The deadline must be in the future.',
-  DEADLINE_PASSED: 'The deadline has passed, so new groups cannot be made.',
-  NOT_IN_CLASS: 'Everyone in the group must be a student in this class.',
-  ALREADY_IN_GROUP: 'Someone you chose is already in a group for this assignment.',
-  GROUP_NAME_TAKEN: 'Another group for this assignment already has that name.',
+  DEADLINE_PASSED: 'The deadline has passed, so the groups can no longer change.',
+  GROUP_NOT_FOUND: 'That group does not exist for this assignment.',
+  GROUP_FULL: 'That group is full. Choose another one.',
+  GROUPS_CLOSED: 'Your lecturer has closed joining for this assignment.',
+  ALREADY_IN_GROUP: 'You are already in a group for this assignment. Ask your lecturer to move you.',
+  TOO_MANY_GROUPS: 'An assignment can have up to 60 groups.',
+  PLAN_NEEDED: 'You need a seat in an active plan to do this. Ask your college admin.',
   DUPLICATE_JOURNAL: 'That journal number was already sent.',
 };
 

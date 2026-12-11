@@ -74,7 +74,15 @@
       // Fields only the backend (Admin SDK) may write on a group. `locked` is separate: see lockKept.
       function serverOnlyGroupFields() {
         return ['lockedAt', 'lockedBy', 'lockedDeadline', 'autoSubmit', 'extendedDeadline', 'extension',
-          'assignmentId', 'assignmentTitle', 'courseId', 'courseCode', 'className', 'ownerId', 'maxPeople'];
+          'assignmentId', 'assignmentTitle', 'courseId', 'courseCode', 'className', 'ownerId', 'maxPeople',
+          'memberNames', 'groupNumber', 'collegeId'];
+      }
+
+      // Places in an assignment's groups are given by the backend (backend/src/courses), so
+      // nobody adds, removes or swaps people from the browser.
+      function membershipKept() {
+        return !('assignmentId' in resource.data) ||
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['memberIds', 'lecturerIds']);
       }
 
       // How many students a workspace may have: 5 on a free account (backend/src/workspaces).
@@ -213,12 +221,14 @@
           !touchesServerOnlyGroupFields() &&
           lockKept() &&
           peopleWithinLimit() &&
+          membershipKept() &&
           deadlineChangeAllowed() &&
           submittedToLecturersChangeAllowed();
         // Use resource.data directly to avoid a circular get() on the same doc being deleted.
-        // Any member may delete the workspace until its deadline.
+        // Any member may delete their own workspace until its deadline. An assignment's groups stay.
         allow delete: if signedIn() &&
           (request.auth.uid in resource.data.memberIds || request.auth.uid in resource.data.lecturerIds) &&
+          !('assignmentId' in resource.data) &&
           resource.data.get('locked', false) != true &&
           !deadlinePassed(resource.data);
 
