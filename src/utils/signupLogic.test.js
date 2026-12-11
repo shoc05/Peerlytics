@@ -21,10 +21,10 @@ test('password strength grows with length and variety', () => {
   assert.equal(passwordStrength('Abcdefgh12!x').tip, '');
 });
 
-test('sign-up form: name, email, password, matching confirmation and a role', () => {
-  const ok = { name: 'Pema', email: 'pema@cst.edu.bt', password: 'Secret12', confirm: 'Secret12', role: 'student' };
+test('sign-up form: name, email, password, and matching confirmation; no role to choose', () => {
+  const ok = { name: 'Pema', email: 'pema@cst.edu.bt', password: 'Secret12', confirm: 'Secret12' };
   assert.deepEqual(signupErrors(ok), {});
-  assert.deepEqual(Object.keys(signupErrors({ ...ok, name: ' ', email: 'x', confirm: 'nope', role: '' })).sort(), ['confirm', 'email', 'name', 'role']);
+  assert.deepEqual(Object.keys(signupErrors({ ...ok, name: ' ', email: 'x', confirm: 'nope' })).sort(), ['confirm', 'email', 'name']);
   assert.match(signupErrors({ ...ok, password: 'abc', confirm: 'abc' }).password, /at least 6/);
   assert.match(signupErrors({ ...ok, password: 'password', confirm: 'password' }).password, /easy to guess/);
 });

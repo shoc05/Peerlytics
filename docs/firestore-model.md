@@ -67,11 +67,12 @@ No client reads these directly. Everything goes through `/api`.
 
 | Collection | Status | Holds | Read by |
 |---|---|---|---|
-| `colleges/{id}` | Used | `name`, `emailDomain`, `slug`, `currentLicence`, `adminUids` | super admin, that college's admin |
+| `colleges/{id}` | Used | `name`, `type` (college, university or school), `emailDomain` (optional), `slug`, `currentLicence`, `adminUids` | super admin, that college's admin |
 | `colleges/{id}/licences/{id}` | Used | `plan`, `seats`, `monthlyAiBudgetUsd`, `startsOn`, `endsOn`. Setting a licence adds one | super admin, that college's admin |
 | `collegeSlugs/{slug}` | Used | which college has the slug | backend |
-| `collegeDomains/{domain}` | Used | which college an email domain belongs to | anyone, one at a time |
-| `colleges/{id}/seats/{uid}`, `invites/{email}` | Used | lecturer seats (given in a transaction) and invites | super admin, that college's admin |
+| `collegeDomains/{domain}` | Used | which college an email domain belongs to | backend |
+| `colleges/{id}/seats/{uid}` | Used | lecturer seats, given in a transaction | super admin, that college's admin |
+| `lecturerInvites/{email}` | Used | `collegeId`, `collegeName`, `invitedBy`, `emailed`. One open invitation per address; deleted when accepted | super admin, that college's admin |
 | `plans`, `subscriptions/{collegeId}`, `payments`, `paymentSettings` | Used | plans and manual payments | see `firestore.rules` |
 | `usage/{collegeId}/months/{yyyy-mm}` | Used | analysis counters for one month | super admin, that college's admin |
 | `auditLog/{id}` | Used | `at`, `actorUid`, `actorName`, `action`, `target`, `reason`, `details`. **Write-once**, backend only | super admin |

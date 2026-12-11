@@ -97,7 +97,7 @@ paths:
       tags: [Auth]
       operationId: getMe
       summary: The signed-in user as the backend sees them
-      description: Needs `requireAuth` only, so it works before a role is picked.
+      description: Needs `requireAuth` only, so it works before the account has a role.
       x-roles: [any signed-in user]
       x-owner: Kezang
       x-step: '1.2'
@@ -110,14 +110,95 @@ paths:
               schema: { $ref: '#/components/schemas/Me' }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
-  /auth/role:
+  /auth/setup:
     post:
       tags: [Auth]
-      operationId: chooseRole
-      summary: Pick student or lecturer, once, at sign-up
-      x-roles: [any signed-in user without a role]
+      operationId: setupAccount
+      summary: Give a new account its role; the server decides
+      x-roles: [any signed-in user with a verified email]
       x-owner: Kezang
       x-step: '1.2'
+      x-status: existing
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: The claim and its Firestore mirror are set. The client then calls `getIdToken(true)`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [role, collegeId, collegeName]
+                properties:
+                  role: { $ref: '#/components/schemas/Role' }
+                  collegeId: { type: [string, 'null'] }
+                  collegeName: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`EMAIL_NOT_VERIFIED`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: '`ROLE_ALREADY_SET`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /auth/accept-invite:
+    post:
+      tags: [Auth]
+      operationId: acceptInvite
+      summary: Accept a lecturer invitation with an existing account
+      x-roles: [any signed-in user with a verified email]
+      x-owner: Kezang
+      x-step: '1.2'
+      x-status: existing
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: The claim and its Firestore mirror are set. The client then calls `getIdToken(true)`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [role, collegeId, collegeName]
+                properties:
+                  role: { $ref: '#/components/schemas/Role' }
+                  collegeId: { type: [string, 'null'] }
+                  collegeName: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`FORBIDDEN` for admins'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: '`INVITE_NOT_FOUND`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: '`AT_ANOTHER_COLLEGE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /workspaces:
+    post:
+      tags: [Auth]
+      operationId: createWorkspace
+      summary: Make a workspace of your own (free accounts can have 2)
+      x-roles: [student, lecturer]
+      x-owner: Sangay
+      x-step: '3.6'
       x-status: existing
       requestBody:
         required: true
@@ -126,24 +207,24 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [role]
+              required: [name]
               properties:
-                role: { type: string, enum: [student, lecturer] }
+                name: { type: string, minLength: 1, maxLength: 120 }
+                deadline: { type: [string, 'null'], format: date-time }
       responses:
-        '200':
-          description: The claim and its Firestore mirror are set. The client then calls `getIdToken(true)`.
+        '201':
+          description: The new `groups/{id}` document
           content:
             application/json:
-              schema:
-                type: object
-                required: [role, collegeId]
-                properties:
-                  role: { $ref: '#/components/schemas/Role' }
-                  collegeId: { type: [string, 'null'] }
-        '400': { $ref: '#/components/responses/BadRequest' }
+              schema: { type: object, required: [id, name], properties: { id: { type: string }, name: { type: string } } }
+        '400':
+          description: '`INVALID_BODY` or `DEADLINE_IN_PAST`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409':
-          description: '`ROLE_ALREADY_SET`'
+          description: '`FREE_LIMIT`'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -2094,6 +2175,10 @@ components:
         email: { type: [string, 'null'], format: email }
         role: { oneOf: [{ $ref: '#/components/schemas/Role' }, { type: 'null' }] }
         collegeId: { type: [string, 'null'] }
+        invite:
+          description: An open lecturer invitation for this verified address
+          type: [object, 'null']
+          properties: { collegeName: { type: string } }
     UserRef:
       type: object
       required: [id, displayName]

@@ -49,11 +49,20 @@ export function fakeDb(initial = {}) {
       return snapshot(id, `${col}/${id}`);
     },
   });
+  let autoId = 0;
   return {
     store,
+    batch() {
+      const writes = [];
+      return {
+        set: (ref, data, opts) => writes.push(() => ref.set(data, opts)),
+        delete: (ref) => writes.push(() => store.delete(ref.key)),
+        commit: async () => { for (const w of writes) await w(); },
+      };
+    },
     collection(col) {
       return {
-        doc: (id) => docRef(col, id),
+        doc: (id) => docRef(col, id ?? `auto-${(autoId += 1)}`),
         async get() {
           const docs = [...store.keys()]
             .filter((k) => k.startsWith(`${col}/`))

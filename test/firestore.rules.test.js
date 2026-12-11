@@ -287,15 +287,24 @@ test('only members read or write a workspace', async () => {
   await assertSucceeds(setDoc(doc(member, 'groups/acc-g/presence/acc-stu'), { online: true }));
 });
 
-test('a new group must include its creator and starts unsubmitted and unlocked', async () => {
+test('clients never create a workspace: the backend does, and keeps the free limit', async () => {
   await seedAccess();
-  const db = student();
   const base = { name: 'New', memberIds: ['acc-stu'], lecturerIds: [], submittedToLecturers: [] };
-  await assertFails(setDoc(doc(db, 'groups/acc-new-g'), { ...base, memberIds: ['someone-else'] }));
-  await assertFails(setDoc(doc(db, 'groups/acc-new-g'), { ...base, submittedToLecturers: ['acc-lec'] }));
-  await assertFails(setDoc(doc(db, 'groups/acc-new-g'), { ...base, locked: true }));
-  await assertFails(setDoc(doc(db, 'groups/acc-new-g'), { ...base, extendedDeadline: '2026-12-01T00:00:00Z' }));
-  await assertSucceeds(setDoc(doc(db, 'groups/acc-new-g'), base));
+  await assertFails(setDoc(doc(student(), 'groups/acc-new-g'), base));
+  await assertFails(setDoc(doc(lecturer(), 'groups/acc-new-g'), { ...base, memberIds: [], lecturerIds: ['acc-lec'] }));
+});
+
+test('a free workspace stops at 5 students, and the limit is the server\'s', async () => {
+  await seedAccess();
+  const people = (n) => ['acc-stu', ...Array.from({ length: n - 1 }, (_, i) => `p${i}`)];
+  const ref = doc(student(), 'groups/acc-g');
+  await assertSucceeds(update(ref, { memberIds: people(5) }));
+  await assertFails(update(ref, { memberIds: people(6) }));
+  await assertFails(update(ref, { maxPeople: 50 }));
+  await assertFails(update(ref, { ownerId: 'acc-stu' }));
+  await testEnvironment.withSecurityRulesDisabled((context) => updateDoc(doc(context.firestore(), 'groups/acc-g'), { maxPeople: 10, memberIds: people(12) }));
+  await assertSucceeds(update(ref, { memberIds: people(11) })); // over the limit, but shrinking
+  await assertFails(update(ref, { memberIds: people(12) }));
 });
 
 test('a lecturer cannot unlock a workspace for themselves; students submit and cannot take it back', async () => {
@@ -478,7 +487,7 @@ const BILLING_DOCS = {
   'colleges/col-a': { name: 'College A', emailDomain: 'a.edu.bt', adminUids: ['bill-ca'] },
   'colleges/col-b': { name: 'College B', emailDomain: 'b.edu.bt', adminUids: [] },
   'colleges/col-a/seats/bill-lec': { uid: 'bill-lec' },
-  'colleges/col-a/invites/new@a.edu.bt': { email: 'new@a.edu.bt' },
+  'lecturerInvites/new@a.edu.bt': { email: 'new@a.edu.bt', collegeId: 'col-a' },
   'plans/plan-on': { name: 'On sale', price: 100, hidden: false },
   'plans/plan-off': { name: 'Hidden', price: 100, hidden: true },
   'subscriptions/col-a': { collegeId: 'col-a', status: 'active' },
@@ -506,7 +515,7 @@ test('a superAdmin reads every billing collection and the audit log', async () =
 test('a collegeAdmin reads only their own college, its seats, invites, plan, payments and usage', async () => {
   await seedBilling();
   const db = collegeAdmin();
-  for (const path of ['colleges/col-a', 'colleges/col-a/seats/bill-lec', 'colleges/col-a/invites/new@a.edu.bt',
+  for (const path of ['colleges/col-a', 'colleges/col-a/seats/bill-lec', 'lecturerInvites/new@a.edu.bt',
     'subscriptions/col-a', 'payments/pay-a', 'usage/col-a/months/2026-11', 'paymentSettings/current', 'plans/plan-on']) {
     await assertSucceeds(getDoc(doc(db, path)));
   }
@@ -527,7 +536,7 @@ test('a collegeAdmin without the collegeId claim reads no college data', async (
 test('students and lecturers read no billing data; a lecturer may read their own seat', async () => {
   await seedBilling();
   for (const db of [claims('bill-stu', { role: 'student' }), claims('bill-lec', { role: 'lecturer', collegeId: 'col-a' })]) {
-    for (const path of ['colleges/col-a', 'colleges/col-a/invites/new@a.edu.bt', 'plans/plan-on', 'subscriptions/col-a',
+    for (const path of ['colleges/col-a', 'lecturerInvites/new@a.edu.bt', 'plans/plan-on', 'subscriptions/col-a',
       'payments/pay-a', 'paymentSettings/current', 'usage/col-a/months/2026-11', 'auditLog/entry-1']) {
       await assertFails(getDoc(doc(db, path)));
     }
@@ -578,14 +587,12 @@ test('users cannot set their own collegeId or suspended flag', async () => {
   await assertFails(setDoc(doc(as('self-2', 'lecturer'), 'users/self-2'), { name: 'X', collegeId: 'col-a' }));
 });
 
-test('anyone may look up one college by email domain, but not list or write the lookup', async () => {
+test('email domains are private to the backend', async () => {
   await testEnvironment.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), 'collegeDomains/cst.edu.bt'), { collegeId: 'col-a', name: 'CST' });
   });
-  const anon = testEnvironment.unauthenticatedContext().firestore();
-  await assertSucceeds(getDoc(doc(anon, 'collegeDomains/cst.edu.bt')));
-  await assertFails(getDocs(collection(anon, 'collegeDomains')));
-  for (const db of [anon, superAdmin()]) {
+  for (const db of [testEnvironment.unauthenticatedContext().firestore(), superAdmin()]) {
+    await assertFails(getDoc(doc(db, 'collegeDomains/cst.edu.bt')));
     await assertFails(setDoc(doc(db, 'collegeDomains/evil.edu'), { collegeId: 'col-a', name: 'Fake' }));
   }
 });
@@ -706,15 +713,6 @@ test('a client may only start the lock field as false', async () => {
   await assertSucceeds(update(ref(), deadlineOf(Date.now() + HOUR)));
   await assertFails(update(ref(), { locked: true }));
   await assertFails(update(ref(), { locked: deleteField() }));
-});
-
-test('a new group with a deadline needs its timestamp', async () => {
-  const db = deadlineStudent();
-  const base = { name: 'New', memberIds: ['dl-stu'], lecturerIds: [], submittedToLecturers: [] };
-  const full = deadlineOf(Date.now() + HOUR);
-  await assertFails(setDoc(doc(db, 'groups/dl-new-g'), { ...base, deadline: full.deadline, locked: false }));
-  await assertFails(setDoc(doc(db, 'groups/dl-new-g'), { ...base, ...full, locked: true }));
-  await assertSucceeds(setDoc(doc(db, 'groups/dl-new-g'), { ...base, ...full }));
 });
 
 // ——— Firebase-only data model (docs/firestore-model.md) ———

@@ -140,34 +140,29 @@ describe('college admin', () => {
     await auth.createUser({ uid, email });
   }
 
-  test('lecturers at the college domain are listed; others are not', async () => {
-    await lecturer('le-1', 'one@cst.edu.bt');
-    await lecturer('le-2', 'two@other.edu.bt');
-    await lecturer('le-3', 'three@evilcst.edu.bt');
+  test('only lecturers who joined the college are listed; an address at its domain is not enough', async () => {
+    await lecturer('le-1', 'one@cst.edu.bt', { collegeId: 'cst' });
+    await lecturer('le-2', 'two@cst.edu.bt');
+    await lecturer('le-3', 'three@other.edu.bt', { collegeId: 'other' });
     await db.doc('users/st-1').set({ name: 'S', email: 's@cst.edu.bt', role: 'student' });
     const { lecturers } = await store.lecturers('cst');
     assert.deepEqual(lecturers.map((l) => l.uid), ['le-1']);
   });
 
   test('seats need an active plan and stop at the plan limit', async () => {
-    await lecturer('le-1', 'one@cst.edu.bt');
-    await lecturer('le-2', 'two@cst.edu.bt');
-    await lecturer('le-3', 'three@cst.edu.bt');
+    for (const [uid, name] of [['le-1', 'one'], ['le-2', 'two'], ['le-3', 'three']]) await lecturer(uid, `${name}@cst.edu.bt`, { collegeId: 'cst' });
     await assert.rejects(store.assignSeat('cst', 'le-1', actor), { code: 'NO_ACTIVE_PLAN' });
     await store.grant({ collegeId: 'cst', planId: 'college20', days: 30, reason: 'Pilot' }, actor);
     await store.assignSeat('cst', 'le-1', actor);
     await store.assignSeat('cst', 'le-2', actor);
     await assert.rejects(store.assignSeat('cst', 'le-3', actor), { code: 'NO_FREE_SEATS' });
-    assert.equal((await db.doc('users/le-1').get()).get('collegeId'), 'cst');
-    assert.equal((await auth.getUser('le-1')).customClaims.collegeId, 'cst');
-    assert.equal((await auth.getUser('le-1')).customClaims.role, 'lecturer');
     await store.removeSeat('cst', 'le-1', actor);
     await store.assignSeat('cst', 'le-3', actor);
   });
 
   test('two admins giving the last seat at once fill it once', async () => {
     await store.grant({ collegeId: 'cst', planId: 'college20', days: 30, reason: 'Pilot' }, actor);
-    for (const [uid, name] of [['le-1', 'one'], ['le-2', 'two'], ['le-3', 'three']]) await lecturer(uid, `${name}@cst.edu.bt`);
+    for (const [uid, name] of [['le-1', 'one'], ['le-2', 'two'], ['le-3', 'three']]) await lecturer(uid, `${name}@cst.edu.bt`, { collegeId: 'cst' });
     await store.assignSeat('cst', 'le-1', actor);
     const results = await Promise.allSettled([store.assignSeat('cst', 'le-2', actor), store.assignSeat('cst', 'le-3', actor)]);
     assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
@@ -177,7 +172,7 @@ describe('college admin', () => {
 
   test('a lecturer from another college cannot get a seat', async () => {
     await store.grant({ collegeId: 'cst', planId: 'college20', days: 30, reason: 'Pilot' }, actor);
-    await lecturer('le-9', 'nine@other.edu.bt');
+    await lecturer('le-9', 'nine@cst.edu.bt'); // right domain, never joined
     await assert.rejects(store.assignSeat('cst', 'le-9', actor), { code: 'NOT_AT_COLLEGE' });
   });
 
@@ -187,11 +182,45 @@ describe('college admin', () => {
     assert.equal(out.emailed, true);
     assert.deepEqual(mails.map((m) => m.to), ['new@cst.edu.bt']);
     const { invites } = await store.lecturers('cst');
-    assert.deepEqual(invites.map((i) => i.email), ['new@cst.edu.bt']);
+    assert.deepEqual(invites.map((i) => [i.email, i.emailed]), [['new@cst.edu.bt', true]]);
+  });
+
+  test('an institution without a domain invites any address; one address has one open invitation', async () => {
+    const { id } = await store.createCollege({ name: 'Yangchenphug HSS', type: 'school' }, actor);
+    assert.deepEqual((await db.doc(`colleges/${id}`).get()).get('type'), 'school');
+    await store.invite(id, 'teacher@cst.edu.bt', actor);
+    await assert.rejects(store.invite('cst', 'teacher@cst.edu.bt', actor), { code: 'INVITED_ELSEWHERE' });
+    await assert.rejects(store.withdrawInvite('cst', 'teacher@cst.edu.bt', actor), { code: 'NOT_FOUND' });
+    await store.withdrawInvite(id, 'teacher@cst.edu.bt', actor);
+    await store.invite('cst', 'teacher@cst.edu.bt', actor);
+  });
+
+  test('admins and people who already teach somewhere are not invited', async () => {
+    const account = async (uid, claims) => {
+      await auth.createUser({ uid, email: `${uid}@cst.edu.bt` });
+      await auth.setCustomUserClaims(uid, claims);
+      return store.invite('cst', `${uid}@cst.edu.bt`, actor);
+    };
+    await assert.rejects(account('boss', { role: 'collegeAdmin', collegeId: 'other' }), { code: 'IS_ADMIN' });
+    await assert.rejects(account('here', { role: 'lecturer', collegeId: 'cst' }), { code: 'ALREADY_LECTURER' });
+    await assert.rejects(account('there', { role: 'lecturer', collegeId: 'other' }), { code: 'AT_ANOTHER_COLLEGE' });
+    await account('stud', { role: 'student', collegeId: null });
+  });
+
+  test('removing a lecturer takes the seat and the role, and only at their own college', async () => {
+    await store.grant({ collegeId: 'cst', planId: 'college20', days: 30, reason: 'Pilot' }, actor);
+    await lecturer('le-1', 'one@cst.edu.bt', { collegeId: 'cst' });
+    await store.assignSeat('cst', 'le-1', actor);
+    await db.doc('colleges/other').set({ name: 'Other' });
+    await assert.rejects(store.removeLecturer('other', 'le-1', actor), { code: 'LECTURER_NOT_FOUND' });
+    await store.removeLecturer('cst', 'le-1', actor);
+    assert.deepEqual((await auth.getUser('le-1')).customClaims, { role: 'student', collegeId: null });
+    assert.equal((await db.doc('colleges/cst/seats/le-1').get()).exists, false);
+    assert.deepEqual((await store.lecturers('cst')).lecturers, []);
   });
 
   test('courses show names and counts only, never document text or grades', async () => {
-    await lecturer('le-1', 'one@cst.edu.bt');
+    await lecturer('le-1', 'one@cst.edu.bt', { collegeId: 'cst' });
     await db.doc('groups/g1').set({ name: 'CTE412 project', lecturerIds: ['le-1'], memberIds: ['a', 'b'], deadline: '2027-01-01T10:00' });
     await db.doc('groups/g2').set({ name: 'Elsewhere', lecturerIds: ['someone'], memberIds: ['c'] });
     const courses = await store.courses('cst');
@@ -237,7 +266,7 @@ describe('users', () => {
     await assert.rejects(store.createCollege({ name: 'Copy', emailDomain: 'cst.edu.bt' }, actor), { code: 'DOMAIN_TAKEN' });
     const { id } = await store.createCollege({ name: 'Sherubtse College', emailDomain: 'sherubtse.edu.bt' }, actor);
     assert.ok(id);
-    // The public lookup by domain used by sign-up and the lecturer college link.
+    // The domain is held for this college.
     const lookup = await db.collection('collegeDomains').doc('sherubtse.edu.bt').get();
     assert.deepEqual(lookup.data(), { collegeId: id, name: 'Sherubtse College' });
   });

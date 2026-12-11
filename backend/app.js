@@ -16,6 +16,7 @@ import { ROLES } from './src/auth/roles.js';
 import { createAuthRouter } from './src/auth/routes.js';
 import { createCourseRouter } from './src/courses/routes.js';
 import { createExtensionRouter } from './src/jobs/deadlines/extensions.js';
+import { createWorkspaceRouter } from './src/workspaces/routes.js';
 import { createMetrics } from './src/metrics/index.js';
 
 // ── Lightweight in-memory rate limiter for the analysis endpoints. Protects the
@@ -67,6 +68,7 @@ export function createApp({ config, metrics = createMetrics(), getClients = getA
   app.post('/api/analyze', validateBody(analyzeBody));
   app.use('/api/analyze', analyzeRouter);
   app.use('/api', createAuthRouter({ getClients }));
+  app.use('/api', createWorkspaceRouter({ getClients }));
   app.use('/api', createExtensionRouter({ getClients }));
   app.use('/api', createCourseRouter({ getClients }));
   app.use('/api', createAdminRouter({ getClients }));

@@ -24,8 +24,8 @@ test('the student, lecturer and admin headers all use <Logo> with the theme', ()
   assert.doesNotMatch(admin, />\s*Peer\s*LYTICS\s*</i);
 });
 
-test('the sign-in, sign-up, role and loading screens use <Logo> with the theme', () => {
-  for (const name of ['Login.jsx', 'Signup.jsx', 'RolePicker.jsx', 'GuestRoute.jsx', 'ProtectedRoute.jsx']) {
+test('the sign-in, sign-up, set-up and loading screens use <Logo> with the theme', () => {
+  for (const name of ['Login.jsx', 'Signup.jsx', 'AccountSetup.jsx', 'GuestRoute.jsx', 'ProtectedRoute.jsx']) {
     assert.match(read(name), /<Logo\b[^>]*darkMode=\{darkMode\}/, name);
   }
 });

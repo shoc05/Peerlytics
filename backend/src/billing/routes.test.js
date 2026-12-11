@@ -75,6 +75,8 @@ const COLLEGE_ROUTES = [
   ['GET', '/api/college/overview'],
   ['GET', '/api/college/lecturers'],
   ['POST', '/api/college/invites', { email: 'new@cst.edu.bt' }],
+  ['DELETE', '/api/college/invites/new@cst.edu.bt'],
+  ['DELETE', '/api/college/lecturers/le-1'],
   ['PUT', '/api/college/seats/le'],
   ['DELETE', '/api/college/seats/le'],
   ['GET', '/api/college/courses'],

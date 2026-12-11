@@ -20,7 +20,6 @@ import { gradeSubmission, writingFromReport } from '../utils/behaviorGrade';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
 import {
   inviteLecturerByEmail,
-  createProjectGroup,
   subscribeGroup,
   subscribeGroupsForUser,
   subscribeGroupMembers,
@@ -51,6 +50,9 @@ import { useAuth } from '../context/AuthContext';
 import { courseApi } from '../api';
 import { isCourseApiReady } from '../courses/courseApi';
 import { readPendingJoinCode } from '../courses/joinCode';
+import { createWorkspace } from '../api';
+import { FREE_PEOPLE, FREE_WORKSPACES } from '../utils/billing';
+import InviteBanner from './InviteBanner';
 import { logOut } from '../firebase/authService';
 import { createActivityEntry, formatRelativeTime, formatDuration, formatDate, formatDateTime } from '../utils/workspaceHelpers';
 import { effectiveDeadline, isExtended } from '../deadlines/effectiveDeadline';
@@ -357,12 +359,9 @@ const PeerlyticsDashboard = () => {
     }
     setGroupCreateLoading(true);
     try {
-      const group = await createProjectGroup({
-        name: groupCreateName,
-        ownerId: currentUser.uid,
-        ownerName: currentUser.name,
-        ownerRole: currentUser.role,
-        deadline: groupCreateDeadline || null,
+      const group = await createWorkspace({
+        name: groupCreateName.trim(),
+        deadline: groupCreateDeadline ? new Date(groupCreateDeadline).toISOString() : null,
       });
       const workspace = { ...group, id: group.id };
       setGroupCreateName('');
@@ -838,6 +837,7 @@ const PeerlyticsDashboard = () => {
           You're offline — changes are saved locally and will sync when the connection returns.
         </div>
       )}
+      <InviteBanner darkMode={darkMode} />
       {/* NAVBAR */}
       <div style={{
         background: darkMode ? 'rgba(13, 13, 13, 0.92)' : 'rgba(255, 255, 255, 0.98)',
@@ -2242,6 +2242,11 @@ const PeerlyticsDashboard = () => {
                     Create
                   </button>
                 </div>
+                {!isLecturer && (
+                  <p style={{ margin: '12px 0 0', fontSize: 12, color: darkMode ? '#9a9a9a' : '#666' }}>
+                    You have made {availableGroups.filter((g) => g.ownerId === currentUser?.uid).length} of {FREE_WORKSPACES} free workspaces, with up to {FREE_PEOPLE} people in each. Workspaces your lecturer sets up don&apos;t count.
+                  </p>
+                )}
               </div>
 
               {/* Workspace grid */}

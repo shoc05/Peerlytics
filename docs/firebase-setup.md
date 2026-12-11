@@ -72,9 +72,11 @@ Sign-up with email and password sends Firebase's **Email address verification** 
 - Firebase uses **one action URL for all templates**. With it set to `/reset-password` as above, verification links open the same page, which sees `mode=verifyEmail` and confirms the address (`src/components/EmailAction.jsx`). With the default URL, Firebase's own page confirms it; the user then presses *I've verified my email*.
 - Accounts that signed up with a password **before this change** and never verified will see the "Check your email" screen on their next sign-in. They press *Resend email* and click the link. To let one through without the email, mark it verified in the Admin SDK (`auth.updateUser(uid, { emailVerified: true })`).
 
-### Lecturers join their college by email domain
+### Lecturers are invited
 
-When a college is created (super admin → Colleges), the backend also writes `collegeDomains/{domain}` → `{ collegeId, name }`. A lecturer who signs up with an address at that domain sees "Your college: …" on the sign-up page. Once the email is verified, the backend puts the `collegeId` in their claims (`POST /api/auth/college`, `backend/src/auth/collegeLink.js`). Colleges created **before** this change have no `collegeDomains` doc. Add one by hand in the console (document ID = the domain, e.g. `cst.edu.bt`; fields `collegeId`, `name`). Anyone may read one of these docs; nobody may list or write them from the browser (`firestore.rules`).
+Nobody chooses a role at sign-up. The college admin invites a lecturer's exact address (Lecturers → Invite lecturer). When that address is verified, the account becomes a lecturer there. Someone who already had an account sees the invitation on the dashboard and accepts it. Everyone else gets a free account: 2 workspaces of their own, 5 students in each.
+
+The institution's email domain is optional. When it is set, it only stops typing mistakes in invitations.
 
 ## 6. Roles
 
@@ -87,7 +89,7 @@ Roles are Firebase custom claims (`superAdmin`, `collegeAdmin`, `lecturer`, `stu
   ```
 
   Sign out and in again so the new claim reaches the browser. After that, super admins change roles on the **Users** screen. A super admin can't be demoted, and nobody can be made a super admin, from the screens; use the script for that.
-- **College admins** are appointed by a super admin on the **Colleges** screen (the person signs up first, with an address at the college's email domain).
+- **College admins** are appointed by a super admin on the **Institutions** screen (colleges, universities and schools). The person signs up first.
 - **Existing accounts from before custom claims:** run once, after the backend is deployed:
 
   ```bash

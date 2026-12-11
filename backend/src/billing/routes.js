@@ -170,6 +170,18 @@ export function createBillingRouter({ getClients = getAdmin, makeStore } = {}) {
     return res.status(201).json(await req.store.invite(req.user.collegeId, body.email, req.actor));
   }));
 
+  router.delete('/college/invites/:email', collegeAdmin, wrap(async (req, res) => {
+    const body = parse(emailBody, { email: req.params.email }, res);
+    if (!body) return undefined;
+    return res.json(await req.store.withdrawInvite(req.user.collegeId, body.email, req.actor));
+  }));
+
+  router.delete('/college/lecturers/:id', collegeAdmin, wrap(async (req, res) => {
+    const uid = id(req, res);
+    if (!uid) return undefined;
+    return res.json(await req.store.removeLecturer(req.user.collegeId, uid, req.actor));
+  }));
+
   router.put('/college/seats/:id', collegeAdmin, wrap(async (req, res) => {
     const uid = id(req, res);
     if (!uid) return undefined;

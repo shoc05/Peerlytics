@@ -33,20 +33,3 @@
 .pl-signup-aside li svg { flex: 0 0 auto; margin-top: 2px; }
 .pl-signup-aside .pl-signup-art { width: 100%; max-width: 340px; height: auto; align-self: center; }
 
-/* Role cards */
-.pl-role-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.pl-role-card {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 6px; text-align: left;
-  padding: 14px; border-radius: 12px; cursor: pointer; font: inherit;
-  background: #fafcfb; color: #1a2e24; border: 2px solid #dce5e0;
-  transition: border-color 0.15s, background 0.15s;
-}
-.pl-role-card.is-dark { background: #141414; color: #ededed; border-color: #2a2a2a; }
-.pl-role-card:hover { border-color: #7fc9ae; }
-.pl-role-card.is-checked { border-color: #1D9E75; background: #e8f5ef; }
-.pl-role-card.is-dark.is-checked { background: #0d2a20; }
-.pl-role-card:focus-visible { outline: 3px solid #1D9E75; outline-offset: 2px; }
-.pl-role-card:disabled { opacity: 0.6; cursor: default; }
-.pl-role-card-icon { color: #1D9E75; display: flex; }
-.pl-role-card-title { font-weight: 700; font-size: 15px; }
-.pl-role-card-text { font-size: 12px; line-height: 1.4; opacity: 0.8; }

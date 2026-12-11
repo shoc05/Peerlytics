@@ -16,7 +16,7 @@ import {
 } from 'firebase/auth';
 import { getFirebaseAuth } from './config';
 import { createUserProfile, getUserProfile } from './firestoreService';
-import { chooseRole, linkCollege } from '../services/api';
+import { acceptInvite, setupAccount } from '../services/api';
 import { buildSessionUser } from '../utils/authRole';
 
 function auth() {
@@ -27,7 +27,7 @@ function auth() {
 
 /**
  * The signed-in user as the app sees it. The role comes from the ID token's custom claim
- * (docs/auth-contract.md); role null means the user still has to pick one.
+ * (docs/auth-contract.md); role null means the account is not set up yet (AccountSetup.jsx).
  */
 export async function loadSessionUser(fbUser, { forceRefresh = false } = {}) {
   const [{ claims }, profile] = await Promise.all([
@@ -37,16 +37,19 @@ export async function loadSessionUser(fbUser, { forceRefresh = false } = {}) {
   return buildSessionUser({ fbUser, claims, profile });
 }
 
-/**
- * Pick student or lecturer, once. The backend sets the custom claim (and links a verified
- * lecturer to their college). Then the token is refreshed so it carries the new claim.
- */
-export async function pickRole({ role }) {
+/** Run a backend call that changes this user's role, then refresh the token so it carries it. */
+async function changeRole(action) {
   const fbUser = auth().currentUser;
   if (!fbUser) throw new Error('Please sign in first.');
-  await chooseRole(role);
+  await action();
   return loadSessionUser(fbUser, { forceRefresh: true });
 }
+
+/** Give a new account its role. The server decides: invited lecturer, or a free account. */
+export const setUpAccount = () => changeRole(setupAccount);
+
+/** Say yes to a college admin's invitation and become a lecturer there. */
+export const acceptLecturerInvite = () => changeRole(acceptInvite);
 
 /** Where the verification link returns to: this site's dashboard. */
 function verifyContinueUrl() {
@@ -82,9 +85,8 @@ export async function resendVerificationEmail() {
 }
 
 /**
- * After the user clicked the link: reload the account, refresh the token (it now says
- * email_verified) and, for a lecturer, join the college of their email domain.
- * Returns the session user; emailVerified stays false while the link is not yet clicked.
+ * After the user clicked the link: reload the account and refresh the token, which now says
+ * email_verified. A new account is then set up by AccountSetup.jsx. Returns the session user; emailVerified stays false while the link is not yet clicked.
  */
 export async function confirmEmailVerified() {
   const fbUser = auth().currentUser;
@@ -92,16 +94,7 @@ export async function confirmEmailVerified() {
   await fbUser.reload();
   const current = auth().currentUser || fbUser;
   if (!current.emailVerified) return loadSessionUser(current);
-  let user = await loadSessionUser(current, { forceRefresh: true });
-  if (user.role === 'lecturer' && !user.collegeId) {
-    try {
-      await linkCollege();
-      user = await loadSessionUser(current, { forceRefresh: true });
-    } catch {
-      // No college for this domain or the server is down: the lecturer can still work.
-    }
-  }
-  return user;
+  return loadSessionUser(current, { forceRefresh: true });
 }
 
 /**
@@ -122,7 +115,7 @@ export async function changePassword(currentPassword, newPassword) {
   await updatePassword(fbUser, newPassword);
 }
 
-export async function signUp({ email, password, name, role }) {
+export async function signUp({ email, password, name }) {
   const authClient = auth();
   const credential = await createUserWithEmailAndPassword(authClient, email.trim(), password);
   const uid = credential.user.uid;
@@ -144,13 +137,8 @@ export async function signUp({ email, password, name, role }) {
   } catch {
     // The verification screen has a "Resend email" button.
   }
-  try {
-    return await pickRole({ role });
-  } catch {
-    // The account exists; without the backend the role can't be set yet. The role picker
-    // appears on the dashboard so the user can try again.
-    return loadSessionUser(credential.user);
-  }
+  // No role yet: the server gives one after the address is verified (AccountSetup.jsx).
+  return loadSessionUser(credential.user);
 }
 
 export async function signIn(email, password) {
@@ -166,7 +154,7 @@ export async function signIn(email, password) {
 
 /**
  * Google sign-in (Firebase Auth's OpenID Connect provider). A first-time Google user gets a
- * profile without a role and picks one on the role picker.
+ * profile without a role, and AccountSetup.jsx gets them one.
  */
 export async function signInWithGoogle() {
   const provider = new GoogleAuthProvider();

@@ -21,7 +21,7 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import { getFirestoreDb } from './config';
-import { lastMonths } from '../utils/billing.js';
+import { FREE_PEOPLE, lastMonths } from '../utils/billing.js';
 import { logger } from '../utils/logger';
 
 function db() {
@@ -43,17 +43,6 @@ export async function createUserProfile({ uid, email, name, groupId, classSectio
     groupId: groupId || null,
     createdAt: serverTimestamp(),
   });
-}
-
-/**
- * The college for an email domain ({ collegeId, name }) or null. collegeDomains/{domain} is
- * readable by anyone, one doc at a time (firestore.rules), so the sign-up page can show it.
- */
-export async function getCollegeByDomain(domain) {
-  const key = String(domain || '').trim().toLowerCase();
-  if (!key || key.includes('/')) return null;
-  const snap = await getDoc(doc(db(), 'collegeDomains', key));
-  return snap.exists() ? snap.data() : null;
 }
 
 export async function getUserProfile(uid) {
@@ -97,6 +86,7 @@ export async function deleteUserProfile(uid) {
 }
 
 // ——— Groups ———
+// New groups are made by the backend (api.createWorkspace), which keeps the free limit.
 
 /**
  * The fields saved with every deadline: `deadline` as entered, `deadlineAt` as a timestamp (for
@@ -106,38 +96,6 @@ function deadlineFields(deadline) {
   return deadline
     ? { deadline, deadlineAt: Timestamp.fromDate(new Date(deadline)), locked: false }
     : { deadline: null, deadlineAt: null };
-}
-
-export async function createProjectGroup({ name, ownerId, ownerName, ownerRole, deadline }) {
-  const groupId = `group-${Date.now()}`;
-  const group = {
-    id: groupId,
-    name: name?.trim() || 'New Project',
-    createdDate: new Date().toISOString(),
-    locked: false,
-    ...deadlineFields(deadline),
-    memberIds: ownerRole === 'lecturer' ? [] : [ownerId],
-    lecturerIds: ownerRole === 'lecturer' ? [ownerId] : [],
-    submittedToLecturers: [],
-    createdAt: serverTimestamp(),
-  };
-  await setDoc(doc(db(), 'groups', groupId), group);
-  // No default folders — workspaces start empty; users create their own folders.
-
-  const userRef = doc(db(), 'users', ownerId);
-  const userSnap = await getDoc(userRef);
-  if (userSnap.exists()) {
-    const profile = userSnap.data();
-    if (!profile.groupId) {
-      await updateDoc(userRef, { groupId });
-    }
-  }
-
-  if (ownerRole !== 'lecturer') {
-    await addGroupMember(groupId, { uid: ownerId, name: ownerName, role: 'student' });
-  }
-
-  return group;
 }
 
 export function subscribeGroupsForUser(userId, callback) {
@@ -210,6 +168,8 @@ export async function addGroupMember(groupId, { uid, name, role }) {
       await updateDoc(groupRef, { lecturerIds: [...lecturerIds, uid] });
     }
   } else if (!memberIds.includes(uid)) {
+    const most = data.maxPeople ?? FREE_PEOPLE; // firestore.rules enforces the same limit
+    if (memberIds.length >= most) throw new Error(`This workspace is full: it can have ${most} students.`);
     await updateDoc(groupRef, { memberIds: [...memberIds, uid] });
   }
 
@@ -303,7 +263,7 @@ export async function inviteLecturerByEmail(groupId, email, { invitedByName, inv
   const usersQ = query(collection(db(), 'users'), where('email', '==', email.trim().toLowerCase()));
   const usersSnap = await getDocs(usersQ);
   if (usersSnap.empty) {
-    throw new Error('No lecturer account found. They must sign up as Lecturer first.');
+    throw new Error('No account found for that email. Their college admin must invite them as a lecturer first.');
   }
   const userDocRef = usersSnap.docs[0];
   const data = userDocRef.data();

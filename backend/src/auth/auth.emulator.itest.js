@@ -76,56 +76,50 @@ async function googleUser(email) {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1100)); // revocation has 1 s granularity
 
-test('email sign-up: no role, pick student once, the refreshed token carries the claim', async () => {
+/** What clicking the link in the verification email does. */
+async function verify(user) {
+  await admin.auth.updateUser(user.uid, { emailVerified: true });
+  return user.getIdToken(true);
+}
+
+test('email sign-up: nothing until verified, then a student whose token carries the claim', async () => {
   const user = await emailUser();
-  let token = await user.getIdToken();
+  const early = await call('POST', '/api/auth/setup', await user.getIdToken(), {});
+  assert.deepEqual([early.status, early.body.code], [403, 'EMAIL_NOT_VERIFIED']);
 
-  const me = await call('GET', '/api/auth/me', token);
-  assert.equal(me.status, 200);
-  assert.equal(me.body.role, null);
-
-  const pick = await call('POST', '/api/auth/role', token, { role: 'student' });
-  assert.deepEqual([pick.status, pick.body], [200, { role: 'student', collegeId: null }]);
-
-  token = await user.getIdToken(true);
+  const done = await call('POST', '/api/auth/setup', await verify(user), {});
+  assert.deepEqual([done.status, done.body.role, done.body.collegeId], [200, 'student', null]);
+  const token = await user.getIdToken(true);
   const { claims } = await user.getIdTokenResult();
-  assert.equal(claims.role, 'student');
-  assert.equal(claims.collegeId, null);
+  assert.deepEqual([claims.role, claims.collegeId], ['student', null]);
   assert.equal((await call('GET', '/api/auth/me', token)).body.role, 'student');
-
-  const mirror = await admin.db.collection('users').doc(user.uid).get();
-  assert.equal(mirror.get('role'), 'student');
-
-  // A second pick is refused.
-  const again = await call('POST', '/api/auth/role', token, { role: 'lecturer' });
-  assert.deepEqual([again.status, again.body.code], [409, 'ROLE_ALREADY_SET']);
+  assert.equal((await admin.db.collection('users').doc(user.uid).get()).get('role'), 'student');
 });
 
-test('Google sign-in (OpenID Connect) gets a token the backend accepts, and can pick lecturer', async () => {
+test('a Google account at an invited address becomes a lecturer and uses up the invitation', async () => {
+  const invite = admin.db.collection('lecturerInvites').doc('lect@example.com');
+  await invite.set({ email: 'lect@example.com', collegeId: 'cst', collegeName: 'CST' });
   const user = await googleUser('lect@example.com');
-  assert.equal(user.providerData[0].providerId, 'google.com');
   const token = await user.getIdToken();
-  const me = await call('GET', '/api/auth/me', token);
-  assert.deepEqual([me.status, me.body.email, me.body.role], [200, 'lect@example.com', null]);
-  assert.equal((await call('POST', '/api/auth/role', token, { role: 'lecturer' })).status, 200);
+  assert.deepEqual((await call('GET', '/api/auth/me', token)).body.invite, { collegeName: 'CST' });
+  assert.deepEqual((await call('POST', '/api/auth/setup', token, {})).body, { role: 'lecturer', collegeId: 'cst', collegeName: 'CST' });
+  assert.equal((await invite.get()).exists, false);
 });
 
-test('nobody can pick collegeAdmin or superAdmin for themselves', async () => {
+test('nobody can choose a role for themselves', async () => {
   const user = await emailUser();
-  const token = await user.getIdToken();
-  for (const role of ['collegeAdmin', 'superAdmin']) {
-    const r = await call('POST', '/api/auth/role', token, { role });
+  const token = await verify(user);
+  for (const role of ['lecturer', 'collegeAdmin', 'superAdmin']) {
+    const r = await call('POST', '/api/auth/setup', token, { role });
     assert.deepEqual([r.status, r.body.code], [400, 'INVALID_BODY']);
   }
-  const record = await admin.auth.getUser(user.uid);
-  assert.equal(record.customClaims?.role, undefined);
+  assert.equal((await admin.auth.getUser(user.uid)).customClaims?.role, undefined);
 });
 
 test('superAdmin route: students are refused; a superAdmin can promote others but not change itself', async () => {
   const stu = await emailUser();
-  let stuToken = await stu.getIdToken();
-  await call('POST', '/api/auth/role', stuToken, { role: 'student' });
-  stuToken = await stu.getIdToken(true);
+  await call('POST', '/api/auth/setup', await verify(stu), {});
+  const stuToken = await stu.getIdToken(true);
 
   const self = await call('POST', `/api/admin/users/${stu.uid}/role`, stuToken, { role: 'superAdmin' });
   assert.deepEqual([self.status, self.body.code], [403, 'FORBIDDEN']);

@@ -1,11 +1,13 @@
-// Super admin: colleges (name and email domain) and their college admins.
+// Super admin: colleges, universities and schools, and the admins who run them.
 import React, { useState } from 'react';
 import { billingApi } from '../../api';
 import { subscribeAllUsers, subscribeColleges, subscribeSubscriptions } from '../../firebase/firestoreService';
-import { emailMatchesDomain, normalizeDomain, subscriptionState } from '../../utils/billing.js';
+import { INSTITUTION_TYPES, emailMatchesDomain, normalizeDomain, subscriptionState } from '../../utils/billing.js';
 import { STATUS_PILL, collegeFormErrors, reasonError } from '../adminLogic';
 import Icon from '../icons';
 import { Button, Card, Empty, ErrorNote, Field, Loading, Modal, Page, Pill, useAction, useLive } from '../ui';
+
+const typeLabel = (type) => ({ college: 'College', university: 'University', school: 'School' })[type] || 'College';
 
 export default function Colleges() {
   const colleges = useLive((cb) => subscribeColleges(cb), []);
@@ -26,41 +28,42 @@ export default function Colleges() {
     const e = collegeFormErrors(adding);
     setErrors(e);
     if (Object.keys(e).length) return;
-    const r = await run(() => billingApi.addCollege({ name: adding.name.trim(), emailDomain: normalizeDomain(adding.emailDomain) }), 'College added.');
+    const r = await run(() => billingApi.addCollege({ name: adding.name.trim(), type: adding.type, emailDomain: normalizeDomain(adding.emailDomain) }), `${adding.name.trim()} added.`);
     if (r.ok) setAdding(null);
   };
 
   const appoint = async () => {
     const e = {};
     const email = appointing.email.trim().toLowerCase();
-    if (!emailMatchesDomain(email, appointing.college.emailDomain)) e.email = `Use an address ending in @${appointing.college.emailDomain}.`;
+    if (!email.includes('@')) e.email = 'Enter their email address.';
+    else if (appointing.college.emailDomain && !emailMatchesDomain(email, appointing.college.emailDomain)) e.email = `Use an address ending in @${appointing.college.emailDomain}.`;
     const rErr = reasonError(appointing.reason);
     if (rErr) e.reason = rErr;
     setErrors(e);
     if (Object.keys(e).length) return;
     const r = await run(
       () => billingApi.appointCollegeAdmin(appointing.college.id, { email, reason: appointing.reason.trim() }),
-      `${email} is now a college admin. They must sign in again.`
+      `${email} is now an admin. They must sign in again.`
     );
     if (r.ok) setAppointing(null);
   };
 
   return (
     <Page
-      title="Colleges"
-      intro="Each college has an email domain. Lecturers and college admins must use an address at that domain."
-      actions={<Button onClick={() => { setAdding({ name: '', emailDomain: '' }); setErrors({}); }}><Icon name="plus" size={18} /> Add college</Button>}
+      title="Institutions"
+      intro="Colleges, universities and schools. Each one's admin invites its lecturers or teachers by email address."
+      actions={<Button onClick={() => { setAdding({ name: '', type: 'college', emailDomain: '' }); setErrors({}); }}><Icon name="plus" size={18} /> Add institution</Button>}
     >
       <div className="stack" style={{ gap: 18 }}>
         <ErrorNote error={colleges.error} />
         <Card>
           {rows.length === 0 ? (
-            <Empty title="No colleges yet">Add a college, then appoint its college admin.</Empty>
+            <Empty title="No institutions yet">Add one, then appoint its admin.</Empty>
           ) : (
             <div className="tw">
               <table className="table">
                 <thead>
-                  <tr><th scope="col">College</th><th scope="col">Email domain</th><th scope="col">College admins</th><th scope="col">Plan</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
+                  <tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Email domain</th><th scope="col">Admins</th><th scope="col">Plan</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
                 </thead>
                 <tbody>
                   {rows.map((c) => {
@@ -70,12 +73,13 @@ export default function Colleges() {
                     return (
                       <tr key={c.id}>
                         <td><strong>{c.name}</strong></td>
-                        <td className="mono">@{c.emailDomain}</td>
+                        <td>{typeLabel(c.type)}</td>
+                        <td className="mono">{c.emailDomain ? `@${c.emailDomain}` : <span className="s">None</span>}</td>
                         <td>{admins.length ? admins.join(', ') : <span className="s">None yet</span>}</td>
                         <td><Pill tone={pill.tone}>{pill.label}</Pill></td>
                         <td>
                           <div className="acts">
-                            <Button size="sm" variant="secondary" onClick={() => { setAppointing({ college: c, email: '', reason: '' }); setErrors({}); }}>Appoint college admin</Button>
+                            <Button size="sm" variant="secondary" onClick={() => { setAppointing({ college: c, email: '', reason: '' }); setErrors({}); }}>Appoint admin</Button>
                           </div>
                         </td>
                       </tr>
@@ -90,14 +94,19 @@ export default function Colleges() {
 
       {adding && (
         <Modal
-          title="Add a college"
+          title="Add an institution"
           onClose={() => setAdding(null)}
-          footer={<><Button variant="secondary" onClick={() => setAdding(null)}>Cancel</Button><Button onClick={add} disabled={busy}>Add college</Button></>}
+          footer={<><Button variant="secondary" onClick={() => setAdding(null)}>Cancel</Button><Button onClick={add} disabled={busy}>Add institution</Button></>}
         >
-          <Field label="College name" error={errors.name}>
+          <Field label="Type">
+            <select value={adding.type} onChange={(e) => setAdding((a) => ({ ...a, type: e.target.value }))}>
+              {INSTITUTION_TYPES.map((type) => <option key={type} value={type}>{typeLabel(type)}</option>)}
+            </select>
+          </Field>
+          <Field label="Name" error={errors.name}>
             <input value={adding.name} onChange={(e) => setAdding((a) => ({ ...a, name: e.target.value }))} />
           </Field>
-          <Field label="Email domain" hint="For example college.edu.bt" error={errors.emailDomain}>
+          <Field label="Email domain (optional)" hint="For example college.edu.bt. Leave it empty if it has no domain of its own." error={errors.emailDomain}>
             <input className="in mono" value={adding.emailDomain} onChange={(e) => setAdding((a) => ({ ...a, emailDomain: e.target.value }))} />
           </Field>
         </Modal>
@@ -105,12 +114,12 @@ export default function Colleges() {
 
       {appointing && (
         <Modal
-          title={`Appoint a college admin for ${appointing.college.name}`}
+          title={`Appoint an admin for ${appointing.college.name}`}
           onClose={() => setAppointing(null)}
           footer={<><Button variant="secondary" onClick={() => setAppointing(null)}>Cancel</Button><Button onClick={appoint} disabled={busy}>Appoint</Button></>}
         >
-          <p style={{ margin: 0 }}>The person must already have a Peerlytics account. A college admin manages seats and payments but never sees student documents or grades.</p>
-          <Field label="Their email address" hint={`Must end in @${appointing.college.emailDomain}.`} error={errors.email}>
+          <p style={{ margin: 0 }}>The person must already have a Peerlytics account. The admin manages seats and payments but never sees student documents or grades.</p>
+          <Field label="Their email address" hint={appointing.college.emailDomain ? `Must end in @${appointing.college.emailDomain}.` : undefined} error={errors.email}>
             <input type="email" value={appointing.email} onChange={(e) => setAppointing((a) => ({ ...a, email: e.target.value }))} />
           </Field>
           <Field label="Reason (written to the audit log)" error={errors.reason}>

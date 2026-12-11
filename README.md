@@ -140,8 +140,9 @@ New users start with no project. Students must either create a project or be inv
 
 ## Auth flows
 
-- **Student signup** — creates user with empty workspace membership; students must create or be invited into a project before submitting.
-- **Lecturer signup** — lecturer role; can create project groups and invite students for submission review.
+- **Sign-up** — nobody chooses a role. After verifying their email, a person gets a free account (2 workspaces, 5 students in each).
+- **Lecturers** — a college admin invites their exact email address; signing up or in with it makes them a lecturer there.
+- **College admins** — appointed by a super admin.
 - **Invite member** — Groups tab: invite by email (user must already have an account)
 
 ## Branding

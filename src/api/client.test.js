@@ -35,19 +35,20 @@ test('sends the ID token as a Bearer header on API calls', async () => {
 test('POST bodies are JSON and keep the token', async () => {
   const { fetchImpl, calls } = stubFetch({ body: { role: 'lecturer', collegeId: null } });
   const api = createApi(createApiClient({ fetchImpl, getUser: () => user('tok') }));
-  await api.chooseRole('lecturer');
+  await api.createWorkspace({ name: 'Team' });
   assert.equal(calls[0].init.method, 'POST');
   assert.equal(calls[0].init.headers['Content-Type'], 'application/json');
   assert.equal(calls[0].init.headers.Authorization, 'Bearer tok');
-  assert.deepEqual(JSON.parse(calls[0].init.body), { role: 'lecturer' });
+  assert.deepEqual(JSON.parse(calls[0].init.body), { name: 'Team', deadline: null });
 });
 
-test('linkCollege posts to /api/auth/college with the token', async () => {
+test('setting up an account sends no role: the server decides', async () => {
   const { fetchImpl, calls } = stubFetch({ body: { collegeId: 'c1', collegeName: 'CST' } });
   const api = createApi(createApiClient({ fetchImpl, getUser: () => user('tok') }));
-  assert.deepEqual(await api.linkCollege(), { collegeId: 'c1', collegeName: 'CST' });
-  assert.equal(calls[0].url, '/api/auth/college');
+  assert.deepEqual(await api.setupAccount(), { collegeId: 'c1', collegeName: 'CST' });
+  assert.equal(calls[0].url, '/api/auth/setup');
   assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.body, '{}');
   assert.equal(calls[0].init.headers.Authorization, 'Bearer tok');
 });
 

@@ -9,13 +9,13 @@ This is the contract between the frontend, the backend, `collab/`, `notifier/` a
 | Role | Who | How they get it |
 |---|---|---|
 | `student` | Writes in group workspaces | Chooses it once at sign-up |
-| `lecturer` | Runs courses, reads submitted workspaces, grades | Chooses it once at sign-up |
+| `lecturer` | Runs courses, reads submitted workspaces, grades | Invited by a college admin, by exact email address |
 | `collegeAdmin` | Manages one college's courses and lecturers | Set by a superAdmin |
 | `superAdmin` | Runs the whole platform | Set by a superAdmin (the first one by script, section 6) |
 
 Rules:
 
-- A new account has **no role** until it picks `student` or `lecturer`. It can do that **once**.
+- **Nobody chooses a role.** A new account has none until its email address is verified. The server then makes it a `lecturer` if a college admin invited that exact address, and a `student` (a free account) otherwise. Sharing a college's email domain is not enough, because students have those addresses too.
 - Only a superAdmin can set `collegeAdmin` or `superAdmin`, or change a role that is already set.
 - **Nobody can change their own role** after it is set, including a superAdmin. This stops self-promotion and stops the last superAdmin locking themselves out.
 - The old `admin` role becomes `superAdmin` during migration (section 6).
@@ -30,7 +30,7 @@ Roles live in Firebase Auth **custom claims**. Only the backend sets them, throu
 
 | Claim | Type | Meaning |
 |---|---|---|
-| `role` | `"superAdmin" \| "collegeAdmin" \| "lecturer" \| "student"`, or absent | Absent means the user has not picked a role yet |
+| `role` | `"superAdmin" \| "collegeAdmin" \| "lecturer" \| "student"`, or absent | Absent means the account is not set up yet |
 | `collegeId` | string or `null` | The user's college. A `colleges/{id}` id (`docs/firestore-model.md`). Required for `collegeAdmin`. Always `null` for `superAdmin`. |
 
 No other custom claims. Don't put names, emails or group IDs in claims: they would go stale, and they make every token larger.
@@ -44,7 +44,7 @@ No other custom claims. Don't put names, emails or group IDs in claims: they wou
 
   ```js
   const { claims } = await auth.currentUser.getIdTokenResult();
-  const role = claims.role ?? null;          // null => show the role picker
+  const role = claims.role ?? null;          // null => ask the server to set the account up
   const collegeId = claims.collegeId ?? null;
   ```
 
@@ -55,7 +55,7 @@ No other custom claims. Don't put names, emails or group IDs in claims: they wou
   fetch(url, { headers: { Authorization: `Bearer ${token}` } });
   ```
 
-- After `POST /api/auth/role` succeeds, call `getIdToken(true)` once to force a refresh, because the old token doesn't contain the new claim yet.
+- After `POST /api/auth/setup` or `/accept-invite` succeeds, call `getIdToken(true)` once to force a refresh, because the old token doesn't contain the new claim yet.
 - If a call returns `401` with code `TOKEN_REVOKED`, the user's role was changed by an admin. Sign them out and ask them to sign in again.
 - Never decide what someone may do from the UI alone. The UI hides things based on the role; the backend and the rules enforce them.
 
@@ -83,10 +83,10 @@ Errors are JSON with the HTTP status below. `error` is the human-readable messag
 | 401 | `TOKEN_INVALID` | The token fails verification |
 | 401 | `TOKEN_EXPIRED` | The token has expired |
 | 401 | `TOKEN_REVOKED` | The user's tokens were revoked (role changed) |
-| 403 | `NO_ROLE` | Signed in but no role picked yet |
+| 403 | `NO_ROLE` | Signed in, but the account is not set up yet |
 | 403 | `FORBIDDEN` | The role isn't allowed on this route |
 | 400 | `INVALID_BODY` | The body fails the Zod schema |
-| 409 | `ROLE_ALREADY_SET` | Tried to pick a role a second time |
+| 409 | `ROLE_ALREADY_SET` | The account already had another role before custom claims |
 | 403 | `CANNOT_CHANGE_OWN_ROLE` | An admin tried to change their own role |
 | 404 | `USER_NOT_FOUND` | The target uid doesn't exist |
 
@@ -94,19 +94,22 @@ Errors are JSON with the HTTP status below. `error` is the human-readable messag
 
 ### `GET /api/auth/me`
 
-Requires `requireAuth` only, so it works before a role is picked.
+Requires `requireAuth` only, so it works before the account has a role.
 
-`200` `{ "uid": "…", "email": "…", "role": "student" | null, "collegeId": null }`
+`200` `{ "uid": "…", "email": "…", "role": "student" | null, "collegeId": null, "invite": { "collegeName": "…" } | null }`. `invite` is an open lecturer invitation for the caller's verified address.
 
-### `POST /api/auth/role`: pick a role at sign-up
+### `POST /api/auth/setup`: give a new account its role
 
-Requires `requireAuth` only.
+Requires `requireAuth` and a verified email address. The body is `{}`; sending a role is refused.
 
-Body: `{ "role": "student" | "lecturer" }`. No other fields are accepted.
+- `200` `{ "role": "student" | "lecturer", "collegeId": …, "collegeName": … }`. It sets the claim and the `users/{uid}` mirror. An account that already has a role keeps it. An invited address uses up its invitation (`lecturerInvites/{email}`) and writes to `auditLog`.
+- `403 EMAIL_NOT_VERIFIED`, `400 INVALID_BODY`.
 
-- `200` `{ "role": "student", "collegeId": null }`. It sets the claim and the `users/{uid}.role` mirror. The client then calls `getIdToken(true)`.
-- `409 ROLE_ALREADY_SET` if the caller already has any role.
-- `400 INVALID_BODY` for any other role, including `collegeAdmin` and `superAdmin`.
+### `POST /api/auth/accept-invite`: an existing account becomes a lecturer
+
+Same body and answer. The person is asked first, because a lecturer can no longer write in student workspaces.
+
+- `404 INVITE_NOT_FOUND`, `409 AT_ANOTHER_COLLEGE`, `403 FORBIDDEN` for admins.
 
 ### `POST /api/admin/users/:uid/role`: set anyone's role
 
@@ -122,7 +125,7 @@ Body: `{ "role": "superAdmin" | "collegeAdmin" | "lecturer" | "student", "colleg
 ## 6. Setup and migration
 
 - **First superAdmin:** a one-off script in `backend/src/auth/` run with `FIREBASE_SERVICE_ACCOUNT` set, for example `node backend/src/auth/set-role.js <uid> superAdmin`. It is not an HTTP route.
-- **Existing accounts:** a one-off migration copies `users/{uid}.role` into claims, mapping `admin` to `superAdmin`. Accounts without a valid role get no claim and see the role picker.
+- **Existing accounts:** a one-off migration copies `users/{uid}.role` into claims, mapping `admin` to `superAdmin`. Accounts without a valid role get no claim and are set up on their next sign-in.
 
 ## 7. Config
 
@@ -134,6 +137,5 @@ Body: `{ "role": "superAdmin" | "collegeAdmin" | "lecturer" | "student", "colleg
 
 ## 8. Out of scope here
 
-- Allowed email domains per college and the domain check at sign-up: K7 (step 3.6).
 - Rules that read `request.auth.token.role` directly: K3 (step 1.8).
 - Course-level permissions (which lecturer teaches which course): they come from the course's `lecturerIds` in Firestore, not from claims.

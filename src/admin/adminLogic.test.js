@@ -68,6 +68,7 @@ test('plan, settings, college and reason forms', () => {
   assert.ok(settingsFormErrors({ ...settings, graceDays: '31' }).graceDays);
   assert.ok(settingsFormErrors({ ...settings, accountNumber: 'abc' }).accountNumber);
   assert.deepEqual(collegeFormErrors({ name: 'CST', emailDomain: 'cst.edu.bt' }), {});
+  assert.deepEqual(collegeFormErrors({ name: 'Yangchenphug HSS', emailDomain: '' }), {});
   assert.ok(collegeFormErrors({ name: 'CST', emailDomain: 'cst' }).emailDomain);
   assert.ok(reasonError('  '));
   assert.equal(reasonError('Refunded'), '');

@@ -1,12 +1,12 @@
-// /api/auth/me, /api/auth/role and /api/admin/users/:uid/role (docs/auth-contract.md section 5).
+// /api/auth/me, /setup, /accept-invite and /api/admin/users/:uid/role (docs/auth-contract.md section 5).
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { FieldValue } from 'firebase-admin/firestore';
 import { sendError, zodDetails } from './errors.js';
 import { createRequireAuth, requireRole } from './middleware.js';
-import { adminSetRoleBody, applyRole, claimsToRole, pickRoleBody, uidParam } from './roles.js';
+import { adminSetRoleBody, applyRole, claimsToRole, emptyBody, uidParam } from './roles.js';
 import { getAdmin } from './firebaseAdmin.js';
-import { linkLecturerToCollege } from './collegeLink.js';
+import { SetupError, acceptInvite, findInvite, setupAccount } from './accountSetup.js';
 
 const wrap = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 
@@ -15,66 +15,29 @@ export function createAuthRouter({ getClients = getAdmin } = {}) {
   const router = express.Router();
   const requireAuth = createRequireAuth(() => getClients()?.auth ?? null);
 
-  router.get('/auth/me', requireAuth, (req, res) => {
+  router.get('/auth/me', requireAuth, wrap(async (req, res) => {
     const { uid, email, role, collegeId } = req.user;
-    res.json({ uid, email, role, collegeId });
+    // Admins can't be invited as lecturers, so don't look.
+    const invitable = role === null || role === 'student' || role === 'lecturer';
+    const invite = invitable ? await findInvite(getClients().db, req.user) : null;
+    res.json({ uid, email, role, collegeId, invite: invite && { collegeName: invite.collegeName } });
+  }));
+
+  // Both take an empty body: what an account becomes is decided here, never by the caller.
+  const become = (action) => wrap(async (req, res) => {
+    const body = emptyBody.safeParse(req.body ?? {});
+    if (!body.success) return sendError(res, 400, 'INVALID_BODY', zodDetails(body.error));
+    try {
+      const out = await action({ ...getClients(), user: req.user });
+      return res.json({ role: out.role, collegeId: out.collegeId, collegeName: out.collegeName ?? null });
+    } catch (err) {
+      if (err instanceof SetupError) return sendError(res, err.status, err.code);
+      throw err;
+    }
   });
+  router.post('/auth/setup', requireAuth, become(setupAccount));
+  router.post('/auth/accept-invite', requireAuth, become(acceptInvite));
 
-  // Pick student or lecturer, once. The users/{uid} doc is read and written in a transaction
-  // so two requests sent at the same time can't both succeed.
-  router.post(
-    '/auth/role',
-    requireAuth,
-    wrap(async (req, res) => {
-      const parsed = pickRoleBody.safeParse(req.body);
-      if (!parsed.success) return sendError(res, 400, 'INVALID_BODY', zodDetails(parsed.error));
-      const { role } = parsed.data;
-      const { uid } = req.user;
-      const { auth, db } = getClients();
-
-      // The caller's token may predate a role set elsewhere, so check the live record too.
-      const record = await auth.getUser(uid);
-      const claimed = claimsToRole(record.customClaims).role;
-      if (req.user.role || claimed) return sendError(res, 409, 'ROLE_ALREADY_SET');
-
-      const ref = db.collection('users').doc(uid);
-      const outcome = await db.runTransaction(async (tx) => {
-        const snap = await tx.get(ref);
-        const mirrored = snap.exists ? snap.get('role') : undefined;
-        // A mirror equal to the requested role with no claim means an earlier attempt stopped
-        // half-way; let it finish. Any other existing role (including legacy ones) is final.
-        if (mirrored && mirrored !== role) return 'taken';
-        tx.set(ref, { role }, { merge: true });
-        return 'ok';
-      });
-      if (outcome === 'taken') return sendError(res, 409, 'ROLE_ALREADY_SET');
-
-      await applyRole({ auth, db, uid, role });
-      // A lecturer with a verified college address joins that college straight away.
-      let collegeId = null;
-      if (role === 'lecturer' && req.user.emailVerified) {
-        try {
-          ({ collegeId } = await linkLecturerToCollege({ auth, db, uid, email: req.user.email }));
-        } catch (err) {
-          console.warn('[auth] college link failed:', err.message);
-        }
-      }
-      return res.json({ role, collegeId });
-    })
-  );
-
-  // After verifying their email, a lecturer joins the college of their email domain (if any).
-  router.post(
-    '/auth/college',
-    requireAuth,
-    requireRole('lecturer'),
-    wrap(async (req, res) => {
-      if (!req.user.emailVerified) return sendError(res, 403, 'EMAIL_NOT_VERIFIED');
-      const { auth, db } = getClients();
-      const linked = await linkLecturerToCollege({ auth, db, uid: req.user.uid, email: req.user.email });
-      return res.json({ collegeId: linked.collegeId, collegeName: linked.collegeName ?? null });
-    })
-  );
 
   router.post(
     '/admin/users/:uid/role',

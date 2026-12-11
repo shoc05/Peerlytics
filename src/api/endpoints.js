@@ -36,14 +36,17 @@ const seg = encodeURIComponent;
 
 export function createApi(client, { warn = () => {} } = {}) {
   return {
-    /** Pick student or lecturer once, right after sign-up. Returns { role, collegeId }. */
-    chooseRole: (role) => client.request('/api/auth/role', { method: 'POST', body: { role } }),
+    /** Give a new, verified account its role. The server decides. Returns { role, collegeId, collegeName }. */
+    setupAccount: () => client.request('/api/auth/setup', { method: 'POST', body: {} }),
 
-    /** The signed-in user as the backend sees them: { uid, email, role, collegeId }. */
+    /** The signed-in user as the backend sees them: { uid, email, role, collegeId, invite }. */
     getMe: () => client.request('/api/auth/me'),
 
-    /** Lecturer with a verified email: join the college of the email's domain, if one exists. */
-    linkCollege: () => client.request('/api/auth/college', { method: 'POST', body: {} }),
+    /** Accept a college admin's lecturer invitation (getMe().invite). */
+    acceptInvite: () => client.request('/api/auth/accept-invite', { method: 'POST', body: {} }),
+
+    /** A workspace of your own. deadline is an ISO string or null. Free accounts have a limit. */
+    createWorkspace: ({ name, deadline = null }) => client.request('/api/workspaces', { method: 'POST', body: { name, deadline } }),
 
     // Classes (1IT, 4EE) and modules: backend/src/courses/routes.js.
     listClasses: async () => (await client.request('/api/classes')).classes,
@@ -87,7 +90,7 @@ export function createApi(client, { warn = () => {} } = {}) {
     createPlan: (plan) => client.request('/api/billing/plans', { method: 'POST', body: plan }),
     updatePlan: (planId, plan) => client.request(`/api/billing/plans/${encodeURIComponent(planId)}`, { method: 'PUT', body: plan }),
     savePaymentSettings: (settings) => client.request('/api/billing/settings', { method: 'PUT', body: settings }),
-    addCollege: ({ name, emailDomain }) => client.request('/api/billing/colleges', { method: 'POST', body: { name, emailDomain } }),
+    addCollege: ({ name, type, emailDomain }) => client.request('/api/billing/colleges', { method: 'POST', body: { name, type, emailDomain } }),
     appointCollegeAdmin: (collegeId, { email, reason }) =>
       client.request(`/api/billing/colleges/${encodeURIComponent(collegeId)}/admins`, { method: 'POST', body: { email, reason } }),
     setUserSuspended: (uid, { suspended, reason }) =>
@@ -97,6 +100,8 @@ export function createApi(client, { warn = () => {} } = {}) {
     getCollegeOverview: () => client.request('/api/college/overview'),
     getCollegeLecturers: () => client.request('/api/college/lecturers'),
     inviteLecturer: (email) => client.request('/api/college/invites', { method: 'POST', body: { email } }),
+    withdrawInvite: (email) => client.request(`/api/college/invites/${encodeURIComponent(email)}`, { method: 'DELETE' }),
+    removeLecturer: (uid) => client.request(`/api/college/lecturers/${encodeURIComponent(uid)}`, { method: 'DELETE' }),
     assignSeat: (uid) => client.request(`/api/college/seats/${encodeURIComponent(uid)}`, { method: 'PUT' }),
     removeSeat: (uid) => client.request(`/api/college/seats/${encodeURIComponent(uid)}`, { method: 'DELETE' }),
     getCollegeCourses: () => client.request('/api/college/courses'),

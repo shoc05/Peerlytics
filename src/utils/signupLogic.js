@@ -25,14 +25,13 @@ export function passwordStrength(password = '') {
 }
 
 /** { field: message } for the sign-up form; {} when it can be sent. */
-export function signupErrors({ name, email, password, confirm, role }) {
+export function signupErrors({ name, email, password, confirm }) {
   const e = {};
   if (!String(name || '').trim()) e.name = 'Enter your name.';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim())) e.email = 'Enter a valid email address.';
   if (!password || password.length < MIN_PASSWORD_LENGTH) e.password = `Use at least ${MIN_PASSWORD_LENGTH} characters.`;
   else if (passwordStrength(password).label === 'Too common') e.password = 'This password is easy to guess. Choose another.';
   if (password && confirm !== password) e.confirm = 'The two passwords do not match.';
-  if (role !== 'student' && role !== 'lecturer') e.role = 'Choose student or lecturer.';
   return e;
 }
 

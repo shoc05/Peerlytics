@@ -139,8 +139,9 @@ export function settingsFormErrors(f) {
 
 export function collegeFormErrors(f) {
   const e = {};
-  if (String(f.name || '').trim().length < 2) e.name = 'Enter the college name.';
-  if (!normalizeDomain(f.emailDomain)) e.emailDomain = 'Use a domain such as college.edu.bt.';
+  if (String(f.name || '').trim().length < 2) e.name = 'Enter the name.';
+  // Optional: many schools have no domain of their own.
+  if (String(f.emailDomain || '').trim() && !normalizeDomain(f.emailDomain)) e.emailDomain = 'Use a domain such as college.edu.bt, or leave it empty.';
   return e;
 }
 

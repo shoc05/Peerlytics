@@ -3,10 +3,8 @@ import { z } from 'zod';
 
 export const ROLES = ['superAdmin', 'collegeAdmin', 'lecturer', 'student'];
 
-// The only roles a user may pick for themselves, once, at sign-up.
-export const SELF_PICKABLE_ROLES = ['student', 'lecturer'];
-
-export const pickRoleBody = z.object({ role: z.enum(SELF_PICKABLE_ROLES) }).strict();
+// Nobody picks a role, so the sign-up routes accept no fields at all (accountSetup.js).
+export const emptyBody = z.object({}).strict();
 
 export const adminSetRoleBody = z
   .object({

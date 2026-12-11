@@ -4,7 +4,7 @@ import Logo from './Logo';
 import AuthAlert from './AuthAlert';
 import AuthThemeToggle from './AuthThemeToggle';
 import GoogleSignInButton from './GoogleSignInButton';
-import { CollegeHint, FieldError, PasswordInput, PasswordStrength, PrivacyNote, RoleCards } from './AuthFields';
+import { FieldError, PasswordInput, PasswordStrength, PrivacyNote } from './AuthFields';
 import { signUp } from '../firebase/authService';
 import { readPendingJoinCode, savePendingJoinCode } from '../courses/joinCode';
 import { useAuth } from '../context/AuthContext';
@@ -77,7 +77,6 @@ export default function Signup() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [role, setRole] = useState('student');
   const [classCode, setClassCode] = useState(() => readPendingJoinCode());
   const [fieldErrors, setFieldErrors] = useState({});
   const [error, setError] = useState('');
@@ -85,7 +84,7 @@ export default function Signup() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const problems = signupErrors({ name, email, password, confirm, role });
+    const problems = signupErrors({ name, email, password, confirm });
     setFieldErrors(problems);
     if (Object.keys(problems).length) {
       setError('');
@@ -93,10 +92,9 @@ export default function Signup() {
     }
     setError('');
     setLoading(true);
-    // Used on the Modules tab once the email is verified. Lecturers get their codes from each other.
-    savePendingJoinCode(role === 'student' ? classCode : '');
+    savePendingJoinCode(classCode); // used on the Modules tab once the email is verified
     try {
-      applyProfile(await signUp({ email, password, name, role }));
+      applyProfile(await signUp({ email, password, name }));
       // The dashboard route shows "check your email" until the address is verified.
       navigate('/dashboard', { replace: true });
     } catch (err) {
@@ -146,7 +144,9 @@ export default function Signup() {
               style={authInputStyle(darkMode)}
             />
             <FieldError id="signup-email-error" message={fieldErrors.email} />
-            <CollegeHint email={email} role={role} darkMode={darkMode} />
+            <p style={{ ...authSubtitleStyle(darkMode), fontSize: 12, marginTop: 6 }}>
+              Lecturers: use the exact address your college, university or school invited.
+            </p>
 
             <PasswordInput
               id="signup-password"
@@ -171,29 +171,20 @@ export default function Signup() {
               error={fieldErrors.confirm}
             />
 
-            <RoleCards value={role} onChange={setRole} darkMode={darkMode} disabled={loading} error={fieldErrors.role} />
-            <p style={{ ...authSubtitleStyle(darkMode), fontSize: 12, marginTop: 8 }}>
-              You choose once. To change it later, ask an administrator.
-            </p>
-
-            {role === 'student' && (
-              <>
-                <label htmlFor="signup-class-code" style={labelGap}>Class code (optional)</label>
-                <input
-                  id="signup-class-code"
-                  type="text"
-                  value={classCode}
-                  onChange={(e) => setClassCode(e.target.value.toUpperCase())}
-                  placeholder="From your lecturer, e.g. for 1IT"
-                  autoComplete="off"
-                  spellCheck={false}
-                  maxLength={20}
-                  disabled={loading}
-                  style={authInputStyle(darkMode)}
-                />
-                <p style={{ ...authSubtitleStyle(darkMode), fontSize: 12, marginTop: 6 }}>You can also join your class later.</p>
-              </>
-            )}
+            <label htmlFor="signup-class-code" style={labelGap}>Code from your lecturer (optional)</label>
+            <input
+              id="signup-class-code"
+              type="text"
+              value={classCode}
+              onChange={(e) => setClassCode(e.target.value.toUpperCase())}
+              placeholder="For example K7QM2XPD"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={20}
+              disabled={loading}
+              style={authInputStyle(darkMode)}
+            />
+            <p style={{ ...authSubtitleStyle(darkMode), fontSize: 12, marginTop: 6 }}>You can also enter it later.</p>
 
             <PrivacyNote darkMode={darkMode} />
 

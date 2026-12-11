@@ -4,7 +4,7 @@
 //
 //   colleges/{collegeId}                 { name, emailDomain, adminUids[] }
 //   colleges/{collegeId}/seats/{uid}     a lecturer's college seat
-//   colleges/{collegeId}/invites/{email} a lecturer invitation
+//   lecturerInvites/{email}              an open lecturer invitation (auth/accountSetup.js)
 //   plans/{planId}                       { name, price, days, seats, aiPerMonth, hidden }
 //   subscriptions/{collegeId}            the college's current plan period
 //   payments/{paymentId}                 a payment sent for checking, with a plan snapshot
@@ -23,6 +23,7 @@ import {
   toMillis,
 } from '../../../src/utils/billing.js';
 import { applyRole, claimsToRole } from '../auth/roles.js';
+import { graceDays as readGraceDays } from './coverage.js';
 
 export class StoreError extends Error {
   constructor(status, code) {
@@ -77,10 +78,7 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
     };
   }
 
-  async function graceDays() {
-    const snap = await col('paymentSettings').doc('current').get();
-    return snap.exists ? Number(snap.get('graceDays')) || 0 : 0;
-  }
+  const graceDays = () => readGraceDays(db);
 
   async function profile(uid) {
     const snap = await col('users').doc(uid).get();
@@ -102,18 +100,19 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
     return { id: snap.id, ...snap.data() };
   }
 
-  /** Lecturers of a college: profiles with its collegeId, and lecturers at its email domain. */
+  /** Lecturers who joined this college by invitation (or were set by a super admin). */
   async function collegeLecturerProfiles(college) {
-    const [byCollege, lecturers] = await Promise.all([
-      col('users').where('collegeId', '==', college.id).get(),
-      col('users').where('role', '==', 'lecturer').get(),
-    ]);
-    const out = new Map();
-    for (const d of byCollege.docs) if (d.get('role') === 'lecturer') out.set(d.id, { uid: d.id, ...d.data() });
-    for (const d of lecturers.docs) {
-      if (emailMatchesDomain(d.get('email'), college.emailDomain)) out.set(d.id, { uid: d.id, ...d.data() });
+    const snap = await col('users').where('collegeId', '==', college.id).get();
+    return snap.docs.filter((d) => d.get('role') === 'lecturer').map((d) => ({ uid: d.id, ...d.data() }));
+  }
+
+  async function accountByEmail(email) {
+    try {
+      return await auth.getUserByEmail(email);
+    } catch (err) {
+      if (err?.code === 'auth/user-not-found') return null;
+      throw err;
     }
-    return [...out.values()];
   }
 
   async function groupsOfLecturers(uids) {
@@ -310,19 +309,20 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
 
     // ── super admin: colleges and users ────────────────────────────────────────────────────
 
-    async createCollege({ name, emailDomain }, actor) {
+    async createCollege({ name, type = 'college', emailDomain = '' }, actor) {
       const ref = col('colleges').doc();
-      const domainRef = col('collegeDomains').doc(emailDomain);
+      const domainRef = emailDomain ? col('collegeDomains').doc(emailDomain) : null;
       await db.runTransaction(async (tx) => {
-        const [domain, taken] = await Promise.all([
-          tx.get(domainRef),
-          tx.get(col('colleges').where('emailDomain', '==', emailDomain).limit(1)),
-        ]);
-        if (domain.exists || !taken.empty) fail(409, 'DOMAIN_TAKEN');
-        tx.create(ref, { name, emailDomain, adminUids: [], createdAt: FieldValue.serverTimestamp(), createdBy: actor.uid });
-        // Public lookup by domain: sign-up shows "Your college: …" and lecturers join it (auth/collegeLink.js).
-        tx.create(domainRef, { collegeId: ref.id, name });
-        tx.create(auditRef(), auditEntry(actor, 'College added', { target: `${name} · @${emailDomain}`, details: { collegeId: ref.id } }));
+        if (domainRef) {
+          const [domain, taken] = await Promise.all([
+            tx.get(domainRef),
+            tx.get(col('colleges').where('emailDomain', '==', emailDomain).limit(1)),
+          ]);
+          if (domain.exists || !taken.empty) fail(409, 'DOMAIN_TAKEN');
+          tx.create(domainRef, { collegeId: ref.id, name }); // holds the domain for this college
+        }
+        tx.create(ref, { name, type, emailDomain, adminUids: [], createdAt: FieldValue.serverTimestamp(), createdBy: actor.uid });
+        tx.create(auditRef(), auditEntry(actor, 'College added', { target: emailDomain ? `${name} · @${emailDomain}` : name, details: { collegeId: ref.id, type } }));
       });
       return { id: ref.id };
     },
@@ -372,7 +372,7 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
       const [profiles, seats, invitesSnap] = await Promise.all([
         collegeLecturerProfiles(college),
         seatsOf(collegeId),
-        col('colleges').doc(collegeId).collection('invites').get(),
+        col('lecturerInvites').where('collegeId', '==', collegeId).get(),
       ]);
       const groups = await groupsOfLecturers(profiles.map((p) => p.uid));
       const rows = profiles.map((p) => ({
@@ -386,13 +386,33 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
       const joined = new Set(rows.map((r) => r.email.toLowerCase()));
       const invites = invitesSnap.docs
         .map((d) => ({ email: d.id, invitedAt: toMillis(d.get('invitedAt')), emailed: Boolean(d.get('emailed')) }))
-        .filter((i) => !joined.has(i.email));
+        .filter((i) => !joined.has(i.email))
+        .sort((a, b) => (b.invitedAt || 0) - (a.invitedAt || 0));
       return { lecturers: rows, invites, seatsUsed: seats.size };
     },
 
     async invite(collegeId, email, actor) {
       const college = await requireCollege(collegeId);
-      if (!emailMatchesDomain(email, college.emailDomain)) fail(400, 'WRONG_DOMAIN');
+      if (college.emailDomain && !emailMatchesDomain(email, college.emailDomain)) fail(400, 'WRONG_DOMAIN');
+      const account = await accountByEmail(email);
+      const held = claimsToRole(account?.customClaims);
+      if (held.role === 'superAdmin' || held.role === 'collegeAdmin') fail(409, 'IS_ADMIN');
+      if (held.role === 'lecturer' && held.collegeId) fail(409, held.collegeId === collegeId ? 'ALREADY_LECTURER' : 'AT_ANOTHER_COLLEGE');
+
+      const inviteRef = col('lecturerInvites').doc(email);
+      await db.runTransaction(async (tx) => {
+        const open = await tx.get(inviteRef);
+        if (open.exists && open.get('collegeId') !== collegeId) fail(409, 'INVITED_ELSEWHERE');
+        tx.set(inviteRef, {
+          email,
+          collegeId,
+          collegeName: college.name,
+          invitedAt: FieldValue.serverTimestamp(),
+          invitedBy: actor.uid,
+          emailed: false,
+        });
+        tx.set(auditRef(), auditEntry(actor, 'Lecturer invited', { target: `${email} · ${college.name}`, details: { collegeId } }));
+      });
       let emailed = false;
       if (mailer) {
         try {
@@ -400,30 +420,48 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
             email,
             `You're invited to Peerlytics by ${college.name}`,
             `${actor.name || 'Your college admin'} invited you to use Peerlytics at ${college.name}.\n\n` +
-              `Sign up with this address (${email}) and choose "Lecturer". Your college admin can then give you a college seat.`
+              `Use this exact address (${email}): sign up, or sign in if you already have an account, and you will be a lecturer at ${college.name}.`
           );
           emailed = true;
         } catch (err) {
           console.warn('[billing] invite email failed:', err.message);
         }
       }
-      const batch = db.batch();
-      batch.set(col('colleges').doc(collegeId).collection('invites').doc(email), {
-        email,
-        invitedAt: FieldValue.serverTimestamp(),
-        invitedBy: actor.uid,
-        emailed,
-      });
-      batch.set(auditRef(), auditEntry(actor, 'Lecturer invited', { target: `${email} · ${college.name}`, details: { collegeId, emailed } }));
-      await batch.commit();
+      // The invitation may be gone already if the lecturer was very quick.
+      if (emailed) await inviteRef.update({ emailed: true }).catch(() => {});
       return { email, emailed };
+    },
+
+    async withdrawInvite(collegeId, email, actor) {
+      const college = await requireCollege(collegeId);
+      const ref = col('lecturerInvites').doc(email);
+      await db.runTransaction(async (tx) => {
+        const open = await tx.get(ref);
+        if (!open.exists || open.get('collegeId') !== collegeId) fail(404, 'NOT_FOUND');
+        tx.delete(ref);
+        tx.set(auditRef(), auditEntry(actor, 'Invitation withdrawn', { target: `${email} · ${college.name}`, details: { collegeId } }));
+      });
+      return { email };
+    },
+
+    /** The lecturer leaves the college: no seat, no lecturer role. Their classes stay. */
+    async removeLecturer(collegeId, uid, actor) {
+      const college = await requireCollege(collegeId);
+      const lecturer = await profile(uid);
+      if (!lecturer || lecturer.role !== 'lecturer' || lecturer.collegeId !== collegeId) fail(404, 'LECTURER_NOT_FOUND');
+      await applyRole({ auth, db, uid, role: 'student', revoke: true });
+      const batch = db.batch();
+      batch.delete(col('colleges').doc(collegeId).collection('seats').doc(uid));
+      batch.set(auditRef(), auditEntry(actor, 'Lecturer removed', { target: `${lecturer.name || lecturer.email} · ${college.name}`, details: { uid, collegeId } }));
+      await batch.commit();
+      return { uid };
     },
 
     async assignSeat(collegeId, uid, actor) {
       const college = await requireCollege(collegeId);
       const lecturer = await profile(uid);
       if (!lecturer || lecturer.role !== 'lecturer') fail(404, 'LECTURER_NOT_FOUND');
-      if (lecturer.collegeId !== collegeId && !emailMatchesDomain(lecturer.email, college.emailDomain)) fail(403, 'NOT_AT_COLLEGE');
+      if (lecturer.collegeId !== collegeId) fail(403, 'NOT_AT_COLLEGE');
       const grace = await graceDays();
       const collegeRef = col('colleges').doc(collegeId);
       const seatRef = collegeRef.collection('seats').doc(uid);
@@ -438,11 +476,8 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
         if (!isCovered(subscriptionState(current, { graceDays: grace, now: now() }))) fail(409, 'NO_ACTIVE_PLAN');
         if (seats.size >= current.seats) fail(409, 'NO_FREE_SEATS');
         tx.set(seatRef, { uid, name: lecturer.name || '', email: lecturer.email || '', assignedAt: FieldValue.serverTimestamp(), assignedBy: actor.uid });
-        tx.set(col('users').doc(uid), { collegeId }, { merge: true });
         tx.set(auditRef(), auditEntry(actor, 'Seat assigned', { target: `${lecturer.name || lecturer.email} · ${college.name}`, details: { uid, collegeId } }));
       });
-      // The claim follows the profile; the lecturer's role doesn't change.
-      await auth.setCustomUserClaims(uid, { role: 'lecturer', collegeId });
       return { uid, hasSeat: true };
     },
 

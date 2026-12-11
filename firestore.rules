@@ -74,7 +74,14 @@
       // Fields only the backend (Admin SDK) may write on a group. `locked` is separate: see lockKept.
       function serverOnlyGroupFields() {
         return ['lockedAt', 'lockedBy', 'lockedDeadline', 'autoSubmit', 'extendedDeadline', 'extension',
-          'assignmentId', 'assignmentTitle', 'courseId', 'courseCode', 'className'];
+          'assignmentId', 'assignmentTitle', 'courseId', 'courseCode', 'className', 'ownerId', 'maxPeople'];
+      }
+
+      // How many students a workspace may have: 5 on a free account (backend/src/workspaces).
+      // One that is already over the limit can still lose people.
+      function peopleWithinLimit() {
+        let count = request.resource.data.memberIds.size();
+        return count <= resource.data.get('maxPeople', 5) || count <= resource.data.memberIds.size();
       }
 
       // The deadline job finds groups with locked == false, so a client may write that one value
@@ -196,21 +203,16 @@
           request.auth.uid in resource.data.lecturerIds ||
           isAdmin()
         );
-        // The creator must be in the group, nothing starts submitted, and the lock fields are
-        // the server's.
-        allow create: if signedIn() &&
-          (request.auth.uid in request.resource.data.memberIds ||
-            request.auth.uid in request.resource.data.lecturerIds) &&
-          request.resource.data.get('submittedToLecturers', []).size() == 0 &&
-          request.resource.data.get('locked', false) == false &&
-          deadlineComplete(request.resource.data) &&
-          !request.resource.data.keys().hasAny(serverOnlyGroupFields());
+        // The backend makes every workspace (POST /api/workspaces, or a group for an assignment),
+        // because rules can't count how many a free account already has.
+        allow create: if false;
         // Only members update a group. Members may add lecturers (invites, "submit to a
         // lecturer"), but see submittedToLecturersChangeAllowed for the unlock itself.
         allow update: if signedIn() &&
           (request.auth.uid in resource.data.memberIds || request.auth.uid in resource.data.lecturerIds) &&
           !touchesServerOnlyGroupFields() &&
           lockKept() &&
+          peopleWithinLimit() &&
           deadlineChangeAllowed() &&
           submittedToLecturersChangeAllowed();
         // Use resource.data directly to avoid a circular get() on the same doc being deleted.
@@ -418,11 +420,16 @@
       }
 
       // ——— Billing and colleges (backend/src/billing). Clients read; only the backend writes. ———
-      // One college's name by email domain, for the sign-up page (before an account exists).
-      // get only: nobody can list every college this way.
+      // Holds an email domain for one college. Only the backend uses it.
       match /collegeDomains/{domain} {
-        allow get: if true;
-        allow list, write: if false;
+        allow read, write: if false;
+      }
+
+      // Open lecturer invitations, one per address (backend/src/auth/accountSetup.js). People see
+      // their own through GET /api/auth/me; college admins see theirs.
+      match /lecturerInvites/{email} {
+        allow read: if isAdmin() || isCollegeAdminOf(resource.data.collegeId);
+        allow write: if false;
       }
 
       match /colleges/{collegeId} {
@@ -431,11 +438,6 @@
 
         match /seats/{uid} {
           allow read: if isAdmin() || isCollegeAdminOf(collegeId) || (signedIn() && request.auth.uid == uid);
-          allow write: if false;
-        }
-
-        match /invites/{email} {
-          allow read: if isAdmin() || isCollegeAdminOf(collegeId);
           allow write: if false;
         }
 

@@ -21,7 +21,7 @@ const client = createApiClient({
 
 export const { authHeaders, request } = client;
 const api = createApi(client, { warn: logger.warn });
-export const { addLicence, chooseRole, createCollege, getMe, grantExtension, linkCollege, listColleges, setUserRole, submitForCheck, healthCheck } = api;
+export const { acceptInvite, addLicence, createCollege, createWorkspace, getMe, grantExtension, listColleges, setupAccount, setUserRole, submitForCheck, healthCheck } = api;
 
 // Admin screens (src/admin): billing for super admins, the college for college admins.
 export const billingApi = {
@@ -42,6 +42,8 @@ export const collegeApi = {
   getCollegeOverview: api.getCollegeOverview,
   getCollegeLecturers: api.getCollegeLecturers,
   inviteLecturer: api.inviteLecturer,
+  withdrawInvite: api.withdrawInvite,
+  removeLecturer: api.removeLecturer,
   assignSeat: api.assignSeat,
   removeSeat: api.removeSeat,
   getCollegeCourses: api.getCollegeCourses,
