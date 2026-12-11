@@ -83,6 +83,7 @@ No client reads these directly. Everything goes through `/api`.
 | `collegeSlugs/{slug}` | Used | which college has the slug | backend |
 | `collegeDomains/{domain}` | Used | which college an email domain belongs to | backend |
 | `colleges/{id}/seats/{uid}` | Used | lecturer seats, given in a transaction | super admin, that college's admin |
+| `collegeRequests/{uid}` | Used | someone asking to register their institution: `type`, `name`, `emailDomain`, `position`, `lecturers`, `students`, `note`, `status` (`pending`, `approved`, `rejected`), `reason`. One per person; approving it makes the institution and its admin | that person, super admin |
 | `lecturerInvites/{email}` | Used | `collegeId`, `collegeName`, `invitedBy`, `emailed`. One open invitation per address; deleted when accepted | super admin, that college's admin |
 | `plans`, `subscriptions/{collegeId}`, `payments`, `paymentSettings` | Used | plans and manual payments | see `firestore.rules` |
 | `usage/{collegeId}/months/{yyyy-mm}` | Used | AI checks taken (`checks`, `byLecturer`), and work handed in with and without a check (`checked`, `unchecked`). Checks are taken in a transaction before a paid service is called | super admin, that college's admin |

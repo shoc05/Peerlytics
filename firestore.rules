@@ -431,6 +431,12 @@
         allow write: if false;
       }
 
+      // "Register my institution": sent and answered through the backend (billing/registrations.js).
+      match /collegeRequests/{uid} {
+        allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+        allow write: if false;
+      }
+
       match /colleges/{collegeId} {
         allow read: if isAdmin() || isCollegeAdminOf(collegeId);
         allow write: if false;

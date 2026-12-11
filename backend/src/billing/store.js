@@ -4,6 +4,7 @@
 //
 //   colleges/{collegeId}                 { name, emailDomain, adminUids[] }
 //   colleges/{collegeId}/seats/{uid}     a lecturer's college seat
+//   collegeRequests/{uid}                a person asking to register their institution (registrations.js)
 //   lecturerInvites/{email}              an open lecturer invitation (auth/accountSetup.js)
 //   plans/{planId}                       { name, price, days, seats, students, aiPerMonth, hidden }
 //   subscriptions/{collegeId}            the college's current plan period
@@ -24,6 +25,7 @@ import {
 } from '../../../src/utils/billing.js';
 import { applyRole, claimsToRole } from '../auth/roles.js';
 import { graceDays as readGraceDays } from './coverage.js';
+import { registrationMethods } from './registrations.js';
 
 export class StoreError extends Error {
   constructor(status, code) {
@@ -130,8 +132,24 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
     return new Map(snap.docs.map((d) => [d.id, d.data()]));
   }
 
+  /** Writes one institution inside a transaction that has only read so far. Its domain must be free. */
+  async function makeCollege(tx, ref, { name, type = 'college', emailDomain = '' }, actor, adminUids = []) {
+    const domainRef = emailDomain ? col('collegeDomains').doc(emailDomain) : null;
+    if (domainRef) {
+      const [domain, taken] = await Promise.all([
+        tx.get(domainRef),
+        tx.get(col('colleges').where('emailDomain', '==', emailDomain).limit(1)),
+      ]);
+      if (domain.exists || !taken.empty) fail(409, 'DOMAIN_TAKEN');
+      tx.create(domainRef, { collegeId: ref.id, name }); // holds the domain for this college
+    }
+    tx.create(ref, { name, type, emailDomain, adminUids, createdAt: FieldValue.serverTimestamp(), createdBy: actor.uid });
+    tx.create(auditRef(), auditEntry(actor, 'College added', { target: emailDomain ? `${name} · @${emailDomain}` : name, details: { collegeId: ref.id, type } }));
+  }
+
   return {
     auditEntry,
+    ...registrationMethods({ db, auth, mailer, fail, auditRef, auditEntry, notify, makeCollege }),
 
     /** Write one auditLog entry on its own (role changes in auth/routes.js). */
     async audit(actor, action, opts) {
@@ -311,21 +329,9 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
 
     // ── super admin: colleges and users ────────────────────────────────────────────────────
 
-    async createCollege({ name, type = 'college', emailDomain = '' }, actor) {
+    async createCollege(college, actor) {
       const ref = col('colleges').doc();
-      const domainRef = emailDomain ? col('collegeDomains').doc(emailDomain) : null;
-      await db.runTransaction(async (tx) => {
-        if (domainRef) {
-          const [domain, taken] = await Promise.all([
-            tx.get(domainRef),
-            tx.get(col('colleges').where('emailDomain', '==', emailDomain).limit(1)),
-          ]);
-          if (domain.exists || !taken.empty) fail(409, 'DOMAIN_TAKEN');
-          tx.create(domainRef, { collegeId: ref.id, name }); // holds the domain for this college
-        }
-        tx.create(ref, { name, type, emailDomain, adminUids: [], createdAt: FieldValue.serverTimestamp(), createdBy: actor.uid });
-        tx.create(auditRef(), auditEntry(actor, 'College added', { target: emailDomain ? `${name} · @${emailDomain}` : name, details: { collegeId: ref.id, type } }));
-      });
+      await db.runTransaction((tx) => makeCollege(tx, ref, college, actor));
       return { id: ref.id };
     },
 

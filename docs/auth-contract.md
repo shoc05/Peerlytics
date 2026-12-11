@@ -111,6 +111,13 @@ Same body and answer. The person is asked first, because a lecturer can no longe
 
 - `404 INVITE_NOT_FOUND`, `409 AT_ANOTHER_COLLEGE`, `403 FORBIDDEN` for admins.
 
+### `POST /api/college-requests`: ask to register an institution
+
+Only a free account (`student`). Body: `{ type, name, emailDomain, position, lecturers, students, note }`.
+
+- `201` `{ "status": "pending" }`, `409 REQUEST_PENDING`, `400 INVALID_BODY`, `429 TOO_MANY_TRIES`.
+- A super admin answers with `POST /api/billing/college-requests/:uid/approve` or `/reject` (`{ reason }`). Approving makes the institution and gives the person the `collegeAdmin` role, so they must sign in again.
+
 ### `POST /api/admin/users/:uid/role`: set anyone's role
 
 Requires `requireAuth` and `requireRole('superAdmin')`.

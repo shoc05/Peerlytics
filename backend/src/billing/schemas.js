@@ -59,6 +59,14 @@ export const collegeBody = z
   })
   .strict();
 
+// "Register my institution" (registrations.js). The numbers help to choose a plan.
+export const registrationBody = collegeBody.extend({
+  position: z.string().trim().min(2).max(120),
+  lecturers: z.number().int().min(1).max(10_000),
+  students: z.number().int().min(1).max(1_000_000),
+  note: z.string().trim().max(500).default(''),
+});
+
 export const appointBody = z
   .object({ email, reason })
   .strict();

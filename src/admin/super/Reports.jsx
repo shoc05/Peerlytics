@@ -10,8 +10,6 @@ import { Button, Card, Empty, ErrorNote, Kpi, Loading, Page, useApi, useLive } f
 // A byte order mark so Excel reads the CSV as UTF-8.
 const BOM = String.fromCharCode(0xfeff);
 
-const NO_TOTALS = { months: [{ month: '1970-01', total: 0 }], pendingCount: 0, pendingTotal: 0 };
-
 const monthLabel = (key) => {
   const [y, m] = key.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' });
@@ -53,8 +51,10 @@ export default function Reports() {
   const subscriptions = useLive((cb) => subscribeSubscriptions(cb), []);
   const settings = useLive((cb) => subscribePaymentSettings(cb), []);
   if (totals.loading || subscriptions.loading || settings.loading) return <Loading />;
-  const error = totals.error || subscriptions.error || exportError;
-  const s = reportStats({ totals: totals.data || NO_TOTALS, subs: subscriptions.data || [], graceDays: Number(settings.data?.graceDays) || 0 });
+  // Zeros would look like real numbers, so show only the error.
+  if (!totals.data) return <Page title="Reports"><ErrorNote error={totals.error} /></Page>;
+  const error = subscriptions.error || exportError;
+  const s = reportStats({ totals: totals.data, subs: subscriptions.data || [], graceDays: Number(settings.data?.graceDays) || 0 });
 
   const exportCsv = async () => {
     setExporting(true);

@@ -91,17 +91,20 @@ test('needs attention: pending payment, plan state and lecturers without seats',
   });
   assert.deepEqual(items.map((i) => i.title), [
     'A payment is being checked.',
-    'The college plan ends in 1 day.',
-    'A has no college seat.',
-    'B has no college seat.',
-    'C has no college seat.',
+    'Your plan ends in 1 day.',
+    'A has no seat.',
+    'B has no seat.',
+    'C has no seat.',
     '1 more lecturers have no seat.',
   ]);
   assert.deepEqual(needsAttention({ state: { status: 'active', daysLeft: 90 } }), []);
+  const running = (usage) => needsAttention({ state: { status: 'active', daysLeft: 90 }, usage }).map((i) => [i.tone, i.go]);
+  assert.deepEqual(running({ checks: 80, limit: 100, students: 10, studentLimit: 100 }), [['warn', 'ca-usage']]);
+  assert.deepEqual(running({ checks: 100, limit: 100, students: 100, studentLimit: 100 }), [['bad', 'ca-usage'], ['bad', 'ca-plan']]);
   // No plan: one item to choose a plan, no per-lecturer seat items.
   assert.deepEqual(
     needsAttention({ state: { status: 'none', daysLeft: null }, withoutSeat: [{ name: 'A' }] }).map((i) => i.title),
-    ['Your college has no plan yet.']
+    ['You have no plan yet.']
   );
 });
 

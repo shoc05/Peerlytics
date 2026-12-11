@@ -1,11 +1,11 @@
 // Super admin: colleges, universities and schools, and the admins who run them.
 import React, { useState } from 'react';
 import { billingApi } from '../../api';
-import { subscribeAllUsers, subscribeColleges, subscribeSubscriptions } from '../../firebase/firestoreService';
-import { INSTITUTION_TYPES, emailMatchesDomain, normalizeDomain, subscriptionState } from '../../utils/billing.js';
+import { subscribeAllUsers, subscribeColleges, subscribePendingRequests, subscribeSubscriptions } from '../../firebase/firestoreService';
+import { INSTITUTION_TYPES, emailMatchesDomain, normalizeDomain, subscriptionState, toMillis } from '../../utils/billing.js';
 import { STATUS_PILL, collegeFormErrors, reasonError } from '../adminLogic';
 import Icon from '../icons';
-import { Button, Card, Empty, ErrorNote, Field, Loading, Modal, Page, Pill, useAction, useLive } from '../ui';
+import { Banner, Button, Card, Empty, ErrorNote, Field, Loading, Modal, Page, Pill, formatDate, useAction, useLive } from '../ui';
 
 const typeLabel = (type) => ({ college: 'College', university: 'University', school: 'School' })[type] || 'College';
 
@@ -13,7 +13,9 @@ export default function Colleges() {
   const colleges = useLive((cb) => subscribeColleges(cb), []);
   const users = useLive((cb) => subscribeAllUsers(cb), []);
   const subs = useLive((cb) => subscribeSubscriptions(cb), []);
+  const requests = useLive((cb) => subscribePendingRequests(cb), []);
   const { busy, run } = useAction();
+  const [reviewing, setReviewing] = useState(null); // { request, approve, reason }
   const [adding, setAdding] = useState(null);
   const [appointing, setAppointing] = useState(null); // { college, email, reason }
   const [errors, setErrors] = useState({});
@@ -48,6 +50,18 @@ export default function Colleges() {
     if (r.ok) setAppointing(null);
   };
 
+  const review = async () => {
+    const { request, approve, reason } = reviewing;
+    const rErr = approve ? '' : reasonError(reason);
+    setErrors({ reason: rErr });
+    if (rErr) return;
+    const r = await run(
+      () => (approve ? billingApi.approveCollegeRequest(request.id) : billingApi.rejectCollegeRequest(request.id, reason.trim())),
+      approve ? `${request.name} is registered. ${request.email} must sign in again.` : 'Refused. They can see your reason.'
+    );
+    if (r.ok) setReviewing(null);
+  };
+
   return (
     <Page
       title="Institutions"
@@ -55,7 +69,27 @@ export default function Colleges() {
       actions={<Button onClick={() => { setAdding({ name: '', type: 'college', emailDomain: '' }); setErrors({}); }}><Icon name="plus" size={18} /> Add institution</Button>}
     >
       <div className="stack" style={{ gap: 18 }}>
-        <ErrorNote error={colleges.error} />
+        <ErrorNote error={colleges.error || requests.error} />
+        {requests.data?.length > 0 && (
+          <Card title="Waiting for your approval">
+            <div className="stack">
+              {[...requests.data].sort((a, b) => toMillis(a.requestedAt) - toMillis(b.requestedAt)).map((r) => (
+                <div key={r.id} className="row between" style={{ flexWrap: 'wrap', gap: 12 }}>
+                  <div>
+                    <strong>{r.name}</strong> <Pill tone="info">{typeLabel(r.type)}</Pill>
+                    <div className="hint">{r.position} · {r.email}{r.emailDomain ? ` · @${r.emailDomain}` : ''} · sent {formatDate(toMillis(r.requestedAt))}</div>
+                    <div className="hint num">{r.lecturers} lecturers or teachers · {r.students} students</div>
+                    {r.note && <div className="hint">“{r.note}”</div>}
+                  </div>
+                  <div className="acts">
+                    <Button size="sm" variant="secondary" onClick={() => { setReviewing({ request: r, approve: false, reason: '' }); setErrors({}); }}>Refuse</Button>
+                    <Button size="sm" onClick={() => { setReviewing({ request: r, approve: true }); setErrors({}); }}>Approve</Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+        )}
         <Card>
           {rows.length === 0 ? (
             <Empty title="No institutions yet">Add one, then appoint its admin.</Empty>
@@ -91,6 +125,27 @@ export default function Colleges() {
           )}
         </Card>
       </div>
+
+      {reviewing && (
+        <Modal
+          title={`${reviewing.approve ? 'Approve' : 'Refuse'} ${reviewing.request.name}`}
+          onClose={() => setReviewing(null)}
+          footer={<><Button variant="secondary" onClick={() => setReviewing(null)}>Cancel</Button><Button onClick={review} disabled={busy}>{reviewing.approve ? 'Approve' : 'Refuse'}</Button></>}
+        >
+          {reviewing.approve ? (
+            <>
+              <p style={{ margin: 0 }}>{reviewing.request.email} becomes its admin and can then choose a plan. Paid features start only when you approve a payment or grant a plan.</p>
+              {reviewing.request.emailDomain && !emailMatchesDomain(reviewing.request.email, reviewing.request.emailDomain) && (
+                <Banner tone="warn" title={`This address is not at @${reviewing.request.emailDomain}.`}>Check with the institution that this person speaks for it.</Banner>
+              )}
+            </>
+          ) : (
+            <Field label="Reason (they see it)" error={errors.reason}>
+              <textarea value={reviewing.reason} onChange={(e) => setReviewing((a) => ({ ...a, reason: e.target.value }))} />
+            </Field>
+          )}
+        </Modal>
+      )}
 
       {adding && (
         <Modal

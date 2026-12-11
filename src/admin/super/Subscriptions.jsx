@@ -45,7 +45,7 @@ export default function Subscriptions() {
     const reasonErr = reasonError(form.reason);
     if (reasonErr) e.reason = reasonErr;
     if (modal.kind === 'grant') {
-      if (!form.collegeId) e.collegeId = 'Choose a college.';
+      if (!form.collegeId) e.collegeId = 'Choose an institution.';
       if (!form.planId) e.planId = 'Choose a plan.';
       const d = Number(form.days);
       if (!Number.isInteger(d) || d < 1 || d > 1000) e.days = 'Use 1 to 1000 days.';
@@ -72,7 +72,7 @@ export default function Subscriptions() {
   return (
     <Page
       title="Subscriptions"
-      intro="Every college plan. Extensions, revokes and grants are written to the audit log with your reason."
+      intro="Every plan. Extensions, revokes and grants are written to the audit log with your reason."
       actions={<Button onClick={() => open('grant')}><Icon name="plus" size={18} /> Manual grant</Button>}
     >
       <div className="stack" style={{ gap: 18 }}>
@@ -87,7 +87,7 @@ export default function Subscriptions() {
             <div className="tw" style={{ marginTop: 12 }}>
               <table className="table">
                 <thead>
-                  <tr><th scope="col">College</th><th scope="col">Plan</th><th scope="col" className="r">Seats</th><th scope="col">Ends</th><th scope="col">Status</th><th scope="col">Source</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
+                  <tr><th scope="col">Institution</th><th scope="col">Plan</th><th scope="col" className="r">Seats</th><th scope="col">Ends</th><th scope="col">Status</th><th scope="col">Source</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
                 </thead>
                 <tbody>
                   {rows.map((s) => {
@@ -129,13 +129,13 @@ export default function Subscriptions() {
             </>
           }
         >
-          {modal.kind === 'revoke' && <p style={{ margin: 0 }}>Lecturers at this college lose their college seats straight away. The college admin sees your reason.</p>}
+          {modal.kind === 'revoke' && <p style={{ margin: 0 }}>Lecturers there lose their seats straight away. Their admin sees your reason.</p>}
           {modal.kind === 'extend' && <p style={{ margin: 0 }}>The plan ends {EXTEND_DAYS} days later than it does now.</p>}
           {modal.kind === 'grant' && (
             <>
               <Field label="College" error={errors.collegeId}>
                 <select value={form.collegeId} onChange={set('collegeId')}>
-                  <option value="">Choose a college</option>
+                  <option value="">Choose an institution</option>
                   {(colleges.data || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               </Field>

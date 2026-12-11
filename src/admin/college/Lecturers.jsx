@@ -53,7 +53,7 @@ export default function Lecturers({ user }) {
   };
 
   const assign = async (l) => {
-    const r = await run(() => collegeApi.assignSeat(l.uid), `${l.name} has a college seat.`);
+    const r = await run(() => collegeApi.assignSeat(l.uid), `${l.name} has a seat.`);
     if (r.ok) list.reload();
   };
 

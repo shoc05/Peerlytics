@@ -17,6 +17,9 @@ export function createApi(client) {
     /** A workspace of your own. deadline is an ISO string or null. Free accounts have a limit. */
     createWorkspace: ({ name, deadline = null }) => client.request('/api/workspaces', { method: 'POST', body: { name, deadline } }),
 
+    /** A free account asks to register its institution (utils/registration.js). */
+    requestCollege: (form) => client.request('/api/college-requests', { method: 'POST', body: form }),
+
     // Classes (1IT, 4EE) and modules: backend/src/courses/routes.js.
     listClasses: async () => (await client.request('/api/classes')).classes,
     createClass: (body) => client.request('/api/classes', { method: 'POST', body }),
@@ -74,6 +77,8 @@ export function createApi(client) {
     updatePlan: (planId, plan) => client.request(`/api/billing/plans/${encodeURIComponent(planId)}`, { method: 'PUT', body: plan }),
     savePaymentSettings: (settings) => client.request('/api/billing/settings', { method: 'PUT', body: settings }),
     addCollege: ({ name, type, emailDomain }) => client.request('/api/billing/colleges', { method: 'POST', body: { name, type, emailDomain } }),
+    approveCollegeRequest: (uid) => client.request(`/api/billing/college-requests/${seg(uid)}/approve`, { method: 'POST', body: {} }),
+    rejectCollegeRequest: (uid, reason) => client.request(`/api/billing/college-requests/${seg(uid)}/reject`, { method: 'POST', body: { reason } }),
     appointCollegeAdmin: (collegeId, { email, reason }) =>
       client.request(`/api/billing/colleges/${encodeURIComponent(collegeId)}/admins`, { method: 'POST', body: { email, reason } }),
     setUserSuspended: (uid, { suspended, reason }) =>

@@ -92,7 +92,7 @@ export default function RenewPlan({ go, user }) {
 
   const crumb = (
     <div className="crumb">
-      <button type="button" onClick={() => go('ca-plan')}>College plan</button> / Renew
+      <button type="button" onClick={() => go('ca-plan')}>Plan</button> / Renew
     </div>
   );
 
@@ -150,7 +150,7 @@ export default function RenewPlan({ go, user }) {
                 <div className="ref">
                   <span className="code">{reference}</span>
                   <Button variant="secondary" size="sm" onClick={copy}><Icon name="copy" size={16} /> Copy</Button>
-                  <span className="hint" style={{ flex: 1, minWidth: 160 }}>It lets us match your payment to your college.</span>
+                  <span className="hint" style={{ flex: 1, minWidth: 160 }}>It lets us match your payment to your institution.</span>
                 </div>
               </div>
               <div>
@@ -205,7 +205,7 @@ export default function RenewPlan({ go, user }) {
           </div>
           <label className="check" style={{ marginTop: 14 }}>
             <input type="checkbox" checked={form.confirmed} onChange={set('confirmed')} aria-invalid={errors.confirmed ? true : undefined} />
-            <span>I paid from the college's or my own mBoB account and the details are correct.</span>
+            <span>I paid from the institution's or my own mBoB account and the details are correct.</span>
           </label>
           {errors.confirmed && <div className="err" style={{ marginTop: 6 }}>{errors.confirmed}</div>}
           <div className="row" style={{ justifyContent: 'flex-end', marginTop: 20 }}>
@@ -244,7 +244,7 @@ export default function RenewPlan({ go, user }) {
           </li>
         </ul>
         <div className="row">
-          <Button variant="secondary" onClick={() => go('ca-plan')}>Back to College plan</Button>
+          <Button variant="secondary" onClick={() => go('ca-plan')}>Back to the plan</Button>
           {st === 'rejected' && <Button onClick={() => { setStep(1); setSentId(null); }}>Try again</Button>}
         </div>
       </Card>
@@ -252,7 +252,7 @@ export default function RenewPlan({ go, user }) {
   }
 
   return (
-    <Page title="Renew college plan" crumb={crumb} intro="Pay by mBoB transfer, then send us the journal number. We check it and start the plan.">
+    <Page title="Choose or renew a plan" crumb={crumb} intro="Pay by mBoB transfer, then send us the journal number. We check it and start the plan.">
       <div className="stack" style={{ gap: 18 }}>
         <ErrorNote error={plan.error || plans.error} />
         <div className="card" style={{ padding: '16px 20px' }}><Steps step={step} /></div>

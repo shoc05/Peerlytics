@@ -935,6 +935,10 @@ function snap0(ref) {
 
 export const subscribeColleges = (callback) => listen(collection(db(), 'colleges'), callback, 'subscribeColleges');
 export const subscribeCollege = (collegeId, callback) => listen(doc(db(), 'colleges', collegeId), callback, 'subscribeCollege');
+/** "Register my institution": one person's request, and the open ones for a super admin. */
+export const subscribeCollegeRequest = (uid, callback) => listen(doc(db(), 'collegeRequests', uid), callback, 'subscribeCollegeRequest');
+export const subscribePendingRequests = (callback) =>
+  listen(query(collection(db(), 'collegeRequests'), where('status', '==', 'pending')), callback, 'subscribePendingRequests');
 export const subscribeCollegeSeats = (collegeId, callback) =>
   listen(collection(db(), 'colleges', collegeId, 'seats'), callback, 'subscribeCollegeSeats');
 

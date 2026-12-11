@@ -8,7 +8,8 @@ records, what it never records, and who can see it. The same text is shown in th
 ## What we record
 
 - **Your account:** name, email address, role (student or lecturer), the class or classes you
-  joined and, for lecturers, the college of your email domain.
+  joined and, for lecturers, the college that invited you. If you register an institution: its name,
+  size and your position there.
 - **Time:** how long you spend working in a workspace document.
 - **Edits:** how many edits you make, and the saved versions of the document (version history).
 - **Pastes:** when you paste text into a document: when it happened, how long the pasted text

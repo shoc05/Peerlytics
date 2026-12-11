@@ -58,14 +58,14 @@ export default function VerifyPayments() {
           </div>
           {rows.length === 0 ? (
             <Empty title={search ? 'No matching payments' : `No ${TAB_LABEL[tab].toLowerCase()} payments`}>
-              {tab === 'pending' && !search ? 'New payments from college admins appear here.' : null}
+              {tab === 'pending' && !search ? 'New payments from institution admins appear here.' : null}
             </Empty>
           ) : (
             <div className="tw" style={{ marginTop: 8 }}>
               <table className="table">
                 <thead>
                   <tr>
-                    <th scope="col">Sent</th><th scope="col">College</th><th scope="col">Plan</th><th scope="col" className="r">Amount</th>
+                    <th scope="col">Sent</th><th scope="col">Institution</th><th scope="col">Plan</th><th scope="col" className="r">Amount</th>
                     <th scope="col">Journal no.</th><th scope="col">Reference</th><th scope="col">{tab === 'pending' ? 'Paid on' : 'Checked'}</th>
                     <th scope="col"><span className="sr-only">Actions</span></th>
                   </tr>
@@ -128,11 +128,11 @@ export default function VerifyPayments() {
             <span>{approving.method} · paid {approving.paidOn}</span>
           </div>
           <dl className="kv">
-            <dt>College</dt><dd>{approving.collegeName}</dd>
+            <dt>Institution</dt><dd>{approving.collegeName}</dd>
             <dt>Plan</dt><dd>{approving.plan?.name} · {approving.plan?.seats} seats · {approving.plan?.days} days</dd>
             <dt>New period</dt><dd className="num">{formatDate(preview.startsAt)} – {formatDate(preview.endsAt)}</dd>
           </dl>
-          {preview.extendsCurrent && <Banner tone="info" title="Added to the end of the current plan.">The college still has days left, so the new period starts when the current one ends.</Banner>}
+          {preview.extendsCurrent && <Banner tone="info" title="Added to the end of the current plan.">They still have days left, so the new period starts when the current one ends.</Banner>}
         </Modal>
       )}
 

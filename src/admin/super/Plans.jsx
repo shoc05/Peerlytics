@@ -48,7 +48,7 @@ export default function Plans() {
   const toggleHidden = (p) =>
     run(
       () => billingApi.updatePlan(p.id, { name: p.name, price: p.price, days: p.days, seats: p.seats, students: p.students, aiPerMonth: p.aiPerMonth, hidden: !p.hidden }),
-      p.hidden ? `${p.name} is on sale again.` : `${p.name} is hidden from colleges.`
+      p.hidden ? `${p.name} is on sale again.` : `${p.name} is hidden from institutions.`
     );
 
   const priceChanged = editing?.original && String(editing.original.price) !== String(editing.form.price);
@@ -56,13 +56,13 @@ export default function Plans() {
   return (
     <Page
       title="Plans"
-      intro="What colleges can buy. Hide a plan to stop selling it; colleges that already have it keep it."
+      intro="What colleges, universities and schools can buy. Hide a plan to stop selling it; those that already have it keep it."
       actions={<Button onClick={() => open()}><Icon name="plus" size={18} /> New plan</Button>}
     >
       <div className="stack" style={{ gap: 18 }}>
         <ErrorNote error={plans.error} />
         {rows.length === 0 ? (
-          <Card><Empty title="No plans yet">Create a plan so colleges can pay for seats.</Empty></Card>
+          <Card><Empty title="No plans yet">Create a plan so institutions can pay for seats.</Empty></Card>
         ) : (
           <div className="grid3">
             {rows.map((p) => (
@@ -111,7 +111,7 @@ export default function Plans() {
           <p className="hint">One AI check covers up to {WORDS_PER_CHECK.toLocaleString('en-IN')} words; longer work uses more. When the checks or places run out, the limit really stops.</p>
           <label className="check">
             <input type="checkbox" checked={editing.form.hidden} onChange={set('hidden')} />
-            <span>Hidden (colleges can't choose it)</span>
+            <span>Hidden (institutions can't choose it)</span>
           </label>
           {priceChanged && <Banner tone="info" title="The new price applies to new payments only.">Payments already sent keep the price they were sent with.</Banner>}
         </Modal>

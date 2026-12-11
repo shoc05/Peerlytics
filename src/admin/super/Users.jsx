@@ -6,7 +6,7 @@ import { subscribeAllUsers, subscribeColleges } from '../../firebase/firestoreSe
 import { reasonError, userRows } from '../adminLogic';
 import { Banner, Button, Card, Empty, ErrorNote, Field, Loading, Modal, Page, Pill, useAction, useLive } from '../ui';
 
-const ROLE_LABEL = { student: 'Student', lecturer: 'Lecturer', collegeAdmin: 'College admin', superAdmin: 'Super admin' };
+const ROLE_LABEL = { student: 'Student', lecturer: 'Lecturer', collegeAdmin: 'Institution admin', superAdmin: 'Super admin' };
 const ASSIGNABLE = ['student', 'lecturer', 'collegeAdmin'];
 
 export default function Users({ user }) {
@@ -67,7 +67,7 @@ export default function Users({ user }) {
             <div className="tw">
               <table className="table">
                 <thead>
-                  <tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">College</th><th scope="col">Status</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
+                  <tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Institution</th><th scope="col">Status</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
                 </thead>
                 <tbody>
                   {rows.map((r) => {
@@ -124,7 +124,7 @@ export default function Users({ user }) {
           {changing.role === 'collegeAdmin' && (
             <Field label="College" error={errors.collegeId}>
               <select value={changing.collegeId} onChange={(e) => setChanging((c) => ({ ...c, collegeId: e.target.value }))}>
-                <option value="">Choose a college</option>
+                <option value="">Choose an institution</option>
                 {(colleges.data || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </Field>

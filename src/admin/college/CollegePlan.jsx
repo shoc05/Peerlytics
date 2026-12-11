@@ -17,8 +17,8 @@ export default function CollegePlan({ go, user }) {
 
   return (
     <Page
-      title="College plan"
-      intro="Your college's plan, its seats and every payment you have sent."
+      title="Your plan"
+      intro="Your institution's plan, its seats and every payment you have sent."
       actions={
         <Button onClick={() => go('ca-renew')} disabled={Boolean(plan.pendingPayment)}>
           {sub ? 'Renew plan' : 'Choose a plan'}

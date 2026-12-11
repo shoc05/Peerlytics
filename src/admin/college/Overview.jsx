@@ -13,7 +13,7 @@ export default function Overview({ go, user }) {
   if (!user?.collegeId) {
     return (
       <Page title="Overview">
-        <Banner tone="warn" title="Your account is not linked to a college.">Ask a Peerlytics super admin to appoint you again.</Banner>
+        <Banner tone="warn" title="Your account is not linked to an institution.">Ask a Peerlytics super admin to appoint you again.</Banner>
       </Page>
     );
   }
@@ -27,13 +27,14 @@ export default function Overview({ go, user }) {
     withoutSeat: o?.withoutSeat || [],
     pendingPayment: plan.pendingPayment,
     seatsFree: Math.max(0, seats - seatsUsed),
+    usage: o,
   });
   const pill = STATUS_PILL[plan.state.status];
 
   return (
     <Page
-      title={plan.college?.name || 'Your college'}
-      intro="Seats, students and AI checks for your college. You never see student documents or grades."
+      title={plan.college?.name || 'Your institution'}
+      intro="Seats, students and AI checks for your institution. You never see student documents or grades."
       actions={<Pill tone={pill.tone}>{pill.label}</Pill>}
     >
       <div className="stack" style={{ gap: 18 }}>
@@ -65,7 +66,7 @@ export default function Overview({ go, user }) {
             )}
           </Card>
 
-          <Card title="College plan" actions={<Button size="sm" variant="secondary" onClick={() => go('ca-plan')}>Open</Button>}>
+          <Card title="Plan" actions={<Button size="sm" variant="secondary" onClick={() => go('ca-plan')}>Open</Button>}>
             {plan.subscription ? (
               <div className="stack">
                 <div className="mrow">

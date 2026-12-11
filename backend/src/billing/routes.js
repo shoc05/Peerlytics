@@ -6,6 +6,7 @@ import express from 'express';
 import { sendError, zodDetails } from '../auth/errors.js';
 import { getAdmin } from '../auth/firebaseAdmin.js';
 import { createRequireAuth, requireRole } from '../auth/middleware.js';
+import { limitPerUser } from '../auth/limitPerUser.js';
 import { createMailer } from './mailer.js';
 import {
   appointBody,
@@ -17,6 +18,7 @@ import {
   paymentBody,
   planBody,
   reasonBody,
+  registrationBody,
   settingsBody,
   suspendBody,
 } from './schemas.js';
@@ -141,6 +143,19 @@ export function createBillingRouter({ getClients = getAdmin, makeStore } = {}) {
     return res.status(201).json(await req.store.createCollege(body, req.actor));
   }));
 
+  router.post('/billing/college-requests/:id/approve', superAdmin, wrap(async (req, res) => {
+    const uid = id(req, res);
+    if (!uid) return undefined;
+    return res.json(await req.store.approveRequest(uid, req.actor));
+  }));
+
+  router.post('/billing/college-requests/:id/reject', superAdmin, wrap(async (req, res) => {
+    const uid = id(req, res);
+    const body = uid && parse(reasonBody, req.body, res);
+    if (!body) return undefined;
+    return res.json(await req.store.rejectRequest(uid, body.reason, req.actor));
+  }));
+
   router.post('/billing/colleges/:id/admins', superAdmin, wrap(async (req, res) => {
     const collegeId = id(req, res);
     const body = collegeId && parse(appointBody, req.body, res);
@@ -153,6 +168,14 @@ export function createBillingRouter({ getClients = getAdmin, makeStore } = {}) {
     const body = uid && parse(suspendBody, req.body, res);
     if (!body) return undefined;
     return res.json(await req.store.setSuspended(uid, body, req.actor));
+  }));
+
+  // ── a free account asking to register its institution ───────────────────────────────────
+  const limitRequests = limitPerUser({ max: 5, windowMs: 10 * 60_000 });
+  router.post('/college-requests', requireAuth, requireRole('student'), limitRequests, withActor, wrap(async (req, res) => {
+    const body = parse(registrationBody, req.body, res);
+    if (!body) return undefined;
+    return res.status(201).json(await req.store.requestCollege(req.user, body));
   }));
 
   // ── college admin (own college only) ───────────────────────────────────────────────────

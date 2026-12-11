@@ -227,6 +227,46 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /college-requests:
+    post:
+      tags: [Auth]
+      operationId: requestCollege
+      summary: A free account asks to register its college, university or school
+      x-roles: [student]
+      x-owner: Sangay
+      x-step: '3.6'
+      x-status: existing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, position, lecturers, students]
+              properties:
+                type: { type: string, enum: [college, university, school] }
+                name: { type: string, minLength: 2, maxLength: 200 }
+                emailDomain: { type: string, description: Optional; many schools have none }
+                position: { type: string, minLength: 2, maxLength: 120 }
+                lecturers: { type: integer, minimum: 1 }
+                students: { type: integer, minimum: 1 }
+                note: { type: string, maxLength: 500 }
+      responses:
+        '201':
+          description: A super admin answers it under Institutions
+          content:
+            application/json:
+              schema: { type: object, required: [status], properties: { status: { type: string, enum: [pending] } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: '`REQUEST_PENDING`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /admin/users/{uid}/role:
     post:
       tags: [Auth]

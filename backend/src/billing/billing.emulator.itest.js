@@ -281,6 +281,56 @@ describe('college admin', () => {
   });
 });
 
+describe('registering an institution', () => {
+  beforeEach(setUp);
+  const form = { type: 'school', name: 'Yangchenphug HSS', emailDomain: 'yhss.edu.bt', position: 'Principal', lecturers: 40, students: 900, note: '' };
+  const asker = { uid: 'ask-1', email: 'head@yhss.edu.bt' };
+  const request = async () => (await db.doc('collegeRequests/ask-1').get()).data();
+  const account = async (claims = { role: 'student', collegeId: null }) => {
+    await auth.createUser({ uid: asker.uid, email: asker.email });
+    await auth.setCustomUserClaims(asker.uid, claims);
+  };
+
+  test('approved: the institution exists, its domain is held and the person runs it', async () => {
+    await account();
+    await store.requestCollege(asker, form);
+    await assert.rejects(store.requestCollege(asker, form), { code: 'REQUEST_PENDING' });
+    const { collegeId } = await store.approveRequest(asker.uid, actor);
+    const college = (await db.doc(`colleges/${collegeId}`).get()).data();
+    assert.deepEqual([college.name, college.type, college.adminUids], ['Yangchenphug HSS', 'school', ['ask-1']]);
+    assert.deepEqual((await auth.getUser('ask-1')).customClaims, { role: 'collegeAdmin', collegeId });
+    assert.equal((await request()).status, 'approved');
+    assert.equal(mails.at(-1).to, asker.email);
+    await assert.rejects(store.approveRequest(asker.uid, actor), { code: 'HAS_OTHER_ROLE' });
+    await assert.rejects(store.createCollege({ name: 'Copy', emailDomain: 'yhss.edu.bt' }, actor), { code: 'DOMAIN_TAKEN' });
+  });
+
+  test('two approvals at the same moment make one institution', async () => {
+    await account();
+    await store.requestCollege(asker, form);
+    const results = await Promise.allSettled([store.approveRequest(asker.uid, actor), store.approveRequest(asker.uid, actor)]);
+    assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+    assert.equal((await db.collection('colleges').where('name', '==', form.name).get()).size, 1);
+  });
+
+  test('refused: they see why and can send it again; a taken domain changes nothing', async () => {
+    await account();
+    await store.requestCollege(asker, { ...form, emailDomain: 'cst.edu.bt' });
+    await assert.rejects(store.approveRequest(asker.uid, actor), { code: 'DOMAIN_TAKEN' });
+    assert.deepEqual((await auth.getUser('ask-1')).customClaims, { role: 'student', collegeId: null });
+    await store.rejectRequest(asker.uid, 'That domain is another college.', actor);
+    assert.equal((await request()).reason, 'That domain is another college.');
+    await store.requestCollege(asker, form);
+    assert.deepEqual([(await request()).status, (await request()).reason], ['pending', undefined]);
+  });
+
+  test('someone who became a lecturer meanwhile is not turned into an admin', async () => {
+    await account({ role: 'lecturer', collegeId: 'cst' });
+    await store.requestCollege(asker, form);
+    await assert.rejects(store.approveRequest(asker.uid, actor), { code: 'HAS_OTHER_ROLE' });
+  });
+});
+
 describe('users', () => {
   beforeEach(setUp);
 

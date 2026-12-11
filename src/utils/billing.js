@@ -3,7 +3,8 @@
 // backend image copies this file (backend/Dockerfile) and node --test runs it directly.
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
-export const ENDING_SOON_DAYS = 7;
+export const ENDING_SOON_DAYS = 14;
+export const LIMIT_WARNING = 0.8; // warn when this share of a plan's limit is used
 export const MAX_GRACE_DAYS = 30;
 export const EXTEND_DAYS = 30;
 // Free accounts: this many workspaces of their own, with this many students in each.
@@ -49,7 +50,7 @@ export function nextPeriod({ current = null, days, now = Date.now() }) {
 }
 
 /**
- * Where a subscription stands now: active, ending (within a week), grace (ended, still inside
+ * Where a subscription stands now: active, ending (within two weeks), grace (ended, still inside
  * the grace days), expired, revoked or none. daysLeft counts whole days to the end.
  */
 export function subscriptionState(sub, { graceDays = 0, now = Date.now() } = {}) {
@@ -66,6 +67,13 @@ export function subscriptionState(sub, { graceDays = 0, now = Date.now() } = {})
 /** True while the college's lecturers are covered: active, ending soon or in grace. */
 export function isCovered(state) {
   return ['active', 'ending', 'grace'].includes(state?.status);
+}
+
+/** 'full' at a plan's limit, 'near' from 80% of it, otherwise null. */
+export function limitLevel(used, limit) {
+  if (!(limit > 0)) return null;
+  if (used >= limit) return 'full';
+  return used >= limit * LIMIT_WARNING ? 'near' : null;
 }
 
 /** A payment reference such as PL-7KQD. `random` returns numbers in [0, 1). */

@@ -67,6 +67,8 @@ const SUPER_ROUTES = [
   ['PUT', '/api/billing/plans/p1', { name: 'College', price: 26000, days: 365, seats: 20, students: 400, aiPerMonth: 4000, hidden: true }],
   ['PUT', '/api/billing/settings', { accountName: 'Peerlytics', accountNumber: '200 123 456', bank: 'Bank of Bhutan', qrPath: null, verificationMessage: 'Within 1 working day', graceDays: 7, refundPolicy: 'Within 7 days.' }],
   ['POST', '/api/billing/colleges', { name: 'College of Science and Technology', emailDomain: 'cst.edu.bt' }],
+  ['POST', '/api/billing/college-requests/u1/approve', {}],
+  ['POST', '/api/billing/college-requests/u1/reject', { reason: 'Not an institution.' }],
   ['POST', '/api/billing/colleges/c1/admins', { email: 'head@cst.edu.bt', reason: 'Head of IT' }],
   ['POST', '/api/billing/users/u1/suspension', { suspended: true, reason: 'Left the college' }],
 ];
@@ -84,7 +86,20 @@ const COLLEGE_ROUTES = [
   ['POST', '/api/college/payments', { planId: 'p1', reference: 'PL-7KQD', journalNo: 'JN84111520', amount: 25000, method: 'mBoB QR scan', paidOn: '2026-11-05', screenshotPath: null }],
 ];
 
+const REGISTRATION = { type: 'school', name: 'Yangchenphug HSS', emailDomain: '', position: 'Vice principal', lecturers: 40, students: 900 };
+
 describe('access', () => {
+  test('only a free account may ask to register an institution, and says nothing about its own status', async () => {
+    const send = (token, body = REGISTRATION) => call('POST', '/api/college-requests', { token, body });
+    assert.equal((await send(undefined)).status, 401);
+    for (const token of ['super', 'college', 'lecturer']) assert.equal((await send(token)).status, 403, token);
+    assert.equal((await send('student', { ...REGISTRATION, status: 'approved' })).body.code, 'INVALID_BODY');
+    assert.equal((await send('student', { ...REGISTRATION, students: 0 })).body.code, 'INVALID_BODY');
+    assert.equal((await send('student')).status, 201);
+    const [{ method, args }] = calls;
+    assert.deepEqual([method, args[0].uid, args[1]], ['requestCollege', 'st', { ...REGISTRATION, note: '' }]);
+  });
+
   test('every route needs a token', async () => {
     for (const [method, path, body] of [...SUPER_ROUTES, ...COLLEGE_ROUTES]) {
       const r = await call(method, path, { body });

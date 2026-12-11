@@ -4,7 +4,7 @@
 // only shows what the role can use.
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import Logo from '../components/Logo';
-import { subscribePendingPayments } from '../firebase/firestoreService';
+import { subscribePendingPayments, subscribePendingRequests } from '../firebase/firestoreService';
 import Icon from './icons';
 import { ADMIN_HOME, ADMIN_NAV, activeNavId, resolveAdminView } from './nav';
 import { Loading, Modal, ToastProvider } from './ui';
@@ -29,7 +29,7 @@ const SCREENS = {
   'sa-grading': lazy(() => import('./super/GradingOversight')),
 };
 
-const ROLE_LABEL = { collegeAdmin: 'College admin', superAdmin: 'Super admin' };
+const ROLE_LABEL = { collegeAdmin: 'Institution admin', superAdmin: 'Super admin' };
 const VIEW_KEY = 'peerlytics-admin-view';
 
 function initials(name = '') {
@@ -37,12 +37,13 @@ function initials(name = '') {
   return ((parts[0]?.[0] || '') + (parts[1]?.[0] || parts[0]?.[1] || '')).toUpperCase() || '?';
 }
 
-function usePendingCount(enabled) {
+/** How many documents a live list has, for the badges. */
+function useCount(subscribe, enabled) {
   const [count, setCount] = useState(0);
   useEffect(() => {
     if (!enabled) return undefined;
-    return subscribePendingPayments((list) => setCount((list || []).length));
-  }, [enabled]);
+    return subscribe((list) => setCount((list || []).length));
+  }, [subscribe, enabled]);
   return count;
 }
 
@@ -54,7 +55,8 @@ export default function AdminShell({ role, user, darkMode, onToggleDark, onLogou
       return ADMIN_HOME[role];
     }
   });
-  const pending = usePendingCount(role === 'superAdmin');
+  const isSuper = role === 'superAdmin';
+  const badges = { pending: useCount(subscribePendingPayments, isSuper), requests: useCount(subscribePendingRequests, isSuper) };
   const [changingPassword, setChangingPassword] = useState(false);
 
   const go = (next) => {
@@ -113,8 +115,8 @@ export default function AdminShell({ role, user, darkMode, onToggleDark, onLogou
                 >
                   <Icon name={item.icon} />
                   {item.label}
-                  {item.badge === 'pending' && pending > 0 && (
-                    <span className="badge num" aria-label={`${pending} waiting`}>{pending}</span>
+                  {badges[item.badge] > 0 && (
+                    <span className="badge num" aria-label={`${badges[item.badge]} waiting`}>{badges[item.badge]}</span>
                   )}
                 </button>
               )

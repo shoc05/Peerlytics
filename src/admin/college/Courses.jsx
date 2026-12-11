@@ -10,12 +10,12 @@ export default function Courses() {
   if (courses.loading) return <Loading />;
   const rows = courses.data?.courses || [];
   return (
-    <Page title="Courses" intro="All courses at your college. Course content and grades stay with the lecturer.">
+    <Page title="Courses" intro="All courses at your institution. Course content and grades stay with the lecturer.">
       <div className="stack" style={{ gap: 18 }}>
         <ErrorNote error={courses.error} />
         <Card>
           {rows.length === 0 ? (
-            <Empty title="No courses yet">Courses appear here when your college's lecturers create them.</Empty>
+            <Empty title="No courses yet">Courses appear here when your lecturers create them.</Empty>
           ) : (
             <div className="tw">
               <table className="table">
@@ -29,7 +29,7 @@ export default function Courses() {
                       <td>{c.lecturers.join(', ') || '—'}</td>
                       <td className="r num">{c.students}</td>
                       <td>{c.deadline ? formatDate(toMillis(c.deadline) ?? Date.parse(c.deadline)) : '—'}</td>
-                      <td>{c.covered ? <Pill tone="ok">College seat</Pill> : <Pill tone="warn">Not covered</Pill>}</td>
+                      <td>{c.covered ? <Pill tone="ok">Has a seat</Pill> : <Pill tone="warn">Not covered</Pill>}</td>
                     </tr>
                   ))}
                 </tbody>

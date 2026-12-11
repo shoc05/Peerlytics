@@ -72,6 +72,10 @@ Sign-up with email and password sends Firebase's **Email address verification** 
 - Firebase uses **one action URL for all templates**. With it set to `/reset-password` as above, verification links open the same page, which sees `mode=verifyEmail` and confirms the address (`src/components/EmailAction.jsx`). With the default URL, Firebase's own page confirms it; the user then presses *I've verified my email*.
 - Accounts that signed up with a password **before this change** and never verified will see the "Check your email" screen on their next sign-in. They press *Resend email* and click the link. To let one through without the email, mark it verified in the Admin SDK (`auth.updateUser(uid, { emailVerified: true })`).
 
+### Institutions register
+
+Someone with a verified account opens `/register-institution` (linked from the sign-up page and the profile) and sends a short form. A super admin approves or refuses it under Institutions. Approving makes the college, university or school and turns that person into its admin, who signs in again and chooses a plan. A super admin can also add an institution and appoint its admin directly.
+
 ### Lecturers are invited
 
 Nobody chooses a role at sign-up. The college admin invites a lecturer's exact address (Lecturers → Invite lecturer). When that address is verified, the account becomes a lecturer there. Someone who already had an account sees the invitation on the dashboard and accepts it. Everyone else gets a free account: 2 workspaces of their own, 5 students in each.

@@ -489,6 +489,7 @@ const BILLING_DOCS = {
   'colleges/col-b': { name: 'College B', emailDomain: 'b.edu.bt', adminUids: [] },
   'colleges/col-a/seats/bill-lec': { uid: 'bill-lec' },
   'lecturerInvites/new@a.edu.bt': { email: 'new@a.edu.bt', collegeId: 'col-a' },
+  'collegeRequests/bill-req': { uid: 'bill-req', name: 'New School', status: 'pending' },
   'plans/plan-on': { name: 'On sale', price: 100, hidden: false },
   'plans/plan-off': { name: 'Hidden', price: 100, hidden: true },
   'subscriptions/col-a': { collegeId: 'col-a', status: 'active' },
@@ -521,7 +522,7 @@ test('a collegeAdmin reads only their own college, its seats, invites, plan, pay
     await assertSucceeds(getDoc(doc(db, path)));
   }
   for (const path of ['colleges/col-b', 'subscriptions/col-b', 'payments/pay-b', 'usage/col-b/months/2026-11',
-    'plans/plan-off', 'auditLog/entry-1']) {
+    'plans/plan-off', 'auditLog/entry-1', 'collegeRequests/bill-req']) {
     await assertFails(getDoc(doc(db, path)));
   }
 });
@@ -544,6 +545,14 @@ test('students and lecturers read no billing data; a lecturer may read their own
   }
   await assertSucceeds(getDoc(doc(claims('bill-lec', { role: 'lecturer' }), 'colleges/col-a/seats/bill-lec')));
   await assertFails(getDoc(doc(claims('bill-other', { role: 'lecturer' }), 'colleges/col-a/seats/bill-lec')));
+});
+
+test('only the person who asked, and a superAdmin, read a registration request', async () => {
+  await seedBilling();
+  const own = claims('bill-req', { role: 'student' });
+  await assertSucceeds(getDoc(doc(own, 'collegeRequests/bill-req')));
+  await assertFails(setDoc(doc(own, 'collegeRequests/bill-req'), { status: 'approved' }, { merge: true }));
+  await assertFails(getDoc(doc(claims('bill-stu', { role: 'student' }), 'collegeRequests/bill-req')));
 });
 
 test('no client writes billing data or the audit log, not even a superAdmin', async () => {

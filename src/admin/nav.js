@@ -16,7 +16,7 @@ export const ADMIN_NAV = {
     { id: 'sa-plans', label: 'Plans', icon: 'tag' },
     { id: 'sa-payment', label: 'Payment settings', icon: 'bank' },
     { section: 'Platform' },
-    { id: 'sa-colleges', label: 'Institutions', icon: 'building' },
+    { id: 'sa-colleges', label: 'Institutions', icon: 'building', badge: 'requests' },
     { id: 'sa-users', label: 'Users', icon: 'users' },
     { id: 'sa-reports', label: 'Reports', icon: 'chart' },
     { id: 'sa-audit', label: 'Audit log', icon: 'list' },

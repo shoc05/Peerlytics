@@ -2,6 +2,7 @@
 import {
   MAX_GRACE_DAYS,
   REFERENCE_PATTERN,
+  limitLevel,
   monthKey,
   normalizeDomain,
   subscriptionState,
@@ -67,7 +68,7 @@ export function reportStats({ totals, subs = [], graceDays = 0, now = Date.now()
 
 export const PAYMENT_CSV_COLUMNS = [
   { key: 'submitted', label: 'Sent' },
-  { key: 'college', label: 'College' },
+  { key: 'college', label: 'Institution' },
   { key: 'payer', label: 'Payer' },
   { key: 'plan', label: 'Plan' },
   { key: 'amount', label: 'Amount (Nu.)' },
@@ -165,19 +166,25 @@ export function paymentFormErrors(f, plan, today) {
 // ── college admin ────────────────────────────────────────────────────────────────────────
 
 /** The "Needs attention" items on the college overview. */
-export function needsAttention({ state, withoutSeat = [], pendingPayment = null, seatsFree = 0 }) {
+export function needsAttention({ state, withoutSeat = [], pendingPayment = null, seatsFree = 0, usage = null }) {
   const items = [];
   if (pendingPayment) {
     items.push({ tone: 'info', title: 'A payment is being checked.', text: `Journal ${pendingPayment.journalNo} · Nu. ${Number(pendingPayment.amount).toLocaleString('en-IN')}`, go: 'ca-plan' });
   }
-  if (state.status === 'none') items.push({ tone: 'warn', title: 'Your college has no plan yet.', text: 'Choose a plan and pay to give lecturers seats.', go: 'ca-renew', action: 'Choose a plan' });
-  if (state.status === 'ending') items.push({ tone: 'warn', title: `The college plan ends in ${state.daysLeft} day${state.daysLeft === 1 ? '' : 's'}.`, text: 'Renew it so lecturers keep their seats.', go: 'ca-renew', action: 'Renew' });
-  if (state.status === 'grace') items.push({ tone: 'bad', title: 'The college plan has ended.', text: 'You are in the grace period. Renew it now.', go: 'ca-renew', action: 'Renew' });
-  if (state.status === 'expired' || state.status === 'revoked') items.push({ tone: 'bad', title: state.status === 'revoked' ? 'The college plan was revoked.' : 'The college plan has expired.', text: 'Lecturers have no college seats until it is renewed.', go: 'ca-renew', action: 'Renew' });
+  if (state.status === 'none') items.push({ tone: 'warn', title: 'You have no plan yet.', text: 'Choose a plan and pay to give lecturers seats.', go: 'ca-renew', action: 'Choose a plan' });
+  if (state.status === 'ending') items.push({ tone: state.daysLeft <= 3 ? 'bad' : 'warn', title: `Your plan ends in ${state.daysLeft} day${state.daysLeft === 1 ? '' : 's'}.`, text: 'Renew it so lecturers keep their seats.', go: 'ca-renew', action: 'Renew' });
+  if (state.status === 'grace') items.push({ tone: 'bad', title: 'Your plan has ended.', text: 'You are in the grace period. Renew it now.', go: 'ca-renew', action: 'Renew' });
+  if (state.status === 'expired' || state.status === 'revoked') items.push({ tone: 'bad', title: state.status === 'revoked' ? 'Your plan was revoked.' : 'Your plan has expired.', text: 'Lecturers have no seats until it is renewed.', go: 'ca-renew', action: 'Renew' });
   // Without a plan the plan item above says what to do; seats can't be given yet.
   if (!['active', 'ending', 'grace'].includes(state.status)) return items;
+  const checks = limitLevel(usage?.checks, usage?.limit);
+  const places = limitLevel(usage?.students, usage?.studentLimit);
+  if (checks === 'full') items.push({ tone: 'bad', title: 'All AI checks for this month are used.', text: 'Students can still submit, and lecturers grade by hand until next month.', go: 'ca-usage', action: 'Usage' });
+  if (checks === 'near') items.push({ tone: 'warn', title: `${usage.checks} of ${usage.limit} AI checks are used this month.`, text: 'When they run out, work is handed in without an AI check.', go: 'ca-usage', action: 'Usage' });
+  if (places === 'full') items.push({ tone: 'bad', title: 'All student places are used.', text: 'New students cannot join assignments. Choose a bigger plan.', go: 'ca-plan', action: 'Plan' });
+  if (places === 'near') items.push({ tone: 'warn', title: `${usage.students} of ${usage.studentLimit} student places are used.`, text: 'When they run out, new students cannot join assignments.', go: 'ca-plan', action: 'Plan' });
   for (const l of withoutSeat.slice(0, 3)) {
-    items.push({ tone: 'warn', title: `${l.name} has no college seat.`, text: seatsFree > 0 ? 'Give them a seat on the Lecturers page.' : 'All seats are in use.', go: 'ca-lecturers', action: 'Assign seat' });
+    items.push({ tone: 'warn', title: `${l.name} has no seat.`, text: seatsFree > 0 ? 'Give them a seat on the Lecturers page.' : 'All seats are in use.', go: 'ca-lecturers', action: 'Assign seat' });
   }
   if (withoutSeat.length > 3) items.push({ tone: 'warn', title: `${withoutSeat.length - 3} more lecturers have no seat.`, go: 'ca-lecturers', action: 'Lecturers' });
   return items;

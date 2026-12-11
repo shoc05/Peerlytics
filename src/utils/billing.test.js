@@ -4,6 +4,7 @@ import {
   DAY_MS,
   emailMatchesDomain,
   isCovered,
+  limitLevel,
   makeReference,
   lastMonths,
   monthKey,
@@ -40,7 +41,8 @@ test('subscriptionState covers active, ending, grace, expired, revoked and none'
   const at = (days) => ({ status: 'active', endsAt: NOW + days * DAY_MS });
   assert.equal(subscriptionState(null).status, 'none');
   assert.equal(subscriptionState(at(30), { now: NOW }).status, 'active');
-  assert.equal(subscriptionState(at(3), { now: NOW }).status, 'ending');
+  assert.equal(subscriptionState(at(14), { now: NOW }).status, 'ending');
+  assert.equal(subscriptionState(at(15), { now: NOW }).status, 'active');
   assert.equal(subscriptionState(at(-2), { graceDays: 7, now: NOW }).status, 'grace');
   assert.equal(subscriptionState(at(-2), { graceDays: 0, now: NOW }).status, 'expired');
   assert.equal(subscriptionState({ status: 'revoked', endsAt: NOW + DAY_MS }, { now: NOW }).status, 'revoked');
@@ -90,4 +92,9 @@ test('lastMonths covers whole months with no gaps, across a new year', () => {
 test('toCsv quotes commas and quotes and defuses spreadsheet formulas', () => {
   const csv = toCsv([{ a: 'x,y', b: 'say "hi"' }, { a: '=SUM(A1)', b: 3 }], [{ key: 'a', label: 'A' }, { key: 'b', label: 'B' }]);
   assert.equal(csv, 'A,B\r\n"x,y","say ""hi"""\r\n\'=SUM(A1),3\r\n');
+});
+
+test('limits warn from 80% and at the limit; no limit means no warning', () => {
+  assert.deepEqual([79, 80, 99, 100, 120].map((used) => limitLevel(used, 100)), [null, 'near', 'near', 'full', 'full']);
+  assert.equal(limitLevel(5, 0), null);
 });

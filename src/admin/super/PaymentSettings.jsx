@@ -69,7 +69,7 @@ export default function PaymentSettings() {
   };
 
   return (
-    <Page title="Payment settings" intro="What college admins see when they pay. Changes are written to the audit log.">
+    <Page title="Payment settings" intro="What institution admins see when they pay. Changes are written to the audit log.">
       <form onSubmit={save} noValidate className="stack" style={{ gap: 18 }}>
         <ErrorNote error={settings.error} />
         <div className="grid2">
@@ -94,7 +94,7 @@ export default function PaymentSettings() {
             <Field label="Verification message" hint="Shown while a payment waits, e.g. how long checking takes." error={errors.verificationMessage}>
               <textarea value={form.verificationMessage} onChange={set('verificationMessage')} />
             </Field>
-            <Field label="Grace days" hint={`Days a college keeps its seats after the plan ends (0 to ${MAX_GRACE_DAYS}).`} error={errors.graceDays}>
+            <Field label="Grace days" hint={`Days an institution keeps its seats after the plan ends (0 to ${MAX_GRACE_DAYS}).`} error={errors.graceDays}>
               <input className="in num" inputMode="numeric" value={form.graceDays} onChange={set('graceDays')} style={{ maxWidth: 160 }} />
             </Field>
             <Field label="Refund policy" error={errors.refundPolicy}>

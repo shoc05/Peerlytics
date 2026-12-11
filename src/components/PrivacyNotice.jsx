@@ -10,7 +10,7 @@ const SECTIONS = [
   {
     title: 'What we record',
     items: [
-      ['Your account', 'name, email address, role (student or lecturer), the class or classes you joined and, for lecturers, the college of your email domain.'],
+      ['Your account', 'name, email address, role (student or lecturer), the class or classes you joined and, for lecturers, the college that invited you. If you register an institution: its name, size and your position there.'],
       ['Time', 'how long you spend working in a workspace document.'],
       ['Edits', 'how many edits you make, and the saved versions of the document (version history).'],
       ['Pastes', 'when you paste text into a document: when it happened, how long it was, where it went and the pasted text itself (up to 20,000 characters), so the lecturer can see what was pasted.'],

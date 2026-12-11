@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { getInitials, getAvatarColor } from '../utils/avatarHelpers';
+import { Link } from 'react-router-dom';
 import ChangePasswordForm from './ChangePasswordForm';
 
 export default function ProfilePanel({ user, onSave, onClose, saving = false, darkMode = true }) {
@@ -130,6 +131,12 @@ export default function ProfilePanel({ user, onSave, onClose, saving = false, da
         </button>
         {showPassword && <ChangePasswordForm user={user} darkMode={darkMode} />}
       </section>
+      {user?.role === 'student' && (
+        <p className={`mt-5 text-xs ${sub}`}>
+          Do you run a college, university or school?{' '}
+          <Link to="/register-institution" className="font-semibold underline">Register your institution</Link>
+        </p>
+      )}
       </div>
     </div>
   );

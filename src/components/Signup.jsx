@@ -201,6 +201,10 @@ export default function Signup() {
             Already have an account?{' '}
             <Link to="/login" style={authLinkStyle}>Sign in</Link>
           </p>
+          <p style={{ textAlign: 'center', color: authSubtitleStyle(darkMode).color, fontSize: 13, marginTop: 8 }}>
+            For a college, university or school?{' '}
+            <Link to="/register-institution" style={authLinkStyle}>Register your institution</Link>
+          </p>
         </div>
         <WhatPeerlyticsDoes />
       </div>
