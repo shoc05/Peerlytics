@@ -229,10 +229,10 @@ describe('college admin', () => {
 
   test('usage counts analyses by lecturer for the month', async () => {
     await lecturer('le-1', 'one@cst.edu.bt', { collegeId: 'cst' });
-    await db.doc('groups/g1').set({ name: 'P', lecturerIds: ['le-1'], memberIds: ['a'] });
-    assert.equal(await recordAnalysis({ db, groupId: 'g1', aiUsed: true, now: NOW }), true);
-    assert.equal(await recordAnalysis({ db, groupId: 'g1', aiUsed: false, now: NOW }), true);
-    assert.equal(await recordAnalysis({ db, groupId: 'missing', aiUsed: true, now: NOW }), false);
+    const group = { collegeId: 'cst', lecturerIds: ['le-1'] };
+    assert.equal(await recordAnalysis({ db, group, aiUsed: true, now: NOW }), true);
+    assert.equal(await recordAnalysis({ db, group, aiUsed: false, now: NOW }), true);
+    assert.equal(await recordAnalysis({ db, group: { lecturerIds: ['le-1'] }, aiUsed: true, now: NOW }), false);
     const use = await store.usage('cst', '2026-11');
     assert.equal(use.total, 2);
     assert.equal(use.aiAnalyses, 1);

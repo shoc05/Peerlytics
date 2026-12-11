@@ -4,6 +4,7 @@
 import express from 'express';
 import { sendError, zodDetails } from '../auth/errors.js';
 import { getAdmin } from '../auth/firebaseAdmin.js';
+import { limitPerUser } from '../auth/limitPerUser.js';
 import { createRequireAuth, requireRole } from '../auth/middleware.js';
 import {
   announcementBody, assignmentBody, assignmentPatch, classBody, classPatch, courseBody, joinBody, joinGroupBody, moveBody, uidParam, uuidParam,
@@ -51,17 +52,7 @@ export function createCourseRouter({ getClients = getAdmin, store, now = Date.no
     return { uid, email, role, collegeId, name: (profile.exists && profile.get('name')) || email?.split('@')[0] || 'User' };
   }
 
-  const tries = new Map();
-  function limitJoins(req, res, next) {
-    const at = now();
-    for (const [uid, t] of tries) if (at - t.start >= JOIN_LIMIT.windowMs) tries.delete(uid);
-    const t = tries.get(req.user.uid) ?? { start: at, count: 0 };
-    tries.set(req.user.uid, t);
-    t.count += 1;
-    if (t.count <= JOIN_LIMIT.max) return next();
-    res.set('Retry-After', String(Math.ceil((t.start + JOIN_LIMIT.windowMs - at) / 1000)));
-    return sendError(res, 429, 'TOO_MANY_TRIES');
-  }
+  const limitJoins = limitPerUser({ ...JOIN_LIMIT, now });
 
   async function mirror(uid, name) {
     try {

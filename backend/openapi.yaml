@@ -70,8 +70,6 @@ tags:
     description: Deleting personal data on request (Tshewang, step 4.9).
   - name: Inline comments
     description: Lecturer comments anchored to submitted text (Kezang, step 4.6).
-  - name: Legacy
-    description: Old analysis routes, removed in step 2.4.
 
 paths:
   # ───────────────────────────── Health and auth ─────────────────────────────
@@ -1273,58 +1271,6 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/NotSubmitted' }
-    post:
-      tags: [Submissions]
-      operationId: submitWorkspace
-      summary: Submit the group's work
-      description: |
-        The backend reads the document and the tracking metrics itself (Firestore, Admin SDK); the browser only
-        sends which file is being submitted. It locks the inputs, sets the workspace to `submitted`, then runs
-        analysis (OpenAI, or the legacy fallback) with a time limit and computes grades.
-
-        **A submission never fails because analysis failed.** If every provider fails, the submission is still
-        `201`, with an `unavailable` analysis result. The deadline job (step 1.6) uses the same service with
-        `trigger = 'deadline'`.
-      x-roles: [student]
-      x-access: A member; the workspace is `open`
-      x-owner: Sonam
-      x-step: '2.4'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [fileId]
-              properties:
-                fileId: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$', description: 'Firestore `groups/{id}/files/{fileId}`' }
-                tabs:
-                  description: Document tab titles (step 2.3). Dropped if invalid, never fatal.
-                  type: array
-                  maxItems: 50
-                  items: { $ref: '#/components/schemas/DocumentTab' }
-      responses:
-        '201':
-          description: Submitted
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [submission, analysis]
-                properties:
-                  submission: { $ref: '#/components/schemas/Submission' }
-                  analysis: { $ref: '#/components/schemas/AnalysisResult' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409':
-          description: '`ALREADY_SUBMITTED` or `ALREADY_LOCKED`'
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   # ───────────────────────────── Analysis ─────────────────────────────
   /submissions/{submissionId}/analysis:
@@ -1982,45 +1928,90 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
 
   # ───────────────────────────── Legacy ─────────────────────────────
-  /check:
+  /groups/{groupId}/submission:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
     post:
-      tags: [Legacy]
-      operationId: legacyCheck
-      summary: Old analysis endpoint (replaced by POST /workspaces/{workspaceId}/submission)
+      tags: [Submissions]
+      operationId: submitWork
+      summary: Hand in the group's work, once
       description: |
-        Kept until the frontend moves to the submission route (step 2.4). It runs Hugging Face + Virtual Writing
-        Tutor and returns a report; the browser writes it to Firestore. Rate limited to 20 requests a minute per IP.
-        Gap: it is not authenticated yet and its 429 body has no `code`; step 1.4 (Tshewang) adds both.
-      deprecated: true
+        The server reads the saved text itself; the body only says which file or folder. If the plan has ended
+        or a service is down, the work still goes through with an "AI evaluation unavailable" report.
+        10 tries a minute per user.
       x-roles: [student]
-      x-owner: Sonam
+      x-access: A member of the group
       x-status: existing
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object }
+            schema:
+              type: object
+              additionalProperties: false
+              required: [type, id]
+              properties:
+                type: { type: string, enum: [file, folder] }
+                id: { type: string, pattern: '^[A-Za-z0-9_-]{1,200}$' }
+                tabs: { description: 'Document tab titles. Dropped if invalid, never fatal.' }
       responses:
-        '200': { description: A report built by `services/reportGenerator.js` }
+        '200': { description: '`{ report }`' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`FORBIDDEN`, or `FREE_WORKSPACE`: it was not made under a plan'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`ALREADY_SUBMITTED`, `SUBMIT_RUNNING` or `SUBMIT_TOO_LATE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
-  /analyze:
+  /groups/{groupId}/recheck:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
     post:
-      tags: [Legacy]
-      operationId: legacyAnalyze
-      summary: Old text-only analysis endpoint
-      description: Same status and gaps as `/check`. Removed with it in step 2.4.
-      deprecated: true
-      x-roles: [student]
-      x-owner: Sonam
+      tags: [Submissions]
+      operationId: recheckWork
+      summary: Have handed-in work checked again, once
+      description: Analyses the frozen copy again and adds a new report. The first one is kept. A failed try is not counted.
+      x-roles: [lecturer]
+      x-access: A lecturer of the group, after it handed in
       x-status: existing
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object }
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reportId]
+              properties:
+                reportId: { type: string, pattern: '^[A-Za-z0-9_-]{1,200}$' }
       responses:
-        '200': { description: Analysis result }
+        '200': { description: '`{ report }`' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`FORBIDDEN` or `PLAN_ENDED`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`NOT_SUBMITTED`, `ALREADY_RECHECKED` or `SUBMIT_RUNNING`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: '`ANALYSIS_UNAVAILABLE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
 components:
   securitySchemes:
@@ -2031,6 +2022,11 @@ components:
       description: '`await auth.currentUser.getIdToken()` in the browser. Verified with `verifyIdToken(token, true)`.'
 
   parameters:
+    GroupId:
+      name: groupId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/WorkspaceIdValue' }
     CourseId:
       name: courseId
       in: path

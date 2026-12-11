@@ -25,6 +25,7 @@ export async function createWorkspace({ db, user, name, deadline = null, now = D
     name,
     ownerId: user.uid,
     maxPeople: covered ? PAID_PEOPLE : FREE_PEOPLE,
+    collegeId: covered ? user.collegeId : null, // set: the group can submit, see submissions/store.js
     createdDate: new Date(now).toISOString(),
     deadline,
     locked: false,

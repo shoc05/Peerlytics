@@ -2,7 +2,7 @@
 // helpers (scoring.js). Zero-dependency: run with `node --test`  →  npm test.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gradeSubmission, writingFromReport } from './behaviorGrade.js';
+import { gradeSubmission, writingChecked, writingFromReport } from './behaviorGrade.js';
 import { enrichMembers, detectFreeRider, getRank } from './scoring.js';
 
 // ─── behaviorGrade: writing base ───
@@ -101,4 +101,11 @@ test('detectFreeRider flags a clearly below-average member', () => {
 test('getRank returns a label for a score', () => {
   assert.ok(getRank(90).label);
   assert.ok(getRank(10).label);
+});
+
+test('no suggested grade when the writing was not analysed', () => {
+  assert.equal(writingChecked(null), false);
+  assert.equal(writingChecked({ aiEvaluation: 'unavailable' }), false);
+  assert.equal(writingChecked({ aiEvaluation: 'available', writingAnalysisAvailable: false }), false);
+  assert.equal(writingChecked({ scores: { writingQualityScore: 70 } }), true);
 });

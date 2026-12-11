@@ -108,10 +108,6 @@ test('a member can edit workspace content before the lock', async () => {
   await assertSucceeds(setDoc(doc(db, 'documents/lock-new'), { fileId: 'lock-new', groupId: 'lock-g', text: 'x' }));
   await assertSucceeds(setDoc(doc(db, 'groups/lock-g/versions/v9'), { fileId: 'f1', content: 'x' }));
   await assertSucceeds(setDoc(doc(db, 'groups/lock-g/pasteEvents/p9'), { fileId: 'f1', userId: 'lock-stu' }));
-  await assertSucceeds(setDoc(doc(db, 'reports/late-r'), { groupId: 'lock-g', userId: 'lock-stu' }));
-  await assertSucceeds(
-    setDoc(doc(db, 'submissions/late-s'), { workspaceId: 'lock-g', submittedBy: 'lock-stu', status: 'submitted' })
-  );
   await assertSucceeds(deleteDoc(doc(db, 'groups/lock-g/files/f1')));
 });
 
@@ -130,13 +126,21 @@ test('a locked workspace is read-only: files, folders, documents, versions, past
   await assertFails(setDoc(doc(db, 'groups/lock-g/pasteEvents/p9'), { fileId: 'f1', userId: 'lock-stu' }));
 });
 
-test('no new client report or submission after the lock', async () => {
-  await seedLockedGroup(true);
+test('no client hands work in: reports and submissions come from the backend only', async () => {
+  await seedLockedGroup(false);
+  await testEnvironment.withSecurityRulesDisabled((context) =>
+    setDoc(doc(context.firestore(), 'submissions/mine'), { workspaceId: 'lock-g', submittedBy: 'lock-stu', lecturerId: 'lock-lec', status: 'submitted' }));
   const db = lockStudentDb();
   await assertFails(setDoc(doc(db, 'reports/late-r'), { groupId: 'lock-g', userId: 'lock-stu' }));
-  await assertFails(
-    setDoc(doc(db, 'submissions/late-s'), { workspaceId: 'lock-g', submittedBy: 'lock-stu', status: 'submitted' })
-  );
+  await assertFails(setDoc(doc(db, 'submissions/late-s'), { workspaceId: 'lock-g', submittedBy: 'lock-stu', status: 'submitted' }));
+  await assertFails(update(doc(db, 'submissions/mine'), { documentContent: { text: 'better' } }));
+  for (const fields of [{ submission: { status: 'done' } }, { recheck: null }, { submittedToLecturers: ['lock-lec'] }]) {
+    await assertFails(update(doc(db, 'groups/lock-g'), fields));
+  }
+  // The lecturer marks it as reviewed, and changes nothing else.
+  const lecturerDb = testEnvironment.authenticatedContext('lock-lec', { role: 'lecturer' }).firestore();
+  await assertSucceeds(update(doc(lecturerDb, 'submissions/mine'), { status: 'reviewed', reviewedAt: serverTimestamp() }));
+  await assertFails(update(doc(lecturerDb, 'submissions/mine'), { documentContent: { text: 'other' } }));
 });
 
 test('members cannot unlock a group or set the lock, claim or extension fields', async () => {
@@ -307,17 +311,16 @@ test('a free workspace stops at 5 students, and the limit is the server\'s', asy
   await assertFails(update(ref, { memberIds: people(12) }));
 });
 
-test('a lecturer cannot unlock a workspace for themselves; students submit and cannot take it back', async () => {
+test('nobody unlocks a workspace for a lecturer from the browser', async () => {
   await seedAccess();
   // The old hole: any signed-in user adding themselves as a lecturer of any group.
   await assertFails(update(doc(as('acc-out', 'lecturer'), 'groups/acc-g'), {
     lecturerIds: arrayUnion('acc-out'), submittedToLecturers: arrayUnion('acc-out'),
   }));
   await assertFails(update(doc(as('acc-out', 'lecturer'), 'groups/acc-g'), { lecturerIds: arrayUnion('acc-out') }));
-  // A lecturer of the group can't unlock it before a student submits.
   await assertFails(update(doc(lecturer(), 'groups/acc-g'), { submittedToLecturers: arrayUnion('acc-lec') }));
-  // A student member submits to the lecturer (unlockLecturersForGroup).
-  await assertSucceeds(update(doc(student(), 'groups/acc-g'), { submittedToLecturers: arrayUnion('acc-lec') }));
+  await assertFails(update(doc(student(), 'groups/acc-g'), { submittedToLecturers: arrayUnion('acc-lec') }));
+  await seedAccess({ unlocked: true });
   await assertFails(update(doc(student(), 'groups/acc-g'), { submittedToLecturers: arrayRemove('acc-lec') }));
   await assertFails(update(doc(student(), 'groups/acc-g'), { submittedToLecturers: [] }));
 });
@@ -336,7 +339,7 @@ test('a lecturer reads workspace content and results only after submission, and 
   await assertFails(setDoc(doc(db, 'groups/acc-g/versions/acc-v2'), { fileId: 'acc-open' }));
 });
 
-test('a submitted file and its document are read-only; submitting is the last write', async () => {
+test('a submitted file and its document are read-only, and only the backend marks it', async () => {
   await seedAccess();
   const db = student();
   await assertSucceeds(getDoc(doc(db, 'documents/acc-done')));
@@ -345,10 +348,9 @@ test('a submitted file and its document are read-only; submitting is the last wr
   await assertFails(deleteDoc(doc(db, 'groups/acc-g/files/acc-done')));
   await assertFails(update(doc(db, 'documents/acc-done'), { text: 'after submit' }));
   await assertFails(deleteDoc(doc(db, 'documents/acc-done')));
-  // persistOpenFile writes the body first, then marks the file submitted.
   await assertSucceeds(update(doc(db, 'documents/acc-open'), { text: 'final text' }));
-  await assertSucceeds(update(doc(db, 'groups/acc-g/files/acc-open'), { submitted: true }));
-  await assertFails(update(doc(db, 'documents/acc-open'), { text: 'too late' }));
+  await assertFails(update(doc(db, 'groups/acc-g/files/acc-open'), { submitted: true }));
+  await assertFails(setDoc(doc(db, 'groups/acc-g/files/acc-new'), { name: 'x', submitted: true }));
 });
 
 test('a document body cannot be moved to another group', async () => {
@@ -364,12 +366,11 @@ test('version history is append-only', async () => {
   await assertFails(deleteDoc(doc(db, 'groups/acc-g/versions/acc-v1')));
 });
 
-test('analysis results (reports) are create-once', async () => {
+test('analysis results (reports) are never written by a client', async () => {
   await seedAccess({ unlocked: true });
   const db = student();
   await assertFails(setDoc(doc(db, 'reports/acc-r2'), { groupId: 'acc-g', userId: 'acc-stu2' }));
-  await assertSucceeds(setDoc(doc(db, 'reports/acc-r2'), { groupId: 'acc-g', userId: 'acc-stu' }));
-  await assertFails(setDoc(doc(db, 'reports/acc-r2'), { groupId: 'acc-g', userId: 'acc-stu', scores: { ai: 0 } }));
+  await assertFails(setDoc(doc(db, 'reports/acc-r2'), { groupId: 'acc-g', userId: 'acc-stu' }));
   await assertFails(update(doc(db, 'reports/acc-r1'), { suggestedGrade: 10 }));
   await assertFails(deleteDoc(doc(db, 'reports/acc-r1')));
   await assertFails(update(doc(lecturer(), 'reports/acc-r1'), { suggestedGrade: 1 }));
@@ -612,7 +613,7 @@ test("a module group's assignment and deadline are the server's; its members kee
   await assertFails(update(doc(db, 'groups/mod-g'), { lecturerIds: ['mod-lec', 'someone'] }));
   await assertFails(update(doc(db, 'groups/mod-g'), { memberNames: { 'mod-stu': 'Other' } }));
   await assertFails(deleteDoc(doc(db, 'groups/mod-g')));
-  await assertSucceeds(update(doc(db, 'groups/mod-g'), { submittedToLecturers: arrayUnion('mod-lec') }));
+  await assertFails(update(doc(db, 'groups/mod-g'), { submittedToLecturers: arrayUnion('mod-lec') }));
   await assertFails(update(doc(db, 'groups/free-g'), { assignmentId: 'as-1' }));
   await assertFails(setDoc(doc(db, 'groups/mod-new'), { name: 'X', memberIds: ['mod-stu'], lecturerIds: [], submittedToLecturers: [], assignmentId: 'as-1' }));
   await assertSucceeds(update(doc(db, 'groups/mod-g'), { name: 'Renamed' }));
@@ -628,7 +629,7 @@ async function seedDeadlineGroup(fields) {
   await testEnvironment.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
     for (const path of ['groups/dl-g/files/new', 'groups/dl-g/folders/new', 'groups/dl-g/versions/new',
-      'groups/dl-g/pasteEvents/new', 'documents/dl-new', 'reports/dl-r', 'submissions/dl-s']) await deleteDoc(doc(db, path));
+      'groups/dl-g/pasteEvents/new', 'documents/dl-new']) await deleteDoc(doc(db, path));
     await setDoc(doc(db, 'groups/dl-g'), { name: 'Team', memberIds: ['dl-stu'], lecturerIds: ['dl-lec'], submittedToLecturers: [], ...fields });
     await setDoc(doc(db, 'groups/dl-g/files/f1'), { name: 'Essay', submitted: false });
     await setDoc(doc(db, 'groups/dl-g/folders/d1'), { name: 'Folder' });
@@ -648,8 +649,6 @@ const studentWrites = (db) => [
   () => setDoc(doc(db, 'groups/dl-g/pasteEvents/new'), { fileId: 'f1', userId: 'dl-stu' }),
   () => setDoc(doc(db, 'documents/dl-new'), { fileId: 'dl-new', groupId: 'dl-g', text: 'x' }),
   () => update(doc(db, 'documents/dl-f1'), { text: 'edited' }),
-  () => setDoc(doc(db, 'reports/dl-r'), { groupId: 'dl-g', userId: 'dl-stu' }),
-  () => setDoc(doc(db, 'submissions/dl-s'), { workspaceId: 'dl-g', submittedBy: 'dl-stu', status: 'submitted' }),
   () => deleteDoc(doc(db, 'documents/dl-f1')),
   () => deleteDoc(doc(db, 'groups/dl-g/files/f1')),
   () => deleteDoc(doc(db, 'groups/dl-g/folders/d1')),

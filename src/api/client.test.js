@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, createApiClient, parseRetryAfter } from './client.js';
-import { AI_UNAVAILABLE_MESSAGE, createApi } from './endpoints.js';
+import { createApi } from './endpoints.js';
 
 // A stub fetch that records calls and answers with the given status, body and headers.
 function stubFetch({ status = 200, body = {}, headers = {} } = {}) {
@@ -144,28 +144,15 @@ test('error without a JSON body falls back to the status in the message', async 
   });
 });
 
-test('submitForCheck never fails: backend down returns the AI-unavailable report', async () => {
-  const fetchImpl = async () => { throw new TypeError('Failed to fetch'); };
-  const warnings = [];
-  const api = createApi(createApiClient({ fetchImpl, getUser: () => user() }), { warn: (...a) => warnings.push(a) });
-  const out = await api.submitForCheck({
-    userId: 'u1', fileId: 'f1', groupId: 'g1', text: 'two words',
-    pasteEvents: [{ changeType: 'paste-large' }, { changeType: 'paste-small' }],
-  });
-  assert.equal(out.report.aiEvaluation, 'unavailable');
-  assert.equal(out.report.suggestedGrade, null);
-  assert.equal(out.report.feedback.summary, AI_UNAVAILABLE_MESSAGE);
-  assert.equal(out.report.audit.largePasteCount, 1);
-  assert.equal(out.extraction.wordCount, 2);
-  assert.equal(warnings.length, 1);
-});
-
-test('submitForCheck returns the backend report when the check succeeds', async () => {
+test('submitting sends only which file or folder, never its text', async () => {
   const { fetchImpl, calls } = stubFetch({ body: { report: { id: 'r1' } } });
   const api = createApi(createApiClient({ fetchImpl, getUser: () => user('tok') }));
-  assert.deepEqual(await api.submitForCheck({ text: 'x' }), { report: { id: 'r1' } });
-  assert.equal(calls[0].url, '/api/check');
-  assert.equal(calls[0].init.headers.Authorization, 'Bearer tok');
+  assert.deepEqual(await api.submitWork('g/1', { type: 'file', id: 'f1', text: 'mine' }), { report: { id: 'r1' } });
+  await api.recheckWork('g1', 'r1');
+  assert.deepEqual(calls.map((c) => [c.url, JSON.parse(c.init.body)]), [
+    ['/api/groups/g%2F1/submission', { type: 'file', id: 'f1' }],
+    ['/api/groups/g1/recheck', { reportId: 'r1' }],
+  ]);
 });
 
 test('grantExtension encodes the group id in the path', async () => {

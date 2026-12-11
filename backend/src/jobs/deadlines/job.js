@@ -1,14 +1,16 @@
 // Server-side deadline enforcement (step 1.6). Every minute: find open workspaces past their
 // deadline, submit each unsubmitted file the way the app does, then lock the group.
-// The browser countdown and its auto-submit stay; whichever runs first wins, and files the
-// browser already submitted are skipped.
+// A group that already handed in is only locked, and so is a free workspace: submitting, the AI
+// check and grading belong to workspaces made under a plan (submissions/store.js).
 //
 // Each run asks Firestore only for the groups that are due (queries.js), so it costs one read
 // when there is nothing to do. The query has no lower time limit: after a restart, or when a
 // sleeping host wakes, the first run finds every deadline that was missed.
 import { DEFAULT_TIMEZONE, effectiveDeadlineMs, isDue } from './time.js';
 import { dueGroups } from './queries.js';
-import { submitFile } from './submit.js';
+import { recordAnalysis } from '../../billing/usage.js';
+import { aiUsed, isDone, isRunning, mayUseAi } from '../../submissions/store.js';
+import { AUTO_SUBMITTER, reportIdOf, submitItem } from '../../submissions/write.js';
 
 export const INTERVAL_MS = 60_000;
 // A claim older than this is treated as a crashed run and taken over.
@@ -25,6 +27,7 @@ export async function claimGroup({ db, groupId, nowMs, timeZone }) {
     if (!snap.exists) return null;
     const group = snap.data();
     if (!isDue(group, nowMs, timeZone)) return null;
+    if (isRunning(group.submission, nowMs)) return null; // a student pressed Submit just in time
     const claim = group.autoSubmit;
     if (claim?.status === 'running' && nowMs - (claim.claimedAtMs || 0) < CLAIM_LEASE_MS) return null;
     tx.update(ref, {
@@ -34,7 +37,7 @@ export async function claimGroup({ db, groupId, nowMs, timeZone }) {
   });
 }
 
-async function lockGroup({ db, groupId, nowMs, timeZone, submittedFileIds, skippedFileIds }) {
+async function lockGroup({ db, groupId, nowMs, timeZone, submittedFileIds, skippedFileIds, reportId }) {
   const ref = db.collection('groups').doc(groupId);
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -54,8 +57,9 @@ async function lockGroup({ db, groupId, nowMs, timeZone, submittedFileIds, skipp
         skippedFileIds,
       },
     };
-    // Same unlock as unlockLecturersForGroup: lecturers can read the workspace after submission.
-    if (submittedFileIds.length && lecturerIds.length) {
+    if (reportId) {
+      update.submission = { status: 'done', auto: true, at: new Date(nowMs).toISOString(), by: AUTO_SUBMITTER.uid, byName: AUTO_SUBMITTER.name, reportId };
+      // Lecturers can read the workspace from now on.
       update.submittedToLecturers = [...new Set([...(group.submittedToLecturers || []), ...lecturerIds])];
     }
     tx.update(ref, update);
@@ -76,16 +80,26 @@ async function recordFailure({ db, groupId, nowMs, log, err }) {
 export async function processGroup({ db, groupId, group, analyze, nowMs, timeZone, log }) {
   const groupRef = db.collection('groups').doc(groupId);
   try {
-    const filesSnap = await groupRef.collection('files').get();
+    const handsIn = group.collegeId && !isDone(group.submission);
+    const files = handsIn ? (await groupRef.collection('files').get()).docs : [];
+    const useAi = files.length > 0 && (await mayUseAi(db, group, nowMs));
+    let reportId = null;
     const submittedFileIds = [];
     const skippedFileIds = [];
-    for (const fileDoc of filesSnap.docs) {
+    for (const fileDoc of files) {
       const file = { id: fileDoc.id, ...fileDoc.data() };
-      if (file.submitted === true) continue; // the browser (or an earlier run) already did it
-      const result = await submitFile({ db, groupId, group, file, analyze, nowMs, log });
+      if (file.submitted === true) {
+        reportId ??= reportIdOf(AUTO_SUBMITTER, groupId, file.id); // an earlier run already did it
+        continue;
+      }
+      const item = { id: file.id, type: 'file', name: file.name || 'Document', files: [file] };
+      const result = await submitItem({ db, groupId, group, item, by: AUTO_SUBMITTER, useAi, analyze, nowMs, log });
       (result.submitted ? submittedFileIds : skippedFileIds).push(file.id);
+      if (!result.submitted) continue;
+      reportId ??= result.reportId;
+      await recordAnalysis({ db, group, aiUsed: aiUsed(result.report), now: nowMs });
     }
-    await lockGroup({ db, groupId, nowMs, timeZone, submittedFileIds, skippedFileIds });
+    await lockGroup({ db, groupId, nowMs, timeZone, submittedFileIds, skippedFileIds, reportId });
     log(`[deadlines] locked ${groupId}: submitted ${submittedFileIds.length}, skipped ${skippedFileIds.length}`);
     return { groupId, submittedFileIds, skippedFileIds };
   } catch (err) {
@@ -118,7 +132,7 @@ export function startDeadlineJob({
   log = (line) => console.log(line),
 } = {}) {
   if (!db) {
-    log('ℹ Server deadline lock is OFF — missing FIREBASE_SERVICE_ACCOUNT. (The browser countdown still auto-submits.)');
+    log('ℹ Server deadline lock is OFF — missing FIREBASE_SERVICE_ACCOUNT. Work is not submitted at the deadline.');
     return null;
   }
   const job = { current: null };

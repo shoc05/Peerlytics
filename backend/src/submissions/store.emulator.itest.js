@@ -1,0 +1,138 @@
+// Submitting against the Firestore emulator. Run from the repo root: npm run test:stores
+import assert from 'node:assert/strict';
+import { before, beforeEach, test } from 'node:test';
+import { getAdmin } from '../auth/firebaseAdmin.js';
+import { createSubmissionStore, LEASE_MS } from './store.js';
+
+const host = process.env.FIRESTORE_EMULATOR_HOST;
+if (!host) throw new Error('Run this through `npm run test:stores` so the emulator is up.');
+const projectId = process.env.GCLOUD_PROJECT || 'demo-peerlytics';
+
+const NOW = Date.UTC(2026, 10, 15, 12);
+const DAY = 86_400_000;
+const TEXT = 'Our group report on renewable energy in Bhutan and its hydropower future.';
+const pema = { uid: 'stu-1', name: 'Pema', classSection: '1IT' };
+const lecturer = { uid: 'lec-1', name: 'Lecturer' };
+let db;
+let calls;
+let clock;
+let answer;
+
+before(() => { ({ db } = getAdmin()); });
+beforeEach(async () => {
+  await fetch(`http://${host}/emulator/v1/projects/${projectId}/databases/(default)/documents`, { method: 'DELETE' });
+  calls = [];
+  clock = NOW;
+  answer = () => ({ report: { id: 'x', scores: { aiUsageScore: 12, plagiarismScore: 5 }, aiEvaluation: 'available', aiDetectionAvailable: true, writingAnalysisAvailable: true, feedback: { summary: 'ok' } } });
+  await db.doc('subscriptions/cst').set({ status: 'active', startsAt: new Date(NOW - DAY), endsAt: new Date(NOW + 30 * DAY) });
+  await db.doc('groups/g1').set({
+    name: 'Group 1', memberIds: ['stu-1', 'stu-2'], lecturerIds: ['lec-1'], submittedToLecturers: [], locked: false,
+    deadlineAt: new Date(NOW + DAY), collegeId: 'cst', assignmentId: 'as-1',
+  });
+  await db.doc('groups/g1/folders/fo1').set({ id: 'fo1', name: 'Report' });
+  for (const [id, name] of [['f1', 'Intro'], ['f2', 'Method']]) {
+    await db.doc(`groups/g1/files/${id}`).set({ id, name, type: 'document', folderId: 'fo1', submitted: false });
+    await db.doc(`documents/${id}`).set({ fileId: id, groupId: 'g1', html: `<p>${TEXT}</p>`, text: TEXT });
+  }
+  await db.collection('groups/g1/pasteEvents').add({ fileId: 'f2', userId: 'stu-2', userName: 'Dorji', changeType: 'paste-large', contentSnippet: 'hydropower future', timestamp: 1 });
+});
+
+const store = () => createSubmissionStore(db, {
+  now: () => clock,
+  log: () => {},
+  analyze: async (input, options) => { calls.push({ input, options }); return answer(); },
+});
+const submit = (what = { type: 'file', id: 'f1' }, user = pema, group = 'g1') => store().submit(user, group, what);
+const read = async (path) => (await db.doc(path).get()).data();
+
+test('a file: the server reads the saved text and writes the report, the submission and the unlock', async () => {
+  const { report } = await submit();
+  assert.equal(calls[0].input.text, TEXT);
+  assert.equal(report.id, 'sub_g1_f1');
+  const saved = await read('reports/sub_g1_f1');
+  assert.deepEqual([saved.userId, saved.aiScore, saved.documentContent.text], ['stu-1', 12, TEXT]);
+  const sub = await read('submissions/sub_g1_f1');
+  assert.deepEqual([sub.lecturerId, sub.submittedByName, sub.classSection, sub.reportId], ['lec-1', 'Pema', '1IT', 'sub_g1_f1']);
+  const g = await read('groups/g1');
+  assert.deepEqual([g.submittedToLecturers, g.submission.status, g.submission.name, g.locked], [['lec-1'], 'done', 'Intro', false]);
+  assert.equal((await read('groups/g1/files/f1')).submitted, true);
+  assert.equal((await read('usage/cst/months/2026-11')).ai, 1);
+});
+
+test('a folder hands in all its files as one check, and keeps who pasted what', async () => {
+  await submit({ type: 'folder', id: 'fo1' });
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].input.text, /# Intro[\s\S]*# Method/);
+  assert.deepEqual(calls[0].input.pasteEvents.map((p) => p.userId), ['stu-2']);
+  for (const id of ['f1', 'f2']) assert.equal((await read(`groups/g1/files/${id}`)).submitted, true);
+  assert.equal((await read('submissions/sub_g1_fo1')).folderName, 'Report');
+});
+
+test('a group submits once, even when two members press the button together', async () => {
+  const results = await Promise.allSettled([submit(), submit({ type: 'file', id: 'f2' }, { uid: 'stu-2', name: 'Dorji' })]);
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.equal(calls.length, 1);
+  await assert.rejects(submit({ type: 'file', id: 'f2' }), { code: 'ALREADY_SUBMITTED' });
+});
+
+test('a free workspace, an outsider and a late group are refused before any analysis', async () => {
+  await db.doc('groups/free').set({ memberIds: ['stu-1'], lecturerIds: ['lec-1'], collegeId: null });
+  await assert.rejects(submit(undefined, pema, 'free'), { code: 'FREE_WORKSPACE' });
+  await assert.rejects(submit(undefined, { uid: 'other', name: 'X' }), { code: 'GROUP_NOT_FOUND' });
+  clock = NOW + DAY;
+  await assert.rejects(submit(), { code: 'SUBMIT_TOO_LATE' });
+  assert.equal(calls.length, 0);
+  assert.equal((await db.collection('reports').get()).size, 0);
+});
+
+test('nothing written, or a missing file, is refused and the group can try again', async () => {
+  await db.doc('documents/f1').update({ text: 'hi', html: '<p>hi</p>' });
+  await assert.rejects(submit(), { code: 'NOTHING_TO_SUBMIT' });
+  await assert.rejects(submit({ type: 'file', id: 'nope' }), { code: 'ITEM_NOT_FOUND' });
+  await submit({ type: 'file', id: 'f2' });
+});
+
+test('a run that crashed can be started again after a while, not at once', async () => {
+  await db.doc('groups/g1').update({ submission: { status: 'running', startedAtMs: NOW - 1000 } });
+  await assert.rejects(submit(), { code: 'SUBMIT_RUNNING' });
+  clock = NOW + LEASE_MS;
+  await submit();
+});
+
+test('when the plan has ended, or the analysis breaks, the work still goes through', async () => {
+  answer = () => { throw new Error('service down'); };
+  const { report } = await submit();
+  assert.equal(report.aiEvaluation, 'unavailable');
+
+  await db.doc('groups/g1').update({ submission: null });
+  await db.doc('subscriptions/cst').update({ endsAt: new Date(NOW - DAY) });
+  calls = [];
+  await submit({ type: 'file', id: 'f2' });
+  assert.equal(calls.length, 0);
+  assert.equal((await read('reports/sub_g1_f2')).aiEvaluation, 'unavailable');
+});
+
+test('a lecturer re-checks once; the old report stays and a failed try is not counted', async () => {
+  await assert.rejects(store().recheck(lecturer, 'g1', 'sub_g1_f1'), { code: 'NOT_SUBMITTED' });
+  await submit();
+  await assert.rejects(store().recheck({ uid: 'lec-2' }, 'g1', 'sub_g1_f1'), { code: 'GROUP_NOT_FOUND' });
+
+  const good = answer;
+  answer = () => ({ report: { id: 'y', aiEvaluation: 'unavailable', scores: {}, feedback: {} } });
+  await assert.rejects(store().recheck(lecturer, 'g1', 'sub_g1_f1'), { code: 'ANALYSIS_UNAVAILABLE' });
+  answer = good;
+  const { report } = await store().recheck(lecturer, 'g1', 'sub_g1_f1');
+  assert.equal(report.recheckOf, 'sub_g1_f1');
+  assert.equal(calls.at(-1).input.text, TEXT);
+  assert.ok(await read('reports/sub_g1_f1'));
+  assert.equal((await read('submissions/sub_g1_f1')).reportId, 'sub_g1_f1_recheck');
+  await assert.rejects(store().recheck(lecturer, 'g1', 'sub_g1_f1_recheck'), { code: 'ALREADY_RECHECKED' });
+});
+
+test('no re-check without a running plan, or of another group\'s report', async () => {
+  await submit();
+  await db.doc('reports/other').set({ groupId: 'g2' });
+  await assert.rejects(store().recheck(lecturer, 'g1', 'other'), { code: 'REPORT_NOT_FOUND' });
+  await db.doc('subscriptions/cst').update({ status: 'revoked' });
+  await assert.rejects(store().recheck(lecturer, 'g1', 'sub_g1_f1'), { code: 'PLAN_ENDED' });
+});

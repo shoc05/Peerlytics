@@ -12,7 +12,7 @@ export function buildSubmissionReport({ text, ai, plagiarism, meta = {} }) {
   // Per spec: never block submission, show no AI score — just the fallback message.
   // Plagiarism (EyeSift) is independent and still reported.
   if (ai && ai.aiAvailable === false) {
-    return buildUnavailableReport({ plagiarism, plagiarismScore, meta });
+    return buildUnavailableReport({ plagiarism, plagiarismScore, meta, textLength: (text || '').length });
   }
 
   const aiUsageScore = ai.aiGeneratedProbability ?? 0;
@@ -152,7 +152,7 @@ export function buildSubmissionReport({ text, ai, plagiarism, meta = {} }) {
  * Report shape when AI evaluation could not be produced. Carries the fallback
  * message and plagiarism results only — no writing/AI scores, no suggested grade.
  */
-function buildUnavailableReport({ plagiarism, plagiarismScore, meta }) {
+function buildUnavailableReport({ plagiarism, plagiarismScore, meta, textLength }) {
   const flaggedContent = (plagiarism.flaggedSegments || [])
     .map((f) => ({ ...f, highlight: 'yellow' }))
     .sort((a, b) => a.startIndex - b.startIndex);
@@ -167,6 +167,8 @@ function buildUnavailableReport({ plagiarism, plagiarismScore, meta }) {
       // No AI/writing scores — evaluation was unavailable.
     },
     flaggedContent,
+    // Who pasted what is still known, for a lecturer grading by hand.
+    authorAttribution: buildAuthorAttribution([], meta.pasteEvents || [], textLength),
     feedback: {
       strengths: [],
       weaknesses: [],

@@ -1,40 +1,9 @@
 // Backend endpoints, built on a client from createApiClient (src/api/client.js).
 // Kept free of Firebase imports so they can be tested with a stubbed client.
 
-export const AI_UNAVAILABLE_MESSAGE =
-  'AI evaluation unavailable — submission received successfully. The work has been ' +
-  'delivered to the lecturer; automated writing analysis could not be generated at this time.';
-
-// ── Fallback report when the check service / AI evaluation is unavailable ──
-// No score is produced (spec: "no score, message only"). Submission still completes,
-// and the lecturer sees the unavailable message. Plagiarism can't run client-side,
-// so it's reported as unknown (0) and the lecturer reviews manually.
-export function buildUnavailableReport({ userId, fileId, groupId, fileName, studentName, difficulty = 1, versions = [], pasteEvents = [] }) {
-  const largePasteCount = pasteEvents.filter((p) => p.changeType === 'paste-large').length;
-  return {
-    id: `report-${Date.now()}`,
-    createdAt: new Date().toISOString(),
-    meta: { userId, fileId, groupId, fileName, studentName, difficulty, versionCount: versions.length, pasteEventCount: pasteEvents.length, largePasteCount },
-    scores: {},
-    flaggedContent: [],
-    feedback: {
-      strengths: [],
-      weaknesses: [],
-      summary: AI_UNAVAILABLE_MESSAGE,
-      pasteReview: pasteEvents.length > 0 ? `${pasteEvents.length} paste/edit event(s) logged.` : 'No paste events flagged.',
-    },
-    audit: { versionCount: versions.length, pasteEventCount: pasteEvents.length, largePasteCount, difficulty },
-    recommendation: 'Manual review',
-    suggestedGrade: null,
-    status: 'completed',
-    aiEvaluation: 'unavailable',
-    aiUnavailableMessage: AI_UNAVAILABLE_MESSAGE,
-  };
-}
-
 const seg = encodeURIComponent;
 
-export function createApi(client, { warn = () => {} } = {}) {
+export function createApi(client) {
   return {
     /** Give a new, verified account its role. The server decides. Returns { role, collegeId, collegeName }. */
     setupAccount: () => client.request('/api/auth/setup', { method: 'POST', body: {} }),
@@ -67,6 +36,15 @@ export function createApi(client, { warn = () => {} } = {}) {
     joinGroup: (assignmentId, body) => client.request(`/api/assignments/${seg(assignmentId)}/join`, { method: 'POST', body }),
     moveStudent: (assignmentId, uid, groupId) =>
       client.request(`/api/assignments/${seg(assignmentId)}/students/${seg(uid)}`, { method: 'PUT', body: { groupId } }),
+
+    /**
+     * Student: hand in one file or folder of the group's workspace. The server reads the saved text,
+     * so save before calling. tabs is the document's tab list. Returns { report }.
+     */
+    submitWork: (groupId, { type, id, tabs = null }) =>
+      client.request(`/api/groups/${seg(groupId)}/submission`, { method: 'POST', body: { type, id, ...(tabs ? { tabs } : {}) } }),
+    /** Lecturer: have the AI check done again, once. Returns the new { report }. */
+    recheckWork: (groupId, reportId) => client.request(`/api/groups/${seg(groupId)}/recheck`, { method: 'POST', body: { reportId } }),
 
     /** Lecturer: give one group a new deadline (step 4.6). deadline is an ISO string. */
     grantExtension: (groupId, { deadline, reason }) =>
@@ -118,25 +96,6 @@ export function createApi(client, { warn = () => {} } = {}) {
     createCollege: ({ name, slug }) => client.request('/api/admin/colleges', { method: 'POST', body: { name, slug } }),
     addLicence: (collegeId, licence) =>
       client.request(`/api/admin/colleges/${encodeURIComponent(collegeId)}/licences`, { method: 'POST', body: licence }),
-
-    async submitForCheck(payload) {
-      try {
-        return await client.request('/api/check', { method: 'POST', body: payload });
-      } catch (err) {
-        // ANY failure (backend unreachable, OpenAI quota exceeded, API/server error)
-        // must NOT block submission. Return an "AI evaluation unavailable" report so the
-        // submission still completes and the lecturer sees the fallback message.
-        warn('[api] Check failed, submitting with AI evaluation unavailable:', err.message);
-        return {
-          report: buildUnavailableReport(payload),
-          extraction: {
-            text: payload.text || '',
-            html: payload.html || '',
-            wordCount: (payload.text || '').split(/\s+/).filter(Boolean).length,
-          },
-        };
-      }
-    },
 
     /** The only call without an Authorization header. */
     healthCheck: () => client.request('/api/health', { auth: false }),

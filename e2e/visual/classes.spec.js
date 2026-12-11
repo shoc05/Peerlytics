@@ -96,6 +96,37 @@ test('an assignment, from its link to a place in a group', async ({ page: lectur
   await expect(group3.getByText('New Student')).toBeVisible();
   await shot(lecturer, 'lecturer-groups');
   await expect(lecturer.getByRole('button', { name: 'Open workspace' })).toHaveCount(0);
+
+  // ── The student writes in Group 3 and hands it in; the server takes it from there ──
+  await student.reload();
+  await student.getByText('Group 3').first().click();
+  await student.getByRole('button', { name: '+ New file' }).click();
+  await student.locator('input[placeholder]').last().fill('Group essay');
+  await student.keyboard.press('Enter');
+  await student.locator('.ProseMirror').first().click();
+  await student.keyboard.type('Hydropower gives Bhutan most of its electricity and much of its income.');
+  await student.getByRole('button', { name: 'Submit', exact: true }).click();
+  await expect(student.getByText('Your group submits once.')).toBeVisible();
+  await shot(student, 'submit');
+  await student.getByRole('button', { name: 'Submit for the group' }).click();
+  // No AI service is set up in this check, so the work goes through without one.
+  await expect(student.getByText('Submission Analysis Report')).toBeVisible({ timeout: 30_000 });
+  await student.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(student.getByRole('button', { name: 'Submitted', exact: true })).toBeDisabled();
+  await shot(student, 'submitted');
+
+  await lecturer.getByRole('button', { name: /Submitted Work/ }).click();
+  await lecturer.getByText('Group essay').first().click();
+  await lecturer.getByRole('button', { name: 'AI Report' }).first().click();
+  await expect(lecturer.getByText('AI Evaluation Unavailable').or(lecturer.getByText(/AI evaluation unavailable/i)).first()).toBeVisible();
+  await shot(lecturer, 'report');
+  await lecturer.getByRole('button', { name: 'Grading' }).first().click();
+  await expect(lecturer.getByText('no grade is suggested')).toBeVisible();
+  await lecturer.getByRole('button', { name: 'Set grade' }).first().click();
+  await lecturer.locator('input[type="number"]').last().fill('8');
+  await lecturer.getByRole('button', { name: 'Save', exact: true }).last().click();
+  await expect(lecturer.getByText('Grade saved')).toBeVisible();
+  await shot(lecturer, 'graded');
 });
 
 test('modules in dark mode', async ({ page }) => {

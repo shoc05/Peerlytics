@@ -6,7 +6,7 @@ import { detectAIWithPangram } from './pangramService.js';
 import { reviewWritingWithOpenAI } from './openaiWritingService.js';
 import { checkGrammarWithLanguageTool, splitText } from './languageToolService.js';
 import { limitWords } from './providerSupport.js';
-import { analyzeSubmission } from '../routes/check.js';
+import { analyzeSubmission } from '../src/submissions/analyze.js';
 
 const FLAGGED = 'The river valleys of Bhutan shape how farmers plan every season.';
 const TEXT = `${FLAGGED} ${'We visited the farms near Punakha and asked people about water, seeds and roads. '.repeat(6)}`.trim();
@@ -200,8 +200,7 @@ describe('the report', () => {
   test('says what was not checked when one service is down', async () => {
     answers.openai = () => ({ fail: 429, data: { error: { code: 'insufficient_quota' } } });
     answers.submit = () => ({ fail: 402 });
-    const { success, report } = await submit();
-    assert.equal(success, true);
+    const { report } = await submit();
     assert.equal(report.aiDetectionAvailable, false);
     assert.equal(report.writingAnalysisAvailable, false);
     assert.match(report.feedback.summary, /AI-likelihood: not checked, Writing quality: not checked/);
@@ -215,8 +214,7 @@ describe('the report', () => {
     delete process.env.LANGUAGETOOL_URL;
     delete process.env.OPENAI_API_KEY;
     delete process.env.PANGRAM_API_KEY;
-    const { success, report } = await submit();
-    assert.equal(success, true);
+    const { report } = await submit();
     assert.equal(report.aiEvaluation, 'unavailable');
   });
 

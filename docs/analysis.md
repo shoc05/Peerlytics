@@ -1,12 +1,16 @@
 # How submissions are analysed
 
-`POST /api/check` and the deadline job call `runAnalysis` (`backend/services/analysisProviders.js`). The `ai_provider` flag chooses the services:
+Work is handed in with `POST /api/groups/{id}/submission` or by the deadline job. Both use `backend/src/submissions/write.js`, which reads the saved text, calls `runAnalysis` (`backend/services/analysisProviders.js`) and writes the report. A lecturer can have it checked again once (`POST /api/groups/{id}/recheck`); the first report is kept. The `ai_provider` flag chooses the services:
 
 | What | `openai` | `legacy` (default) |
 |---|---|---|
 | AI likelihood | Pangram (`pangramService.js`) | Hugging Face (`huggingFaceService.js`) |
 | Writing quality and feedback | OpenAI (`openaiWritingService.js`) | not available |
 | Grammar | LanguageTool on our own server (`languageToolService.js`) | Virtual Writing Tutor (`vwtService.js`) |
+
+## Who gets it
+
+Only workspaces made under an institution's plan (`groups/{id}.collegeId`). When the plan has ended the work is still submitted, without calling any paid service, and the lecturer grades by hand. A free workspace can't submit.
 
 ## Rules
 

@@ -12,7 +12,7 @@ Academic collaboration platform with Firebase auth, Firestore as the only databa
 - **Lecturer gating** — lecturers only see projects after student submission
 - **Protected routes** — `/dashboard` requires login; unauthenticated users go to `/login`
 - **Workspace** — Google Docs–style TipTap editor with autosave, version history, paste detection
-- **Check & Submit** — backend analysis (AI likelihood, writing quality, grammar; see `docs/analysis.md`), plus paste events (`POST /api/check`). If a provider is unavailable, the submission still goes through. AI detection is a signal, not proof
+- **Check & Submit** — backend analysis (AI likelihood, writing quality, grammar; see `docs/analysis.md`), plus paste events. Only for workspaces made under an institution's plan; a group submits once. If a provider is unavailable, the submission still goes through. AI detection is a signal, not proof
 - **Lecturer tools** — analytics, submission reports, grade overrides (existing UI preserved)
 
 ## Setup
@@ -134,7 +134,7 @@ Then restart both terminals.
 | `analytics/{groupId}/members/{uid}` | Contribution metrics |
 | `documents/{fileId}` | HTML/text document bodies |
 | `reports/{reportId}` | AI + plagiarism reports |
-| `submissions/{fileId_uid}` | Locked submission records |
+| `submissions/{id}` | Handed-in work, one per lecturer. Written by the backend only |
 
 New users start with no project. Students must either create a project or be invited into one by a lecturer before their workspace becomes available.
 
@@ -158,7 +158,7 @@ npm run preview
 
 ## API
 
-`POST /api/check` — body: `{ text, html, fileId, userId, groupId, fileName }` — returns structured integrity report.
+`POST /api/groups/{groupId}/submission` — body: `{ type: 'file' | 'folder', id }` — the server reads the saved work, analyses it and returns the report. The other routes are in `backend/openapi.yaml`.
 
 ## Admin access
 

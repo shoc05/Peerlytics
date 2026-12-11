@@ -1,13 +1,11 @@
 // The app's API client: every backend call goes through here with the user's Firebase ID token.
 import { signOut } from 'firebase/auth';
-import { logger } from '../utils/logger';
 import { getFirebaseAuth } from '../firebase/config';
 import { createApiClient } from './client';
 import { createApi } from './endpoints';
 import { COURSE_API_METHODS } from '../courses/courseApi';
 
 export { ApiError } from './client';
-export { AI_UNAVAILABLE_MESSAGE } from './endpoints';
 
 const client = createApiClient({
   baseUrl: import.meta.env.VITE_API_URL || '',
@@ -20,8 +18,8 @@ const client = createApiClient({
 });
 
 export const { authHeaders, request } = client;
-const api = createApi(client, { warn: logger.warn });
-export const { acceptInvite, addLicence, createCollege, createWorkspace, getMe, grantExtension, listColleges, setupAccount, setUserRole, submitForCheck, healthCheck } = api;
+const api = createApi(client);
+export const { acceptInvite, addLicence, createCollege, createWorkspace, getMe, grantExtension, listColleges, setupAccount, recheckWork, setUserRole, submitWork, healthCheck } = api;
 
 // Admin screens (src/admin): billing for super admins, the college for college admins.
 export const billingApi = {

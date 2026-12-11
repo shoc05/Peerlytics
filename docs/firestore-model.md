@@ -20,14 +20,26 @@ Firestore is the only database of Peerlytics. PostgreSQL was removed on purpose,
 
 | Collection | Status | Holds | Who writes |
 |---|---|---|---|
-| `groups/{id}` | Used | name, `memberIds`, `lecturerIds`, `submittedToLecturers`, deadline fields; `ownerId` and `maxPeople`; for an assignment's group also `groupNumber`, `memberNames`, `assignmentId`, `assignmentTitle`, `courseId`, `courseCode`, `className`, `collegeId` | the backend makes every workspace and decides who is in an assignment's group; members change the rest |
+| `groups/{id}` | Used | name, `memberIds`, `lecturerIds`, `submittedToLecturers`, deadline fields; `ownerId` and `maxPeople`; for an assignment's group also `groupNumber`, `memberNames`, `assignmentId`, `assignmentTitle`, `courseId`, `courseCode`, `className` | the backend makes every workspace and decides who is in an assignment's group; members change the rest |
 | `groups/{id}/files`, `folders`, `versions`, `pasteEvents`, `activity`, `notifications`, `presence`, `feedback` | Used | workspace content and tracking | members, see `firestore.rules` |
 | `groups/{id}/grades/{uid}` | Used | the current grade per student | lecturer, after submission |
 | `groups/{id}/overrides` | Used | who changed a grade, when and why. **Write-once** | lecturer, after submission |
 | `remindersSent/{group_student_deadline}` | Used | which reminder emails were sent, so nobody gets one twice | backend |
 | `documents/{fileId}` | Used | document text | student members |
 | `collabDocs/{name}` | Used | live-editing state | collab server |
-| `submissions`, `reports`, `analytics/{groupId}/members` | Used | submitted work, its report (create-once) and activity totals | students; the deadline job |
+| `submissions`, `reports` | Used | handed-in work and its report (create-once) | backend; a lecturer marks a submission as reviewed |
+| `analytics/{groupId}/members` | Used | activity totals | members |
+
+### Handing in
+
+Only the backend writes these (`backend/src/submissions`):
+
+| Field on `groups/{id}` | Meaning |
+|---|---|
+| `collegeId` | Made under this institution's plan, so the group can hand in and use the AI check. Empty: a free workspace, for writing only |
+| `submission` | `{ status: running or done, by, byName, at, type, itemId, name, reportId, auto }`. A group hands in once; `auto` is true when the deadline job did it |
+| `recheck` | The lecturer's one extra AI check: `{ status, by, at, reportId }` |
+| `submittedToLecturers` | The lecturers who can read the workspace, filled when it is handed in |
 
 ### Deadline fields on `groups/{id}`
 

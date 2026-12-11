@@ -162,6 +162,11 @@ function round2(v) {
   return Math.round(num(v) * 100) / 100;
 }
 
+/** False when the writing was not analysed: there is nothing to base a suggested grade on. */
+export function writingChecked(report) {
+  return Boolean(report) && report.aiEvaluation !== 'unavailable' && report.writingAnalysisAvailable !== false;
+}
+
 /**
  * Build the writing sub-scores (0–10) from a submission report's AI metrics.
  * Maps the available OpenAI outputs to the spec's four axes:

@@ -44,7 +44,7 @@ test('the workspace has its deadline timestamp, owner, size limit and first memb
   const deadline = new Date(Date.now() + DAY_MS).toISOString();
   const { id } = await make(student, 'Team', { deadline });
   const g = (await db.doc(`groups/${id}`).get()).data();
-  assert.deepEqual([g.memberIds, g.lecturerIds, g.ownerId, g.maxPeople, g.locked], [['stu-1'], [], 'stu-1', 5, false]);
+  assert.deepEqual([g.memberIds, g.lecturerIds, g.ownerId, g.maxPeople, g.locked, g.collegeId], [['stu-1'], [], 'stu-1', 5, false, null]);
   assert.equal(g.deadlineAt.toMillis(), Date.parse(deadline));
   assert.equal((await db.doc(`analytics/${id}/members/stu-1`).get()).get('name'), 'Student One');
   assert.equal((await db.doc('users/stu-1').get()).get('groupId'), id);
@@ -60,7 +60,7 @@ test('a lecturer is unlimited only with a seat and a running plan', async () => 
   await assert.rejects(make(lecturer, 'Three'), { code: 'FREE_LIMIT' }, 'a plan without a seat is not enough');
   await db.doc('colleges/cst/seats/lec-1').set({ uid: 'lec-1' });
   const paid = await make(lecturer, 'Three');
-  assert.deepEqual([paid.maxPeople, paid.memberIds, paid.lecturerIds], [10, [], ['lec-1']]);
+  assert.deepEqual([paid.maxPeople, paid.memberIds, paid.lecturerIds, paid.collegeId], [10, [], ['lec-1'], 'cst']);
   await db.doc('subscriptions/cst').update({ endsAt: at(-DAY_MS) });
   await assert.rejects(make(lecturer, 'Four'), { code: 'FREE_LIMIT' });
 });

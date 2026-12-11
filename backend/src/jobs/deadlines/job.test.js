@@ -16,9 +16,11 @@ function seed(groupExtra = {}) {
       memberIds: ['stu1', 'stu2', 'lec1'],
       lecturerIds: ['lec1'],
       submittedToLecturers: [],
+      collegeId: 'cst',
       ...groupExtra,
     },
     'groups/g1/files/f1': { name: 'Report', type: 'document', submitted: false },
+    'subscriptions/cst': { status: 'active', startsAt: new Date(0), endsAt: new Date(DEADLINE + 30 * 86_400_000) },
     'groups/g1/files/f2': { name: 'Already in', type: 'document', submitted: true },
     'groups/g1/files/f3': { name: 'Empty', type: 'document', submitted: false },
     'documents/f1': { fileId: 'f1', groupId: 'g1', html: `<p>${TEXT}</p>`, text: TEXT },
@@ -29,7 +31,7 @@ function seed(groupExtra = {}) {
     'groups/g1/versions/v2': { fileId: 'f1', timestamp: 5, content: TEXT },
     'analytics/g1/members/stu1': { edits: 10 },
     // A second group with a later deadline must not be touched.
-    'groups/g2': { name: 'Later', deadline: new Date(DEADLINE + 86_400_000).toISOString(), deadlineAt: new Date(DEADLINE + 86_400_000), locked: false, lecturerIds: ['lec1'] },
+    'groups/g2': { name: 'Later', collegeId: 'cst', deadline: new Date(DEADLINE + 86_400_000).toISOString(), deadlineAt: new Date(DEADLINE + 86_400_000), locked: false, lecturerIds: ['lec1'] },
     'groups/g2/files/f9': { name: 'Draft', type: 'document', submitted: false },
     'documents/f9': { fileId: 'f9', groupId: 'g2', text: TEXT },
   });
@@ -82,7 +84,6 @@ describe('runDeadlineSweep', () => {
     assert.equal(sub.submittedBy, 'deadline');
     assert.equal(sub.reportId, 'auto_g1_f1');
     assert.equal(sub.documentContent.text, TEXT);
-    assert.equal(get(db, 'submissions/f1_deadline').locked, true);
 
     assert.equal(get(db, 'groups/g1/files/f1').submitted, true);
     assert.equal(get(db, 'groups/g1/files/f1').autoSubmitted, true);
@@ -97,8 +98,48 @@ describe('runDeadlineSweep', () => {
     assert.equal(group.lockedAt, new Date(DEADLINE).toISOString());
     assert.deepEqual(group.submittedToLecturers, ['lec1']);
     assert.equal(group.autoSubmit.status, 'done');
+    assert.equal(group.submission.status, 'done');
+    assert.equal(group.submission.auto, true);
 
     assert.equal(get(db, 'groups/g2').locked, false);
+  });
+
+  test('a group that already handed in is only locked', async () => {
+    const db = seed({ submission: { status: 'done', reportId: 'sub_g1_f2' } });
+    const { analyze, calls } = fakeAnalyze();
+    await runDeadlineSweep({ db, analyze, nowMs: DEADLINE });
+    assert.equal(calls.length, 0);
+    assert.equal(get(db, 'groups/g1').locked, true);
+    assert.equal(get(db, 'groups/g1').submission.reportId, 'sub_g1_f2');
+    assert.equal(get(db, 'reports/auto_g1_f1'), undefined);
+  });
+
+  test('a free workspace is locked without a submission or an analysis', async () => {
+    const db = seed({ collegeId: null });
+    const { analyze, calls } = fakeAnalyze();
+    await runDeadlineSweep({ db, analyze, nowMs: DEADLINE });
+    assert.equal(calls.length, 0);
+    assert.equal(get(db, 'groups/g1').locked, true);
+    assert.deepEqual(get(db, 'groups/g1').submittedToLecturers, []);
+    assert.equal(get(db, 'submissions/auto_g1_f1'), undefined);
+  });
+
+  test('when the plan has ended the work is submitted without the paid analysis', async () => {
+    const db = seed();
+    db.store.set('subscriptions/cst', { status: 'active', startsAt: new Date(0), endsAt: new Date(DEADLINE - 1) });
+    const { analyze, calls } = fakeAnalyze();
+    await runDeadlineSweep({ db, analyze, nowMs: DEADLINE });
+    assert.equal(calls.length, 0);
+    assert.equal(get(db, 'reports/auto_g1_f1').aiEvaluation, 'unavailable');
+    assert.deepEqual(get(db, 'groups/g1').submittedToLecturers, ['lec1']);
+  });
+
+  test('a submission a student just started is left to finish; a crashed one is taken over', async () => {
+    const db = seed({ submission: { status: 'running', startedAtMs: DEADLINE - 5_000 } });
+    const { analyze } = fakeAnalyze();
+    assert.deepEqual(await runDeadlineSweep({ db, analyze, nowMs: DEADLINE }), []);
+    await runDeadlineSweep({ db, analyze, nowMs: DEADLINE + 10 * 60_000 });
+    assert.equal(get(db, 'groups/g1').submission.auto, true);
   });
 
   test('a second sweep after locking is a no-op', async () => {

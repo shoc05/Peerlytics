@@ -16,7 +16,7 @@ const CalendarPanel = lazy(() => import('./CalendarPanel'));
 const ReportsPanel = lazy(() => import('./ReportsPanel'));
 const CoursesPanel = lazy(() => import('../courses/CoursesPanel'));
 import { enrichMembers } from '../utils/scoring';
-import { gradeSubmission, writingFromReport } from '../utils/behaviorGrade';
+import { gradeSubmission, writingChecked, writingFromReport } from '../utils/behaviorGrade';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
 import {
   inviteLecturerByEmail,
@@ -41,7 +41,6 @@ import {
   subscribeSubmissionsForUser,
   updateSubmissionStatus,
   deleteSubmission,
-  createWorkspaceSubmission,
   updateWorkspace,
   deleteWorkspace,
 } from '../firebase/firestoreService';
@@ -50,7 +49,7 @@ import { useAuth } from '../context/AuthContext';
 import { courseApi } from '../api';
 import { isCourseApiReady } from '../courses/courseApi';
 import { readPendingJoinCode } from '../courses/joinCode';
-import { createWorkspace } from '../api';
+import { createWorkspace, recheckWork } from '../api';
 import { FREE_PEOPLE, FREE_WORKSPACES } from '../utils/billing';
 import InviteBanner from './InviteBanner';
 import { logOut } from '../firebase/authService';
@@ -201,6 +200,7 @@ const PeerlyticsDashboard = () => {
   const [inviteEmail, setInviteEmail] = useState('');
   const [lecturerEmail, setLecturerEmail] = useState('');
   const [submissionReports, setSubmissionReports] = useState([]);
+  const [rechecking, setRechecking] = useState(false);
   const [groupMeta, setGroupMeta] = useState(null);
   // Seed the time-cap input from the workspace (default 60 min) whenever it changes.
   useEffect(() => {
@@ -539,33 +539,6 @@ const PeerlyticsDashboard = () => {
     [availableGroups]
   );
 
-  // Bug 4 — backfill submittedToLecturers on legacy group docs so analytics unlock
-  // correctly for submissions that pre-date the arrayUnion logic in createWorkspaceSubmission.
-  useEffect(() => {
-    if (!isLecturer || !currentUser?.uid || submissions.length === 0) return;
-    (async () => {
-      const { doc, updateDoc, arrayUnion } = await import('firebase/firestore');
-      const { getFirestoreDb } = await import('../firebase/config');
-      const db = getFirestoreDb();
-      if (!db) return;
-      for (const sub of submissions) {
-        if (sub.workspaceId && sub.lecturerId === currentUser.uid) {
-          try {
-            // Add self to BOTH lecturerIds (become a group member so reads pass) and
-            // submittedToLecturers (unlock). Needed for submissions that pre-date the
-            // student-side lecturerIds fix.
-            await updateDoc(doc(db, 'groups', sub.workspaceId), {
-              lecturerIds: arrayUnion(currentUser.uid),
-              submittedToLecturers: arrayUnion(currentUser.uid),
-            });
-          } catch (_) {}
-        }
-      }
-    })();
-  // Re-run only when the number of submissions changes (not on every render).
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [submissions.length, isLecturer, currentUser?.uid]);
-
   const translations = {
     en: {
       signIn: 'Sign In',
@@ -718,13 +691,15 @@ const PeerlyticsDashboard = () => {
     });
   }, [displayReports, workspaceReports, groupMeta?.timeCapMinutes]);
 
-  const getSuggestedGrade = (member) => behaviorGradeFor(member).recommendedScore;
+  // Null when the writing was not analysed: the lecturer grades by hand, with nothing suggested.
+  const canSuggestGrade = writingChecked(displayReports[0] || workspaceReports[0]);
+  const getSuggestedGrade = (member) => (canSuggestGrade ? behaviorGradeFor(member).recommendedScore : null);
 
   // Grade shown on the AI Report — uses the SAME behaviour grader as the Grading tab so
   // the two views never disagree. Resolves the report's author to a member (for their
   // time/edits) and falls back to a report-only member when no roster entry exists.
   const gradeForReport = useCallback((report) => {
-    if (!report) return null;
+    if (!writingChecked(report)) return null;
     const uid = report.userId || report.meta?.userId;
     const member =
       groupMembers.find((m) => (m.id || m.uid) === uid) ||
@@ -737,9 +712,23 @@ const PeerlyticsDashboard = () => {
     return getSuggestedGrade(member);
   };
 
+  // One more AI check of the same text, for example after the service was down.
+  const recheck = async (report) => {
+    setRechecking(true);
+    try {
+      const { report: fresh } = await recheckWork(report.groupId, report.id);
+      setSelectedSubmission((s) => (s?.reportId === report.id ? { ...s, reportId: fresh.id } : s));
+      pushToast('Checked again. The new report is shown.');
+    } catch (err) {
+      pushToast(err.message);
+    } finally {
+      setRechecking(false);
+    }
+  };
+
   const startGradeOverride = (member) => {
     setEditingGradeId(member.id);
-    setOverrideInput(String(getDisplayGrade(member)));
+    setOverrideInput(String(getDisplayGrade(member) ?? ''));
     // Pre-fill any existing reason so editing an override doesn't wipe its justification.
     const existing = gradeOverrides.__records?.[member.id];
     setOverrideReasonInput(existing?.overrideReason || '');
@@ -753,7 +742,7 @@ const PeerlyticsDashboard = () => {
     }
     const member = groupMembers.find((m) => m.id === memberId) || { id: memberId };
     const suggested = getSuggestedGrade(member);
-    const isOverride = Number(parsed) !== Number(suggested);
+    const isOverride = suggested != null && Number(parsed) !== Number(suggested);
     // Fairness rule: any grade that differs from the AI suggestion REQUIRES a written reason.
     // This is the accountability trail that addresses unfair/unexplained grading.
     if (isOverride && !overrideReasonInput.trim()) {
@@ -766,7 +755,7 @@ const PeerlyticsDashboard = () => {
       lecturerId: currentUser?.uid || null,
       lecturerName: currentUser?.name || currentUser?.displayName || '',
     });
-    pushToast(isOverride ? 'Grade override saved with reason' : 'Grade confirmed');
+    pushToast(isOverride ? 'Grade override saved with reason' : 'Grade saved');
     setEditingGradeId(null);
     setOverrideInput('');
     setOverrideReasonInput('');
@@ -775,7 +764,7 @@ const PeerlyticsDashboard = () => {
   const clearGradeOverrideHandler = async (memberId) => {
     if (activeGroupId) await clearGradeOverride(activeGroupId, memberId);
     setEditingGradeId(null);
-    pushToast('Override cleared — using AI suggestion');
+    pushToast(canSuggestGrade ? 'Override cleared — using AI suggestion' : 'Grade cleared');
   };
 
   // Keyboard support for the logout confirmation: Enter = log out, Esc = cancel.
@@ -1778,6 +1767,7 @@ const PeerlyticsDashboard = () => {
                       {' · '}Submitted by {effectiveLecturerSubmission.submittedByName || 'Student'}
                       {effectiveLecturerSubmission.submittedAt ? ` · ${formatDateTime(effectiveLecturerSubmission.submittedAt)}` : ''}
                     </p>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
                     <button
                       type="button"
                       onClick={() => {
@@ -1796,6 +1786,21 @@ const PeerlyticsDashboard = () => {
                     >
                       View submitted file
                     </button>
+                    {(displayReports[0] || workspaceReports[0]) && groupMeta?.recheck?.status !== 'done' && (
+                      <button
+                        type="button"
+                        disabled={rechecking}
+                        title="You can have a submission checked again once. The first report is kept."
+                        onClick={() => recheck(displayReports[0] || workspaceReports[0])}
+                        style={{
+                          padding: '8px 16px', borderRadius: 8, border: '1px solid #1D9E75',
+                          background: 'transparent', color: '#1D9E75', fontSize: 13, fontWeight: 600, cursor: rechecking ? 'wait' : 'pointer',
+                        }}
+                      >
+                        {rechecking ? 'Checking…' : 'Check again (once)'}
+                      </button>
+                    )}
+                    </div>
                   </div>
                   {(displayReports[0] || workspaceReports[0])
                     ? <ReportCard
@@ -1894,6 +1899,12 @@ const PeerlyticsDashboard = () => {
                 </div>
               </div>
 
+              {!canSuggestGrade && (
+                <p role="status" style={{ margin: '0 0 20px', fontSize: 14, color: darkMode ? '#ededed' : '#333' }}>
+                  The AI check was not available for this submission, so no grade is suggested. Read the work and set each grade yourself.
+                </p>
+              )}
+
               {/* Lecturer-configurable expected active-writing time. Drives the low-effort
                   time threshold; persisted to the workspace and applied to all grades live. */}
               <div style={{
@@ -1932,7 +1943,7 @@ const PeerlyticsDashboard = () => {
               <div style={{ display: 'grid', gap: '16px' }}>
                 {studentMembers.map(member => {
                   const grade = behaviorGradeFor(member);
-                  const suggestedGradeVal = grade.recommendedScore;
+                  const suggestedGradeVal = getSuggestedGrade(member);
                   const displayGrade = getDisplayGrade(member);
                   const hasOverride = gradeOverrides[member.id] !== undefined;
                   const isEditing = editingGradeId === member.id;
@@ -1953,7 +1964,7 @@ const PeerlyticsDashboard = () => {
                           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px', fontSize: '13px' }}>
                             <div>
                               <span style={{ color: darkMode ? '#9a9a9a' : '#666', display: 'block', marginBottom: '4px' }}>Writing base</span>
-                              <span style={{ fontWeight: '600', color: '#1D9E75', fontSize: '14px' }}>{grade.baseScore}/10</span>
+                              <span style={{ fontWeight: '600', color: '#1D9E75', fontSize: '14px' }}>{canSuggestGrade ? `${grade.baseScore}/10` : 'Not checked'}</span>
                             </div>
                             <div>
                               <span style={{ color: darkMode ? '#9a9a9a' : '#666', display: 'block', marginBottom: '4px' }}>Penalties</span>
@@ -1982,9 +1993,9 @@ const PeerlyticsDashboard = () => {
                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '12px' }}>
                           <div style={{ textAlign: 'right' }}>
                             <div style={{ fontSize: '12px', color: darkMode ? '#9a9a9a' : '#666', marginBottom: '4px' }}>
-                              {hasOverride ? 'Final Grade (overridden)' : 'AI Suggested Grade'}
+                              {!canSuggestGrade ? 'Final grade' : hasOverride ? 'Final Grade (overridden)' : 'AI Suggested Grade'}
                             </div>
-                            {!hasOverride && (
+                            {!hasOverride && canSuggestGrade && (
                               <div style={{ fontSize: 10, color: darkMode ? '#9a9a9a' : '#999', marginBottom: 6 }}>
                                 AI suggests {suggestedGradeVal}/10
                               </div>
@@ -2012,7 +2023,7 @@ const PeerlyticsDashboard = () => {
                                   <span style={{ fontSize: 14 }}>/10</span>
                                 </div>
                                 {/* Reason required only when the entered grade differs from the AI suggestion. */}
-                                {Number(overrideInput) !== Number(suggestedGradeVal) && (
+                                {canSuggestGrade && Number(overrideInput) !== Number(suggestedGradeVal) && (
                                   <textarea
                                     value={overrideReasonInput}
                                     onChange={(e) => setOverrideReasonInput(e.target.value)}
@@ -2043,7 +2054,7 @@ const PeerlyticsDashboard = () => {
                                 borderRadius: '8px',
                                 border: hasOverride ? '1px solid #4facfe' : 'none',
                               }}>
-                                {displayGrade}/10
+                                {displayGrade == null ? 'No grade yet' : `${displayGrade}/10`}
                               </div>
                             )}
                           </div>
@@ -2079,7 +2090,7 @@ const PeerlyticsDashboard = () => {
                               </>
                             ) : (
                               <>
-                                <button type="button" onClick={() => startGradeOverride(member)} style={{ background: 'linear-gradient(135deg, #1D9E75 0%, #0F6E56 100%)', color: 'white', border: 'none', padding: '8px 16px', borderRadius: '6px', fontSize: '12px', fontWeight: '600', cursor: 'pointer' }}>{hasOverride ? 'Edit Override' : 'Override Grade'}</button>
+                                <button type="button" onClick={() => startGradeOverride(member)} style={{ background: 'linear-gradient(135deg, #1D9E75 0%, #0F6E56 100%)', color: 'white', border: 'none', padding: '8px 16px', borderRadius: '6px', fontSize: '12px', fontWeight: '600', cursor: 'pointer' }}>{!canSuggestGrade ? (hasOverride ? 'Edit grade' : 'Set grade') : hasOverride ? 'Edit Override' : 'Override Grade'}</button>
                                 {hasOverride && (
                                   <button type="button" onClick={() => clearGradeOverrideHandler(member.id)} style={{ background: 'transparent', color: '#e74c3c', border: '1px solid #e74c3c', padding: '8px 12px', borderRadius: '6px', fontSize: '12px', cursor: 'pointer' }}>Reset</button>
                                 )}
@@ -2097,7 +2108,7 @@ const PeerlyticsDashboard = () => {
                           borderTop: `1px solid ${darkMode ? '#2e2e2e' : '#e0e0e0'}`,
                         }}>
                           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 12, color: darkMode ? '#ededed' : '#222' }}>
-                            Writing quality (base {grade.baseScore}/10)
+                            {canSuggestGrade ? `Writing quality (base ${grade.baseScore}/10)` : 'The writing was not checked, so these are neutral values'}
                           </div>
                           <div style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
                             {[
@@ -2186,6 +2197,9 @@ const PeerlyticsDashboard = () => {
                 submissions={submissionReports}
                 workspaceSubmissions={workspaceSubmissions}
                 lecturerIds={groupMeta?.lecturerIds || []}
+                canSubmit={Boolean(groupMeta?.collegeId)}
+                canInvite={!groupMeta?.assignmentId}
+                submission={groupMeta?.submission || null}
                 initialFile={openFile}
                 inlineEditor={true}
                 onEditorClose={() => { setOpenFile(null); setActiveTab('drive'); }}
