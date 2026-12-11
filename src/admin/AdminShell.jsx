@@ -4,7 +4,7 @@
 // only shows what the role can use.
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import Logo from '../components/Logo';
-import { subscribePayments } from '../firebase/firestoreService';
+import { subscribePendingPayments } from '../firebase/firestoreService';
 import Icon from './icons';
 import { ADMIN_HOME, ADMIN_NAV, activeNavId, resolveAdminView } from './nav';
 import { Loading, Modal, ToastProvider } from './ui';
@@ -41,7 +41,7 @@ function usePendingCount(enabled) {
   const [count, setCount] = useState(0);
   useEffect(() => {
     if (!enabled) return undefined;
-    return subscribePayments((list) => setCount((list || []).filter((p) => p.status === 'pending').length));
+    return subscribePendingPayments((list) => setCount((list || []).length));
   }, [enabled]);
   return count;
 }

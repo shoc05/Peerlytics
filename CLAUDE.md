@@ -11,6 +11,7 @@ npm run dev:server     # Express API on :5000 (or: cd backend && npm run dev for
 npm run lint           # ESLint checks for the frontend
 npm test               # node:test, runs src/**/*.test.js (no Jest/Vitest)
 npm run test:rules     # Firestore rules tests in the local emulator
+npm run test:stores    # class, module and admin stores in the emulator (also test:auth, test:deadlines, test:billing)
 cd backend && npm test # backend node:test suite
 cd backend && npm run lint
 node --test src/utils/scoring.test.js                                  # one file
@@ -41,7 +42,9 @@ Config: a single `.env` at the repo root serves both packages. Vite reads `VITE_
 
 **Admin screens.** College admins and super admins never mount the student/lecturer dashboard: the default export of `peerlytics-app.jsx` sends them to `src/admin/AdminApp.jsx` → `AdminShell.jsx` (own sidebar and home per role, styles scoped under `.pl-admin` in `src/admin/admin.css`). Billing, plans, colleges, seats and the audit log are Firestore collections that clients only read; every change goes through `backend/src/billing/routes.js` (`requireRole`), which writes an `auditLog` entry in the same batch. Payment screenshots and the QR image live in Firebase Storage (`storage.rules`). `AdminArea.jsx` is no longer routed.
 
-**Classes and modules.** Classes (1IT, 4EE) and modules (the `courses` table) live in PostgreSQL: `backend/src/courses/store.js` does the queries and access checks, `routes.js` the HTTP, `workspaces.js` the Firestore side. A student is in one class (a unique index), a lecturer in many; students and lecturers join with different codes. A group made for an assignment is a Firestore `groups/{id}` workspace plus a `workspaces` row, and its deadline comes from PostgreSQL. The UI is `src/courses/` (the Modules tab); a `/join/<code>` link or the sign-up form stores a pending code for it.
+**Classes and modules.** Classes (1IT, 4EE) and modules (`courses`) are Firestore collections no client can read: `backend/src/courses/store.js` does the queries, transactions and access checks, `routes.js` the HTTP, `workspaces.js` the live workspace. A student is in one class (`studentClasses/{uid}`), a lecturer in many; students and lecturers join with different codes. A group made for an assignment is a `groups/{id}` workspace with the assignment's deadline; its name and places are taken in the same transaction. The UI is `src/courses/` (the Modules tab); a `/join/<code>` link or the sign-up form stores a pending code for it.
+
+**Firestore is the only database.** The model is in `docs/firestore-model.md`. PostgreSQL was removed on purpose, so there is no database server to run; don't add one back. Things that must be unique are documents keyed by the thing taken, created in a transaction. Every deadline is saved with `deadlineAt` (a timestamp) and `locked`, which `firestore.rules`, the deadline job and the live-editing server compare with.
 
 **BlockNote.** With the `blocknote_enabled` and `yjs_enabled` flags on, editable live documents use `BlockNoteWorkspaceEditor.jsx` on its own Yjs fragments (`bn:*`, `src/collab/blocknote.js`); everything else stays on `WorkspaceEditor`. See `docs/blocknote.md`; Firebase setup is in `docs/firebase-setup.md`.
 
@@ -51,7 +54,7 @@ See `docs/audit.md` for what is done, partly done and missing against the rules 
 
 ## Peerlytics rules
 
-The rules below describe the target system for the team project. Parts of it (`collab/`, `notifier/`, `infra/`, PostgreSQL, Zod/Ajv, feature flags, four roles) do not exist in the code yet.
+The rules below describe the target system for the team project. Parts of it (for example `notifier/` and the task share of the grade) do not exist in the code yet.
 
 Peerlytics is a working prototype: students co-write in a TipTap editor,
 the app tracks each student's typing, edits and pastes, and on submission
@@ -68,8 +71,9 @@ Structure
 - infra/: ansible/, k8s/, scripts/   - docs/: audit, diagrams
 - Firebase: Auth, Firestore (documents, presence, notifications),
   firestore.rules, Hosting, Remote Config (feature flags)
-- PostgreSQL: colleges, courses, enrolments, assignments, submissions,
-  analysis_results (append-only), grades, overrides, audit_log
+- Firestore is the only database: colleges, courses, assignments, groups,
+  submissions, reports, grades, overrides, usage, auditLog
+  (docs/firestore-model.md)
 
 Decisions
 - Roles: superAdmin, collegeAdmin, lecturer, student (Firebase custom
@@ -81,8 +85,8 @@ Decisions
 - Documents have Google Docs-style tabs and sub-tabs; each tab is its
   own part (XmlFragment) of the Yjs document.
 - Lecturers see a workspace only after submission.
-- analysis_results is write-once (a database trigger blocks UPDATE and
-  DELETE); lecturer overrides are stored separately with who/when/why.
+- Analysis results, overrides and the audit log are write-once (firestore.rules
+  deny update and delete); lecturer overrides are stored separately with who/when/why.
 - Grade = Time, Edits, Writing, Tasks with weights set per assignment
   (rubric; default 0.25 each), 0-10; Tasks = share of the student's
   group tasks done by the deadline;
@@ -101,7 +105,7 @@ Hard rules
 - Validate request bodies with Zod and external API results and
   tracking events with JSON Schema (Ajv).
 - Every change has tests; tests stub Hugging Face, Virtual Writing
-  Tutor, OpenAI, email and push; integration tests use a real PostgreSQL.
+  Tutor, OpenAI, email and push; integration tests use the Firebase emulators.
 - Stay inside the folders the task names.
 - Branch feature/PEER-<n>-<name> from develop; commits start PEER-<n>.
 - Propose a short plan and wait for approval before coding; run lint

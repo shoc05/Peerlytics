@@ -8,15 +8,15 @@ info:
 
     This is the contract for every backend route the team builds. Build each route against it and
     check its body with Zod `.strict()` (the same rule as `additionalProperties: false` here).
-    If a shape has to change, change this file in its own PR first. Tables are in `docs/db-schema.md`,
+    If a shape has to change, change this file in its own PR first. The data model is in `docs/firestore-model.md`,
     and roles, tokens and auth errors are in `docs/auth-contract.md`.
 
     **Conventions**
 
     - Every path is under `/api`. Every route needs `Authorization: Bearer <Firebase ID token>`, except `GET /api/health`.
     - `x-roles` lists the custom-claim roles allowed (`requireRole(...)`). `x-access` is the extra row-level rule
-      the route checks against PostgreSQL, for example "lecturer of this course" (an `enrolments` row with
-      `course_role = 'lecturer'`). Failing either check gives `403 FORBIDDEN`. An id the caller isn't allowed to
+      the route checks in Firestore, for example "lecturer of this course" (the caller is in the course's
+      `lecturerIds`). Failing either check gives `403 FORBIDDEN`. An id the caller isn't allowed to
       know about gives `404 NOT_FOUND`, so ids can't be probed.
     - `x-owner` and `x-step` show who builds the route and in which step. `x-status: existing` means the route is
       already on `develop` and this file only documents it.
@@ -87,7 +87,7 @@ paths:
       x-status: existing
       responses:
         '200':
-          description: The server is up. `db` is `down` when PostgreSQL can't be reached; the process still answers.
+          description: The server is up. Nothing is read from Firestore.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Health' }
@@ -669,7 +669,7 @@ paths:
       tags: [Groups]
       operationId: createGroup
       summary: Create a group workspace by hand
-      description: Creates the PostgreSQL row and the Firestore `groups/{id}` document together. Members get an in-app notification.
+      description: Creates the Firestore `groups/{id}` workspace and takes its name and places in one transaction. Members get an in-app notification.
       x-roles: [lecturer]
       x-access: Lecturer of its course
       x-owner: Sonam
@@ -903,9 +903,8 @@ paths:
       operationId: grantExtension
       summary: Give one group a new deadline
       description: |
-        Only while the workspace is still open. Logs who, when and why. Today the route writes
-        `extendedDeadline` on the Firestore group and an `auditLog` document. Once PostgreSQL is in, it also inserts
-        into `group_extensions` and `audit_log` (`deadline.extended`).
+        Only while the workspace is still open. Logs who, when and why. Writes
+        `extendedDeadline` and `deadlineAt` on the group and a `deadline.extended` entry in `auditLog`, in one transaction.
       x-roles: [lecturer]
       x-access: A lecturer of this workspace
       x-owner: Kezang
@@ -1566,8 +1565,8 @@ paths:
       operationId: deleteMyData
       summary: Delete my account and personal data
       description: |
-        Follows "Data deletion" in `docs/db-schema.md`. Personal data is removed or anonymised, and history
-        (append-only tables) keeps only an id that no longer links to a person. The Firebase account is deleted
+        Personal data is removed or anonymised, and history
+        (write-once collections) keeps only an id that no longer links to a person. The Firebase account is deleted
         last. `confirm` must be the literal `DELETE`.
       x-roles: [student, lecturer]
       x-owner: Tshewang
@@ -2063,7 +2062,6 @@ components:
       required: [status]
       properties:
         status: { type: string, enum: [ok] }
-        db: { type: string, enum: [up, down] }
         version: { type: string }
     Role:
       type: string

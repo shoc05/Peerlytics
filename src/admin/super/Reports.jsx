@@ -1,14 +1,16 @@
 // Super admin: revenue by month (approved payments), active subscriptions, the pending total and a
 // CSV export of every payment.
-import React from 'react';
-import { subscribePaymentSettings, subscribePayments, subscribeSubscriptions } from '../../firebase/firestoreService';
+import React, { useState } from 'react';
+import { getAllPayments, getPaymentTotals, subscribePaymentSettings, subscribeSubscriptions } from '../../firebase/firestoreService';
 import { formatNu, toCsv } from '../../utils/billing.js';
 import { PAYMENT_CSV_COLUMNS, paymentCsvRows, reportStats } from '../adminLogic';
 import Icon from '../icons';
-import { Button, Card, Empty, ErrorNote, Kpi, Loading, Page, useLive } from '../ui';
+import { Button, Card, Empty, ErrorNote, Kpi, Loading, Page, useApi, useLive } from '../ui';
 
 // A byte order mark so Excel reads the CSV as UTF-8.
 const BOM = String.fromCharCode(0xfeff);
+
+const NO_TOTALS = { months: [{ month: '1970-01', total: 0 }], pendingCount: 0, pendingTotal: 0 };
 
 const monthLabel = (key) => {
   const [y, m] = key.split('-').map(Number);
@@ -45,16 +47,27 @@ function RevenueChart({ months }) {
 }
 
 export default function Reports() {
-  const payments = useLive((cb) => subscribePayments(cb), []);
+  const totals = useApi(() => getPaymentTotals(), []);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState(null);
   const subscriptions = useLive((cb) => subscribeSubscriptions(cb), []);
   const settings = useLive((cb) => subscribePaymentSettings(cb), []);
-  if (payments.loading || subscriptions.loading || settings.loading) return <Loading />;
-  const list = payments.data || [];
-  const error = payments.error || subscriptions.error;
-  const s = reportStats({ payments: list, subs: subscriptions.data || [], graceDays: Number(settings.data?.graceDays) || 0 });
+  if (totals.loading || subscriptions.loading || settings.loading) return <Loading />;
+  const error = totals.error || subscriptions.error || exportError;
+  const s = reportStats({ totals: totals.data || NO_TOTALS, subs: subscriptions.data || [], graceDays: Number(settings.data?.graceDays) || 0 });
 
-  const exportCsv = () => {
-    const csv = toCsv(paymentCsvRows(list), PAYMENT_CSV_COLUMNS);
+  const exportCsv = async () => {
+    setExporting(true);
+    setExportError(null);
+    let csv;
+    try {
+      csv = toCsv(paymentCsvRows(await getAllPayments()), PAYMENT_CSV_COLUMNS);
+    } catch (err) {
+      setExportError(err);
+      return;
+    } finally {
+      setExporting(false);
+    }
     const url = URL.createObjectURL(new Blob([BOM, csv], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
@@ -69,7 +82,7 @@ export default function Reports() {
     <Page
       title="Reports"
       intro="Revenue counts approved payments in the month they were approved."
-      actions={<Button variant="secondary" onClick={exportCsv} disabled={!list.length}><Icon name="download" size={18} /> Export CSV</Button>}
+      actions={<Button variant="secondary" onClick={exportCsv} disabled={exporting}><Icon name="download" size={18} /> Export CSV</Button>}
     >
       <div className="stack" style={{ gap: 18 }}>
         <ErrorNote error={error} />

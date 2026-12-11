@@ -4,7 +4,6 @@ import {
   REFERENCE_PATTERN,
   monthKey,
   normalizeDomain,
-  revenueByMonth,
   subscriptionState,
   toMillis,
 } from '../utils/billing.js';
@@ -51,18 +50,18 @@ export function subscriptionRows(subs = [], { graceDays = 0, now = Date.now(), f
 
 // ── reports ──────────────────────────────────────────────────────────────────────────────
 
-export function reportStats({ payments = [], subs = [], graceDays = 0, now = Date.now() }) {
+/** `totals` comes from getPaymentTotals (firestoreService): Firestore does the adding up. */
+export function reportStats({ totals, subs = [], graceDays = 0, now = Date.now() }) {
   const states = subs.map((s) => subscriptionState(s, { graceDays, now }).status);
-  const pending = payments.filter((p) => p.status === 'pending');
-  const months = revenueByMonth(payments, { count: 6, now });
+  const { months } = totals;
   return {
     months,
     revenueThisMonth: months[months.length - 1].total,
     thisMonth: monthKey(now),
     active: states.filter((s) => s === 'active' || s === 'ending').length,
     endingSoon: states.filter((s) => s === 'ending').length,
-    pendingCount: pending.length,
-    pendingTotal: pending.reduce((n, p) => n + (Number(p.amount) || 0), 0),
+    pendingCount: totals.pendingCount,
+    pendingTotal: totals.pendingTotal,
   };
 }
 

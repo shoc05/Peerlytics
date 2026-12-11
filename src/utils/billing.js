@@ -87,20 +87,14 @@ export function emailMatchesDomain(email, domain) {
   return Boolean(want) && emailDomain(email) === want;
 }
 
-/** Approved payment totals for the last `count` months, oldest first: [{ month, total }]. */
-export function revenueByMonth(payments, { count = 6, now = Date.now() } = {}) {
-  const months = [];
+/** The last `count` calendar months (UTC), oldest first, as [{ month, start, end }] in ms. */
+export function lastMonths({ count = 6, now = Date.now() } = {}) {
   const d = new Date(toMillis(now));
-  for (let i = count - 1; i >= 0; i -= 1) {
-    months.push(monthKey(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1)));
-  }
-  const totals = Object.fromEntries(months.map((m) => [m, 0]));
-  for (const p of payments) {
-    if (p.status !== 'approved') continue;
-    const key = monthKey(p.reviewedAt ?? p.submittedAt);
-    if (key in totals) totals[key] += Number(p.amount) || 0;
-  }
-  return months.map((month) => ({ month, total: totals[month] }));
+  const startOf = (offset) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + offset, 1);
+  return Array.from({ length: count }, (_, i) => {
+    const start = startOf(i - count + 1);
+    return { month: monthKey(start), start, end: startOf(i - count + 2) };
+  });
 }
 
 function csvCell(value) {

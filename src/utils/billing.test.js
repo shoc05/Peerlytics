@@ -5,11 +5,11 @@ import {
   emailMatchesDomain,
   isCovered,
   makeReference,
+  lastMonths,
   monthKey,
   nextPeriod,
   normalizeDomain,
   REFERENCE_PATTERN,
-  revenueByMonth,
   subscriptionState,
   toCsv,
   toMillis,
@@ -79,19 +79,12 @@ test('monthKey uses UTC', () => {
   assert.equal(monthKey(NOW), '2026-11');
 });
 
-test('revenueByMonth totals approved payments only, oldest month first', () => {
-  const payments = [
-    { status: 'approved', amount: 100, reviewedAt: Date.UTC(2026, 10, 2) },
-    { status: 'approved', amount: 50, reviewedAt: Date.UTC(2026, 9, 2) },
-    { status: 'pending', amount: 999, submittedAt: Date.UTC(2026, 10, 3) },
-    { status: 'approved', amount: 7, reviewedAt: Date.UTC(2025, 0, 1) },
-  ];
-  const r = revenueByMonth(payments, { count: 3, now: NOW });
-  assert.deepEqual(r, [
-    { month: '2026-09', total: 0 },
-    { month: '2026-10', total: 50 },
-    { month: '2026-11', total: 100 },
-  ]);
+test('lastMonths covers whole months with no gaps, across a new year', () => {
+  const months = lastMonths({ count: 3, now: Date.UTC(2027, 0, 31, 23) });
+  assert.deepEqual(months.map((m) => m.month), ['2026-11', '2026-12', '2027-01']);
+  assert.equal(months[0].end, months[1].start);
+  assert.equal(months[2].start, Date.UTC(2027, 0, 1));
+  assert.equal(months[2].end, Date.UTC(2027, 1, 1));
 });
 
 test('toCsv quotes commas and quotes and defuses spreadsheet formulas', () => {

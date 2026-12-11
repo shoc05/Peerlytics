@@ -31,7 +31,7 @@ Roles live in Firebase Auth **custom claims**. Only the backend sets them, throu
 | Claim | Type | Meaning |
 |---|---|---|
 | `role` | `"superAdmin" \| "collegeAdmin" \| "lecturer" \| "student"`, or absent | Absent means the user has not picked a role yet |
-| `collegeId` | string or `null` | The user's college. `null` for everyone until the college tables in `docs/db-schema.md` exist. Required for `collegeAdmin` once they do. Always `null` for `superAdmin`. |
+| `collegeId` | string or `null` | The user's college. A `colleges/{id}` id (`docs/firestore-model.md`). Required for `collegeAdmin`. Always `null` for `superAdmin`. |
 
 No other custom claims. Don't put names, emails or group IDs in claims: they would go stale, and they make every token larger.
 
@@ -117,7 +117,7 @@ Body: `{ "role": "superAdmin" | "collegeAdmin" | "lecturer" | "student", "colleg
 - `200` `{ "uid": "…", "role": "…", "collegeId": … }`. It sets the claim and the mirror, then revokes the target's refresh tokens so their old role stops working straight away.
 - `403 CANNOT_CHANGE_OWN_ROLE` if `:uid` is the caller.
 - `404 USER_NOT_FOUND` if `:uid` doesn't exist.
-- Once the PostgreSQL `audit_log` exists, every change there records who, whom, the old role, the new role and when.
+- Every change is recorded in the Firestore `auditLog`: who, whom, the old role, the new role and when.
 
 ## 6. Setup and migration
 
@@ -136,4 +136,4 @@ Body: `{ "role": "superAdmin" | "collegeAdmin" | "lecturer" | "student", "colleg
 
 - Allowed email domains per college and the domain check at sign-up: K7 (step 3.6).
 - Rules that read `request.auth.token.role` directly: K3 (step 1.8).
-- Course-level permissions (which lecturer teaches which course): they will come from PostgreSQL enrolments, not from claims.
+- Course-level permissions (which lecturer teaches which course): they come from the course's `lecturerIds` in Firestore, not from claims.

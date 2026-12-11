@@ -43,8 +43,6 @@ export default defineConfig({
         PORT: '5055',
         CORS_ORIGIN: 'http://127.0.0.1:3100',
         RUN_JOBS: 'false',
-        // classes.spec.js needs a migrated, disposable PostgreSQL database; without it, it is skipped.
-        DATABASE_URL: process.env.VISUAL_DATABASE_URL || '',
         FLAG_AI_PROVIDER: 'legacy',
         PANGRAM_API_KEY: '',
         OPENAI_API_KEY: '',

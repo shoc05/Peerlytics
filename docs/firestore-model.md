@@ -1,6 +1,6 @@
 # Firestore data model
 
-Firestore is the only database of Peerlytics. PostgreSQL was removed on purpose, so there is no database server to run. Until that work is finished, the old schema is still in `docs/db-schema.md`.
+Firestore is the only database of Peerlytics. PostgreSQL was removed on purpose, so there is no database server to run.
 
 **Status** below means:
 

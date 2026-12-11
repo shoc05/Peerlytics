@@ -125,18 +125,6 @@ set_from_file() { # NAME file
 set_from_file VPS_SSH_KEY secrets/peerlytics_deploy
 set_from_file FIREBASE_SERVICE_ACCOUNT secrets/firebase-service-account.json
 
-# c) database password: generated once, never printed
-mkdir -p secrets
-if ! gh secret list --json name -q '.[].name' | grep -qx POSTGRES_PASSWORD; then
-  PW=$(openssl rand -hex 24)
-  gh secret set POSTGRES_PASSWORD --body "$PW"
-  gh secret set DATABASE_URL --body "postgres://peerlytics:${PW}@postgres:5432/peerlytics"
-  (umask 077; printf '%s\n' "$PW" > secrets/postgres_password.txt)
-  echo "Generated POSTGRES_PASSWORD and DATABASE_URL (copy of the password: secrets/postgres_password.txt, for the server's .env)"
-else
-  echo "POSTGRES_PASSWORD already set; left alone"
-fi
-
 # ---- 7. show the result -----------------------------------------------------
 echo; echo "== main protection =="
 gh api "repos/$REPO/branches/main/protection" \

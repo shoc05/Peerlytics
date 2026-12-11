@@ -42,20 +42,14 @@ test('subscriptions: state per row and filters', () => {
 });
 
 test('reports: revenue, active subscriptions and the pending total', () => {
-  const payments = [
-    pay('1', 'approved', NOW, { amount: 500, reviewedAt: NOW }),
-    pay('2', 'pending', NOW, { amount: 250 }),
-    pay('3', 'pending', NOW, { amount: 50 }),
-    pay('4', 'rejected', NOW, { amount: 999 }),
-  ];
+  const totals = { months: [{ month: '2026-10', total: 0 }, { month: '2026-11', total: 500 }], pendingCount: 2, pendingTotal: 300 };
   const subs = [{ status: 'active', endsAt: NOW + 3 * DAY_MS }, { status: 'active', endsAt: NOW + 90 * DAY_MS }, { status: 'revoked', endsAt: NOW + DAY_MS }];
-  const s = reportStats({ payments, subs, now: NOW });
+  const s = reportStats({ totals, subs, now: NOW });
   assert.equal(s.revenueThisMonth, 500);
   assert.equal(s.active, 2);
   assert.equal(s.endingSoon, 1);
   assert.equal(s.pendingCount, 2);
   assert.equal(s.pendingTotal, 300);
-  assert.equal(s.months.length, 6);
 });
 
 test('CSV rows carry the plan name and the review', () => {

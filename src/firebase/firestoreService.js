@@ -12,12 +12,16 @@ import {
   orderBy,
   limit,
   onSnapshot,
+  getAggregateFromServer,
+  count,
+  sum,
   serverTimestamp,
   increment,
   arrayUnion,
   Timestamp,
 } from 'firebase/firestore';
 import { getFirestoreDb } from './config';
+import { lastMonths } from '../utils/billing.js';
 import { logger } from '../utils/logger';
 
 function db() {
@@ -1192,6 +1196,36 @@ export const subscribeSubscription = (collegeId, callback) =>
 /** Every payment (super admin), newest first. */
 export const subscribePayments = (callback) =>
   listen(query(collection(db(), 'payments'), orderBy('submittedAt', 'desc'), limit(1000)), callback, 'subscribePayments');
+
+/** Only the payments waiting for a check, for the badge in the menu. */
+export const subscribePendingPayments = (callback) =>
+  listen(query(collection(db(), 'payments'), where('status', '==', 'pending')), callback, 'subscribePendingPayments');
+
+/**
+ * Money totals added up by Firestore, so no payment is downloaded: approved payments for each of
+ * the last `months` months, and what is waiting. Needs the payments indexes.
+ */
+export async function getPaymentTotals({ months = 6, now = Date.now() } = {}) {
+  const withStatus = (status, ...more) => query(collection(db(), 'payments'), where('status', '==', status), ...more);
+  const [pending, ...approved] = await Promise.all([
+    getAggregateFromServer(withStatus('pending'), { count: count(), total: sum('amount') }),
+    ...lastMonths({ count: months, now }).map(async ({ month, start, end }) => {
+      const inMonth = withStatus(
+        'approved',
+        where('reviewedAt', '>=', Timestamp.fromMillis(start)),
+        where('reviewedAt', '<', Timestamp.fromMillis(end))
+      );
+      return { month, total: (await getAggregateFromServer(inMonth, { total: sum('amount') })).data().total };
+    }),
+  ]);
+  return { months: approved, pendingCount: pending.data().count, pendingTotal: pending.data().total };
+}
+
+/** Every payment, newest first, read once for the CSV export. */
+export async function getAllPayments() {
+  const snap = await getDocs(query(collection(db(), 'payments'), orderBy('submittedAt', 'desc')));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
 
 /** One college's payments (college admin); sorted by the caller. */
 export const subscribeCollegePayments = (collegeId, callback) =>

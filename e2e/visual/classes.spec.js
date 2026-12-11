@@ -1,5 +1,5 @@
-// Classes and modules end to end, on the Firebase emulators and a disposable PostgreSQL database:
-//   VISUAL_DATABASE_URL=postgres://.../throwaway npm run test:visual
+// Classes and modules end to end, on the Firebase emulators:
+//   npm run test:visual
 // A lecturer makes a class and a module; a student signs up from the invite link, verifies
 // their email, joins, starts a group and opens its workspace.
 import { test, expect } from '@playwright/test';
@@ -7,8 +7,6 @@ import { test, expect } from '@playwright/test';
 const PASSWORD = 'visual-check-only';
 const OUT = `visual-shots/${process.env.SHOT_DIR || 'latest'}`;
 const shot = (page, name) => page.screenshot({ path: `${OUT}/classes-${name}.png`, fullPage: true, animations: 'disabled' });
-
-test.skip(!process.env.VISUAL_DATABASE_URL, 'Set VISUAL_DATABASE_URL to a migrated, disposable database.');
 
 test('a class from invite link to open workspace', async ({ page: lecturer, browser, request }) => {
   await lecturer.setViewportSize({ width: 1400, height: 900 });

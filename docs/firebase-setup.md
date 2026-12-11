@@ -139,13 +139,23 @@ firebase hosting:disable
 
 This stops serving the site at `<project-id>.web.app` and `<project-id>.firebaseapp.com`. Nothing else changes: Auth, Firestore, Storage and Remote Config keep working, and the website can be served from elsewhere (GitHub Pages, the deploy server). Deploy again with `firebase deploy --only hosting` to bring it back.
 
-## 9. Local emulators
+## 9. Cost
+
+- **Free Spark plan.** Firestore includes 50,000 reads, 20,000 writes and 20,000 deletes a day, and 1 GiB of storage. When a daily limit is reached, Firestore refuses requests until the next day. Check the current numbers on the Firebase pricing page.
+- **File storage needs Blaze.** Payment screenshots and the payment QR image use Cloud Storage, which new projects only get on the pay-as-you-go Blaze plan. Blaze keeps the free daily amounts and charges for what is above them.
+- **Move to Blaze before real colleges use it.** A daily limit reached on a deadline day would stop students from saving.
+- **Set a budget alert first:** Google Cloud console → Billing → Budgets & alerts. An alert only sends an email; it does not stop the spending.
+- **What uses the most reads:** open live screens, such as the files and activity of a workspace. The deadline job reads only the groups that are due, at least one read a minute (about 1,440 a day).
+- **Not part of Firebase's free plan:** the API, the live-editing server and LanguageTool need somewhere to run. Firebase Hosting only serves the website.
+
+## 10. Local emulators
 
 For tests and screenshots without a real project:
 
 ```bash
 npm run test:rules      # Firestore and Storage rules
 npm run test:billing    # billing and college admin store
+npm run test:stores     # classes, modules, colleges and licences
 npm run test:visual     # screenshots (SHOT_DIR=..., SHOT_ADMIN=true for the admin screens)
 ```
 

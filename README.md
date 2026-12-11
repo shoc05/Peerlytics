@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/shoc05/Peerlytics/actions/workflows/ci.yml/badge.svg)](https://github.com/shoc05/Peerlytics/actions/workflows/ci.yml)
 
-Academic collaboration platform with Firebase auth, Firestore and PostgreSQL data, a TipTap workspace, and AI + plagiarism checks. Released as `v1.0.0`; see [Deployment](#deployment) for how it is hosted and what that limits.
+Academic collaboration platform with Firebase auth, Firestore as the only database, a TipTap workspace, and AI + plagiarism checks. Released as `v1.0.0`; see [Deployment](#deployment) for how it is hosted and what that limits.
 
 ## Features
 
@@ -17,7 +17,7 @@ Academic collaboration platform with Firebase auth, Firestore and PostgreSQL dat
 
 ## Setup
 
-You need Node.js 22, Git and [Docker Desktop](https://www.docker.com/products/docker-desktop/). All commands run from the repo root unless a step says otherwise.
+You need Node.js 22 and Git, plus Java 21 for the Firebase emulator tests. There is no database server to run: Firestore is the only database. All commands run from the repo root unless a step says otherwise.
 
 ### 1. Install dependencies
 
@@ -29,17 +29,6 @@ cd backend
 npm install
 cd ..
 ```
-docker run -d --name peerlytics-web --network peerlytics_default -p 127.0.0.1:3000:3000 -e API_PROXY_TARGET=http://backend:5000 -e CHOKIDAR_USEPOLLING=true -v "C:\Users\sanga\Peerlytics:/app" -v peerlytics_web_modules:/app/node_modules -w /app node:22-alpine sh -c "npm ci --ignore-scripts && npm run dev -- --host 0.0.0.0"
-
-
-docker :
-docker compose up -d
-docker restart peerlytics-web
-or 
-
-docker compose up -d
-docker start peerlytics-web
-
 
 The live-editing server in `collab/` is a third package and is only needed with the `yjs_enabled` flag on; see `collab/README.md`.
 
@@ -80,48 +69,10 @@ Then fill in:
 | `FLAG_AI_PROVIDER`, `PANGRAM_API_KEY`, `OPENAI_API_KEY`, `LANGUAGETOOL_URL` | Pangram, OpenAI and LanguageTool (`docs/analysis.md`) |
 | `HF_API_KEY`, `VWT_API_KEY` | Hugging Face and Virtual Writing Tutor keys, the backup services. Without them, analysis shows "unavailable" and submissions still work |
 | `SMTP_USER`, `SMTP_PASS` | Optional, for reminder emails. With Gmail, `SMTP_PASS` is an **App Password**, not your normal password |
-| `POSTGRES_PASSWORD`, `DATABASE_URL`, `TEST_DATABASE_URL` | See step 4 |
 
 Leave the other values as they are in `.env.example`. Each one has a comment that explains it.
 
-### 4. PostgreSQL
-
-Courses, assignments, the server deadline lock and grades use PostgreSQL (`docs/db-schema.md`). Without `DATABASE_URL`, the API still starts, but those features are off.
-
-1. Make a password with letters and digits only:
-
-   ```bash
-   node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
-   ```
-
-2. Put it in `.env` in three places (replace `YOURPASS`):
-
-   ```env
-   POSTGRES_PASSWORD=YOURPASS
-   DATABASE_URL=postgres://peerlytics:YOURPASS@127.0.0.1:5433/peerlytics
-   TEST_DATABASE_URL=postgres://peerlytics:YOURPASS@127.0.0.1:5433/postgres
-   ```
-
-3. Open Docker Desktop and wait for **Engine running**. Then start the database and check that it says `healthy`:
-
-   ```bash
-   docker compose up -d postgres
-   docker compose ps
-   ```
-
-4. Create the tables:
-
-   ```bash
-   cd backend
-   npm run migrate:up
-   cd ..
-   ```
-
-**Looking inside the database.** Run `docker compose exec postgres psql -U peerlytics -d peerlytics`. Then `\dt` lists the tables, `\d workspaces` shows a table's columns, `SELECT * FROM workspaces;` shows its rows, and `\q` quits. A GUI such as pgAdmin, DBeaver or the VS Code PostgreSQL extension also works: host `127.0.0.1`, port **5433**, database and user `peerlytics`, password `YOURPASS`.
-
-**Stopping and starting.** `docker compose stop postgres` stops it and keeps the data. `docker compose up -d postgres` starts it again. Don't run `docker compose down -v`: `-v` deletes the database.
-
-### 5. Run locally
+### 4. Run locally
 
 **Terminal 1 — frontend:**
 
@@ -135,13 +86,13 @@ npm run dev
 npm run dev:server
 ```
 
-Check the API's start-up lines. With everything set up, there is no "is not set" warning, and it prints `Server deadline lock ON (… PostgreSQL deadlines for course workspaces)`. http://localhost:5000/api/health should show the database as up.
+Check the API's start-up lines. With everything set up, there is no "is not set" warning, and it prints `Server deadline lock ON`. http://localhost:5000/api/health should answer `"ok": true`.
 
 - Sign up: http://localhost:3000/signup
 - Sign in: http://localhost:3000/login
 - App: http://localhost:3000/dashboard
 
-### 6. Lint and tests
+### 5. Lint and tests
 
 ```bash
 npm run lint
@@ -149,11 +100,18 @@ npm test
 cd backend
 npm run lint
 npm test
-npm run test:db
 cd ..
 ```
 
-`npm run test:db` needs the database from step 4. Each run creates its own throwaway database and drops it afterwards, so your data is never touched.
+The tests below start the Firebase emulators on your computer, so the live project is never touched:
+
+```bash
+npm run test:rules       # who may read and write what
+npm run test:stores      # classes, modules, colleges
+npm run test:billing
+npm run test:auth
+npm run test:deadlines
+```
 
 ### After every `git pull`
 
@@ -161,7 +119,6 @@ cd ..
 npm install
 cd backend
 npm install
-npm run migrate:up
 cd ..
 ```
 
@@ -219,7 +176,7 @@ After that, a superAdmin changes other users' roles through `POST /api/admin/use
 
 ## College licensing
 
-Licensing is not finished. What exists is the `licences` table in PostgreSQL (plan, seats, monthly AI budget, start and end dates) and the `licensing_enabled` flag, which is off by default. There is no admin screen for licences and there are no payments, so a licence can only be set by hand in the database.
+Licensing is not finished. What exists is the licence history under `colleges/{id}/licences` in Firestore (plan, seats, monthly AI budget, start and end dates), set through `/api/admin/colleges`, and the `licensing_enabled` flag, which is off by default. Paid plans, payments and lecturer seats are separate: `backend/src/billing/`.
 
 ## Deployment
 
