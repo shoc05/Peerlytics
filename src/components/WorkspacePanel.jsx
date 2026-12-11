@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useRef, useEffect, lazy, Suspense } from 'react';
 import {
   APA_STYLE,
   createVersionEntry,
@@ -53,6 +53,9 @@ import { useFlag } from '../flags/FlagsProvider';
 import { liveCollab, useCollab } from '../collab/useCollab';
 import { useDocumentTabs } from '../collab/useDocumentTabs';
 import { useTrackingQueue } from '../collab/useTrackingQueue';
+
+// Loaded only when the blocknote_enabled flag is on (BlockNote and Mantine are large).
+const BlockNoteWorkspaceEditor = lazy(() => import('./BlockNoteWorkspaceEditor'));
 
 const PASTE_MSG = 'Large content pasted in short time';
 
@@ -174,7 +177,6 @@ function VersionHistoryPanel({ versions, darkMode, selectedId, onSelect }) {
 }
 
 export default function WorkspacePanel({
-  canShare = true,
   darkMode,
   currentUser,
   groupId,
@@ -221,6 +223,10 @@ export default function WorkspacePanel({
   const autoSubmitDismissedRef = useRef(false); // user chose "Keep working" at the 30-min prompt
   const sessionStartRef = useRef(null);
   const remoteUpdateRef = useRef(false);
+  // True once this user changed the open document. Until then there is nothing to save, and the
+  // editor may still be empty because the text is loading: saving it would wipe the document.
+  const docChangedRef = useRef(false);
+  const bodyFileIdRef = useRef(null); // the file whose text is on screen or loading
   const isTypingRef = useRef(false);
   const typingTimerRef = useRef(null);
   // Timestamp of the last keystroke — used so time only accrues during ACTIVE writing.
@@ -266,6 +272,10 @@ export default function WorkspacePanel({
   const collab = liveCollab(collabState);
   // Document tabs (step 2.3): the data and actions for the tabs panel (N5).
   const documentTabs = useDocumentTabs(collab, { enabled: useFlag('doc_tabs_enabled') });
+  // BlockNote (docs/blocknote.md): only for a live document this student can edit. Read-only
+  // and submitted views, and every document without live editing, stay on WorkspaceEditor.
+  const blockNoteEnabled = useFlag('blocknote_enabled');
+  const DocEditor = blockNoteEnabled && collab && !(editingLocked || openFile?.submitted) ? BlockNoteWorkspaceEditor : WorkspaceEditor;
   // Inline feedback (step 4.6): lecturer comments on a submitted document; the group reads them.
   const [inlineFeedback, setInlineFeedback] = useState([]);
   useEffect(() => {
@@ -319,11 +329,11 @@ export default function WorkspacePanel({
     code: { label: 'Code', titleBg: '#202124', titleColor: '#e8eaed', barBg: '#303134', accent: '#8ab4f8', canvasBg: '#1e1e1e', statusBg: '#202124', statusColor: '#9aa0a6' },
   };
 
-  // Sync initialFile prop → openFile state when it changes
+  // A file opened from the Files page arrives as initialFile: show it with its saved text.
   useEffect(() => {
-    if (initialFile && initialFile.id !== openFile?.id) {
-      setOpenFile(initialFile);
-    }
+    if (!initialFile) return;
+    if (initialFile.id !== openFile?.id) setOpenFile(initialFile);
+    loadFileBody(initialFile);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialFile?.id]);
 
@@ -588,6 +598,7 @@ export default function WorkspacePanel({
 
   const saveOpenFileNow = useCallback(async () => {
     if (!openFile || readOnly || !groupId) return;
+    if (openFile.type === 'document' && !docChangedRef.current) return;
     const html = openFile.type === 'document' ? (editorRef.current?.getHTML?.() ?? editorHtml) : '';
     const text = openFile.type === 'document' ? (editorRef.current?.getText?.() ?? editorContent) : editorContent;
     await persistFile(
@@ -654,23 +665,10 @@ export default function WorkspacePanel({
     [userName, pushActivity, openFile, saveVersion, groupId, currentUser?.uid, tracking]
   );
 
-  const openFileHandler = (file) => {
-    // Allow the lecturer to open student-authored OR submitted files (mirrors the `files`
-    // filter above) so a submission they can see in the list is also openable.
-    const isOpenable =
-      isStudentWorkspaceFile(file, userName) || submittedFileIds.has(file.id) || file.submitted;
-    if (readOnly && !isOpenable) {
-      pushToast?.('You can only view student-submitted files');
-      return;
-    }
-    setOpenFile(file);
-    setIsMinimized(false);
-    setIsMaximized(false);
-    setPasteAlert(false);
-    setShowVersionHistory(false);
-    setSelectedVersionId(null);
-    setApaEnabled(false);
-    changeRef.current = { at: Date.now(), len: 0 };
+  // Put a file's saved text on screen. Returns the text stored on the file itself.
+  const loadFileBody = (file) => {
+    docChangedRef.current = false;
+    bodyFileIdRef.current = file.id;
     const initial = file.content ?? getDefaultFileContent(file.type);
     const initialHtml =
       file.contentHtml ||
@@ -692,6 +690,8 @@ export default function WorkspacePanel({
       if (submittedSnap.html) { setEditorHtml(submittedSnap.html); editorRef.current?.setContent?.(submittedSnap.html); }
     } else if (file.type === 'document') {
       getDocumentContent(file.id).then((doc) => {
+        // Another file was opened meanwhile, or the user already started writing.
+        if (bodyFileIdRef.current !== file.id || docChangedRef.current) return;
         if (doc?.text) {
           setEditorContent(doc.text);
           contentBeforeEditRef.current = doc.text;
@@ -702,6 +702,27 @@ export default function WorkspacePanel({
         }
       }).catch(() => {});
     }
+    return initial;
+  };
+
+  const openFileHandler = (file) => {
+    // Allow the lecturer to open student-authored OR submitted files (mirrors the `files`
+    // filter above) so a submission they can see in the list is also openable.
+    const isOpenable =
+      isStudentWorkspaceFile(file, userName) || submittedFileIds.has(file.id) || file.submitted;
+    if (readOnly && !isOpenable) {
+      pushToast?.('You can only view student-submitted files');
+      return;
+    }
+    setOpenFile(file);
+    setIsMinimized(false);
+    setIsMaximized(false);
+    setPasteAlert(false);
+    setShowVersionHistory(false);
+    setSelectedVersionId(null);
+    setApaEnabled(false);
+    changeRef.current = { at: Date.now(), len: 0 };
+    const initial = loadFileBody(file);
     pushActivity?.(userName, readOnly ? `viewed ${file.name}` : `opened ${file.name}`);
     if (!readOnly) {
       saveVersion(file.id, 'Opened file', { changeType: 'open', content: initial, previousContent: '' });
@@ -718,6 +739,7 @@ export default function WorkspacePanel({
     setEditorContent(text);
     // Another member's live edit: their own client records and saves it.
     if (remote) return;
+    docChangedRef.current = true;
     if (openFile?.id) {
       setLastEditedMeta((m) => ({ ...m, [openFile.id]: { user: userName, timestamp: Date.now() } }));
     }
@@ -1018,6 +1040,7 @@ export default function WorkspacePanel({
 
   const onBlurSave = () => {
     if (!openFile || readOnly) return;
+    if (openFile.type === 'document' && !docChangedRef.current) return;
     const prev = contentBeforeEditRef.current;
     if (editorContent !== prev) {
       saveVersion(openFile.id, `Saved (${editorContent.length} characters)`, {
@@ -1598,8 +1621,8 @@ export default function WorkspacePanel({
                   {presenceUsers.length === 0 && (
                     <span style={{ fontSize: 10, color: '#9aa0a6' }}>only you</span>
                   )}
-                  {/* Google-Docs-style Share / add member. A course workspace's people come from the course. */}
-                  {canShare && <button
+                  {/* Google-Docs-style Share / add member */}
+                  <button
                     type="button"
                     onClick={() => { setShareEmail(''); setShareRole('member'); setShowShareModal(true); }}
                     title="Add people to this workspace"
@@ -1615,7 +1638,7 @@ export default function WorkspacePanel({
                       <circle cx="9" cy="7" r="4" /><path d="M19 8v6M22 11h-6" />
                     </svg>
                     Share
-                  </button>}
+                  </button>
                 </div>
               )}
               <span style={{ marginLeft: 'auto', fontSize: 11, color: '#888' }}>
@@ -1662,8 +1685,10 @@ export default function WorkspacePanel({
               }}
             >
               {isDoc ? (
-                <WorkspaceEditor
-                  key={collab ? `live-${openFile.id}-${documentTabs.activeField}` : 'classic'}
+                <Suspense fallback={null}>
+                <DocEditor
+                  key={collab ? `${DocEditor === WorkspaceEditor ? 'live' : 'bn'}-${openFile.id}-${documentTabs.activeField}` : 'classic'}
+                  darkMode={darkMode}
                   collab={collab}
                   tabField={documentTabs.activeField}
                   tabsEnabled={documentTabs.enabled}
@@ -1716,6 +1741,7 @@ export default function WorkspacePanel({
                     triggerPaste(null, text, changeType, pastedText);
                   }}
                 />
+                </Suspense>
               ) : openFile.type === 'spreadsheet' ? (
                 <SheetsEditor
                   fileId={openFile.id}

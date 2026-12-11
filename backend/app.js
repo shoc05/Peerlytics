@@ -5,16 +5,8 @@ import cors from 'cors';
 import helmet from 'helmet';
 import checkRouter from './routes/check.js';
 import analyzeRouter from './routes/analyze.js';
-import { createAssignmentRouter } from './routes/assignments.js';
-import { createCourseContext } from './routes/courseContext.js';
-import { createCourseRouter } from './routes/courses.js';
 import { createHealthRouter } from './routes/health.js';
-import { createSubmissionRouter } from './routes/submissions.js';
 import { analyzeBody, checkBody, validateBody } from './routes/schemas.js';
-import { createAnalysisService } from './services/analysis/analysisService.js';
-import { createLegacyProvider } from './services/analysis/legacyProvider.js';
-import { createOpenAIProvider } from './services/analysis/openaiProvider.js';
-import { createWorkspaceStore } from './services/submissions/workspaceStore.js';
 import { createAdminRouter } from './src/admin/routes.js';
 import { createBillingRouter } from './src/billing/routes.js';
 import { sendError } from './src/auth/errors.js';
@@ -22,6 +14,8 @@ import { getAdmin } from './src/auth/firebaseAdmin.js';
 import { createRequireAuth, requireRole } from './src/auth/middleware.js';
 import { ROLES } from './src/auth/roles.js';
 import { createAuthRouter } from './src/auth/routes.js';
+import { createCourseRouter } from './src/courses/routes.js';
+import { createCourseStore } from './src/courses/store.js';
 import { createExtensionRouter } from './src/jobs/deadlines/extensions.js';
 import { createMetrics } from './src/metrics/index.js';
 
@@ -46,16 +40,12 @@ function rateLimit({ windowMs = 60_000, max = 20 } = {}) {
  * @param {{ config: ReturnType<import('./config/index.js').loadConfig>,
  *           db: ReturnType<import('./db/pool.js').createDb>,
  *           metrics?: ReturnType<typeof createMetrics>,
- *           getClients?: typeof getAdmin,
- *           courseDeps?: object, submissionDeps?: object, billingDeps?: object }} deps
- *   courseDeps: overrides for createCourseContext; submissionDeps: { analysis, store, ... } for
- *   createSubmissionRouter; billingDeps: overrides for createBillingRouter. Tests pass fakes for
- *   Firebase, Firestore and the AI providers.
+ *           getClients?: typeof getAdmin }} deps
  */
-export function createApp({ config, db, metrics = createMetrics(), getClients = getAdmin, courseDeps = {}, submissionDeps = {}, billingDeps = {} }) {
+export function createApp({ config, db, metrics = createMetrics(), getClients = getAdmin }) {
   const app = express();
 
-  app.set('trust proxy', config.trustProxyHops); // correct req.ip behind proxies (for rate limiting)
+  app.set('trust proxy', 1); // correct req.ip behind Render/hosting proxies (for rate limiting)
   // Prometheus: count and time every request; GET /metrics for the cluster (step 5.3).
   app.use(metrics.middleware);
   app.use(metrics.router());
@@ -79,23 +69,11 @@ export function createApp({ config, db, metrics = createMetrics(), getClients = 
   app.post('/api/analyze', validateBody(analyzeBody));
   app.use('/api/analyze', analyzeRouter);
   app.use('/api', createAuthRouter({ getClients }));
-  app.use('/api', createExtensionRouter({ getClients }));
+  const courseStore = db?.pool ? createCourseStore(db.pool) : null;
+  app.use('/api', createExtensionRouter({ getClients, recordExtension: courseStore?.recordExtension }));
+  app.use('/api', createCourseRouter({ db, getClients, store: courseStore ?? undefined }));
   app.use('/api', createAdminRouter({ db, getClients }));
-  app.use('/api', createBillingRouter({ db, getClients, ...billingDeps }));
-  const courses = createCourseContext({ db, getClients, ...courseDeps });
-  app.use('/api', createCourseRouter(courses));
-  app.use('/api', createAssignmentRouter(courses));
-  app.use(
-    '/api',
-    createSubmissionRouter(courses, {
-      analysis:
-        submissionDeps.analysis ??
-        createAnalysisService({ openai: createOpenAIProvider(config.openai), legacy: createLegacyProvider() }),
-      store: submissionDeps.store ?? createWorkspaceStore(courseDeps.getClients ?? getClients),
-      submitLimit: submissionDeps.submitLimit,
-      eventLimit: submissionDeps.eventLimit,
-    })
-  );
+  app.use('/api', createBillingRouter({ getClients }));
 
   app.use((err, _req, res, _next) => {
     // Malformed JSON from express.json() is a bad body, not a server error.

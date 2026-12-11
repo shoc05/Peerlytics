@@ -42,6 +42,15 @@ test('POST bodies are JSON and keep the token', async () => {
   assert.deepEqual(JSON.parse(calls[0].init.body), { role: 'lecturer' });
 });
 
+test('linkCollege posts to /api/auth/college with the token', async () => {
+  const { fetchImpl, calls } = stubFetch({ body: { collegeId: 'c1', collegeName: 'CST' } });
+  const api = createApi(createApiClient({ fetchImpl, getUser: () => user('tok') }));
+  assert.deepEqual(await api.linkCollege(), { collegeId: 'c1', collegeName: 'CST' });
+  assert.equal(calls[0].url, '/api/auth/college');
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer tok');
+});
+
 test('the admin calls use the right paths, methods and bodies', async () => {
   const { fetchImpl, calls } = stubFetch({ body: {} });
   const api = createApi(createApiClient({ fetchImpl, getUser: () => user('tok') }));
@@ -163,4 +172,55 @@ test('grantExtension encodes the group id in the path', async () => {
   const api = createApi(createApiClient({ fetchImpl, getUser: () => user() }));
   await api.grantExtension('g/1', { deadline: '2026-10-20T00:00:00Z', reason: 'ill' });
   assert.equal(calls[0].url, '/api/groups/g%2F1/extension');
+});
+
+test('the billing and college calls use the right paths, methods and bodies', async () => {
+  const { fetchImpl, calls } = stubFetch({ body: {} });
+  const api = createApi(createApiClient({ fetchImpl, getUser: () => user('tok') }));
+  await api.setUserRole('u1', 'collegeAdmin', { collegeId: 'cst', reason: 'Head of IT' });
+  await api.approvePayment('p/1');
+  await api.rejectPayment('p1', 'Not in statement');
+  await api.grantSubscription({ collegeId: 'cst', planId: 'p', days: 14, reason: 'Pilot' });
+  await api.extendSubscription('cst');
+  await api.revokeSubscription('cst', 'Refund');
+  await api.createPlan({ name: 'X' });
+  await api.updatePlan('p1', { name: 'X' });
+  await api.savePaymentSettings({ bank: 'BoB' });
+  await api.addCollege({ name: 'CST', emailDomain: 'cst.edu.bt' });
+  await api.appointCollegeAdmin('cst', { email: 'a@cst.edu.bt', reason: 'Head' });
+  await api.setUserSuspended('u1', { suspended: true, reason: 'Left' });
+  await api.getCollegeOverview();
+  await api.getCollegeLecturers();
+  await api.inviteLecturer('n@cst.edu.bt');
+  await api.assignSeat('le1');
+  await api.removeSeat('le1');
+  await api.getCollegeCourses();
+  await api.getCollegeUsage('2026-11');
+  await api.submitPayment({ planId: 'p' });
+  assert.deepEqual(calls.map((c) => [c.init.method ?? 'GET', c.url]), [
+    ['POST', '/api/admin/users/u1/role'],
+    ['POST', '/api/billing/payments/p%2F1/approve'],
+    ['POST', '/api/billing/payments/p1/reject'],
+    ['POST', '/api/billing/subscriptions/grant'],
+    ['POST', '/api/billing/subscriptions/cst/extend'],
+    ['POST', '/api/billing/subscriptions/cst/revoke'],
+    ['POST', '/api/billing/plans'],
+    ['PUT', '/api/billing/plans/p1'],
+    ['PUT', '/api/billing/settings'],
+    ['POST', '/api/billing/colleges'],
+    ['POST', '/api/billing/colleges/cst/admins'],
+    ['POST', '/api/billing/users/u1/suspension'],
+    ['GET', '/api/college/overview'],
+    ['GET', '/api/college/lecturers'],
+    ['POST', '/api/college/invites'],
+    ['PUT', '/api/college/seats/le1'],
+    ['DELETE', '/api/college/seats/le1'],
+    ['GET', '/api/college/courses'],
+    ['GET', '/api/college/usage?month=2026-11'],
+    ['POST', '/api/college/payments'],
+  ]);
+  assert.deepEqual(JSON.parse(calls[0].init.body), { role: 'collegeAdmin', collegeId: 'cst', reason: 'Head of IT' });
+  assert.deepEqual(JSON.parse(calls[2].init.body), { reason: 'Not in statement' });
+  assert.deepEqual(JSON.parse(calls[4].init.body), {});
+  for (const call of calls) assert.equal(call.init.headers.Authorization, 'Bearer tok');
 });

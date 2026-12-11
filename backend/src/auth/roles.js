@@ -12,6 +12,8 @@ export const adminSetRoleBody = z
   .object({
     role: z.enum(ROLES),
     collegeId: z.string().trim().min(1).max(128).nullable().optional(),
+    // Why the role changed, for the audit log. The admin screens always send one.
+    reason: z.string().trim().max(500).optional(),
   })
   .strict()
   .refine((b) => b.role !== 'superAdmin' || b.collegeId == null, {
@@ -19,11 +21,7 @@ export const adminSetRoleBody = z
     path: ['collegeId'],
   })
   .refine((b) => b.role !== 'collegeAdmin' || b.collegeId != null, {
-    message: 'Choose the college this admin looks after.',
-    path: ['collegeId'],
-  })
-  .refine((b) => b.role === 'superAdmin' || b.collegeId == null || /^[0-9a-f-]{36}$/i.test(b.collegeId), {
-    message: 'Choose a college from the list.',
+    message: 'A collegeAdmin needs a college.',
     path: ['collegeId'],
   });
 
@@ -43,12 +41,12 @@ export function mapLegacyRole(value) {
 }
 
 /**
- * Set the custom claim and the users/{uid}.role mirror. The claim is the source of truth;
- * the mirror only keeps today's firestore.rules working until step 1.8.
+ * Set the custom claim and the users/{uid} role and collegeId mirror. The claim is the source
+ * of truth; the mirror keeps firestore.rules working for accounts without claims and lets the
+ * college admin routes find a college's lecturers.
  */
 export async function applyRole({ auth, db, uid, role, collegeId = null, revoke = false }) {
   await auth.setCustomUserClaims(uid, { role, collegeId });
-  // collegeId is mirrored for display only (the admin's Users tab); the backend reads the claim.
   await db.collection('users').doc(uid).set({ role, collegeId }, { merge: true });
   // Revoking makes verifyIdToken(token, true) reject the old token, so the old role stops
   // working straight away instead of when the token expires.

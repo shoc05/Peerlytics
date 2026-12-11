@@ -15,7 +15,9 @@ export default defineConfig({
     port: 3000,
     open: true,
     proxy: {
-      '/api': { target: 'http://localhost:5000', changeOrigin: true },
+      // Where the dev server sends /api. In Docker, localhost is the website container itself,
+      // so the container sets API_PROXY_TARGET=http://backend:5000 (the compose service).
+      '/api': { target: process.env.API_PROXY_TARGET || 'http://localhost:5000', changeOrigin: true },
     },
   },
 });

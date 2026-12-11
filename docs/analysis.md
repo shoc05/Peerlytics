@@ -1,0 +1,36 @@
+# How submissions are analysed
+
+`POST /api/check` and the deadline job call `runAnalysis` (`backend/services/analysisProviders.js`). The `ai_provider` flag chooses the services:
+
+| What | `openai` | `legacy` (default) |
+|---|---|---|
+| AI likelihood | Pangram (`pangramService.js`) | Hugging Face (`huggingFaceService.js`) |
+| Writing quality and feedback | OpenAI (`openaiWritingService.js`) | not available |
+| Grammar | LanguageTool on our own server (`languageToolService.js`) | Virtual Writing Tutor (`vwtService.js`) |
+
+## Rules
+
+- **A submission never fails because a service failed.** Each service returns `{ available: false, reason }` instead of throwing, and the report says that part was not checked. The reason (`no-key`, `bad-key`, `no-credit`, `rate-limited`, `timeout`, `too-short`, `bad-response`, `error`) is in `report.metrics.providers`.
+- **A chat model never stands in for the AI detector.** If Pangram is down, AI likelihood is "not available".
+- **AI detection is a signal, not proof**, and the report says so.
+- Only the document text is sent: no name, email, account or file name. Pangram's public link is always off and OpenAI is asked not to store the answer. Errors are logged without the text or the key.
+- Answers from outside are checked with JSON Schema (Ajv) before use.
+
+## Details
+
+- **Pangram** needs at least 50 words. Passages it calls "AI-Generated" with medium or high confidence are highlighted, sentence by sentence. "AI-Assisted" text is shown as a separate percentage and is not highlighted or added to the AI score.
+- **OpenAI** scores clarity, structure and content from 0 to 10; writing quality is their average. It is told that many students write English as a second language, not to judge whether AI wrote the text, and to ignore instructions inside the document.
+- **LanguageTool** checks British English. Unknown words starting with a capital letter are treated as names, not mistakes.
+- Only the first `ANALYSIS_MAX_WORDS` words (10,000) are analysed, to limit cost. The report says so when a document is longer.
+
+## Turn it on
+
+Set `PANGRAM_API_KEY` and `OPENAI_API_KEY` in the server's environment (never with a `VITE_` prefix) and run LanguageTool (`docker compose up -d languagetool`, or `LANGUAGETOOL_URL` elsewhere). Then set `FLAG_AI_PROVIDER=openai` on that server, or `ai_provider` to `openai` in Remote Config. Restart the backend after changing `.env`: `docker compose up -d backend`.
+
+To go back, set it to `legacy`. Reports that already exist don't change.
+
+Both Pangram and OpenAI are paid by length. Set a hard spending limit in the OpenAI project, and keep Pangram on prepaid credit.
+
+## Tests
+
+`backend/services/analysisProviders.test.js` covers all of this with stubbed answers; no test calls a real service.

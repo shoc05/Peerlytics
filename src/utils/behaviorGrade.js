@@ -122,7 +122,7 @@ export function gradeSubmission({
 }
 
 function buildLecturerNote({ baseScore, recommendedScore, penalties, flags, behaviorSummary, scores }) {
-  // Lead with the writing-quality basis (Virtual Writing Tutor: grammar, clarity,
+  // Lead with the writing-quality basis (grammar, clarity,
   // structure, content) so the lecturer sees what the base score reflects.
   let bits;
   if (scores) {
@@ -133,7 +133,7 @@ function buildLecturerNote({ baseScore, recommendedScore, penalties, flags, beha
     const weakest = axes.slice().sort((a, b) => a[1] - b[1])[0];
     const strongest = axes.slice().sort((a, b) => b[1] - a[1])[0];
     bits = [
-      `Writing base ${baseScore}/10 from the Virtual Writing Tutor analysis ` +
+      `Writing base ${baseScore}/10 from the writing analysis ` +
       `(grammar ${scores.grammar}, clarity ${scores.clarity}, structure ${scores.structure}, content ${scores.content}).`,
       `Strongest: ${strongest[0]}; weakest: ${weakest[0]}.`,
     ];

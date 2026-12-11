@@ -1,23 +1,31 @@
 import { Router } from 'express';
-import { detectAIWithHuggingFace } from '../services/huggingFaceService.js';
-import { checkGrammarWithVWT } from '../services/vwtService.js';
+import { runAnalysis } from '../services/analysisProviders.js';
 import { buildSubmissionReport } from '../services/reportGenerator.js';
-import { getFlag } from '../src/flags/index.js';
 import { reportTabs } from '../src/tabs/reportTabs.js';
+import { getAdmin } from '../src/auth/firebaseAdmin.js';
+import { recordAnalysis } from '../src/billing/usage.js';
 
 const router = Router();
 const CONTENT_TOO_SHORT_MESSAGE = 'Content too short for analysis (min 10 characters).';
 
 /**
  * POST /api/check — submission analysis used by the Peerlytics submission flow.
- * AI detection now comes from GPTZero, grammar/writing from Virtual Writing Tutor
- * (both called in parallel). "Plagiarism" is the copy-paste percentage derived from
- * the submission's paste events (real signal; EyeSift was removed). The report shape
+ * The ai_provider flag chooses the services (services/analysisProviders.js). "Plagiarism" is the
+ * copy-paste percentage derived from the submission's paste events. The report shape
  * is unchanged so the existing lecturer UI (AI Report / Analysis / Grading) keeps working.
  */
 router.post('/', async (req, res) => {
   try {
-    res.json(await analyzeSubmission(req.body || {}));
+    const result = await analyzeSubmission(req.body || {});
+    res.json(result);
+    // Usage count for the college admin (backend/src/billing/usage.js), after the response and
+    // never awaited by it: counting can't slow down or fail a submission.
+    const report = result.report || {};
+    void recordAnalysis({
+      db: getAdmin()?.db ?? null,
+      groupId: req.body?.groupId,
+      aiUsed: Boolean(report.aiDetectionAvailable || report.writingAnalysisAvailable),
+    });
   } catch (err) {
     if (err.status === 400) return res.status(400).json({ error: err.message });
     console.error('[check]', err);
@@ -49,41 +57,8 @@ export async function analyzeSubmission(body) {
       throw Object.assign(new Error(CONTENT_TOO_SHORT_MESSAGE), { status: 400 });
     }
 
-    // Both providers run simultaneously; neither failing blocks the submission.
-    // ai_detection_enabled off: detection is skipped and reported as unavailable.
-    const aiDetectionOn = await getFlag('ai_detection_enabled');
-    const [aiResult, writing] = await Promise.all([
-      aiDetectionOn ? detectAIWithHuggingFace(plainText) : { available: false, reason: 'disabled' },
-      checkGrammarWithVWT(plainText),
-    ]);
-
-    // Map provider output into the shape reportGenerator expects.
-    // If BOTH AI + writing providers are unavailable, mark AI evaluation unavailable
-    // so the report shows the graceful fallback (submission still succeeds).
-    const aiAvailable = aiResult.available || writing.available;
-    const ai = {
-      aiAvailable,
-      // Whether GPTZero (AI detection) specifically succeeded. When false, the UI shows
-      // "AI detection currently unavailable" rather than a misleading 0% score.
-      aiDetectionAvailable: aiResult.available,
-      // Whether VWT (writing analysis) succeeded. When false the UI hides the
-      // writing-quality score instead of showing a misleading default (e.g. 100/100).
-      writingAnalysisAvailable: writing.available,
-      aiGeneratedProbability: aiResult.available ? aiResult.aiScore : 0,
-      aiScore: aiResult.available ? 100 - aiResult.aiScore : 0,
-      writingQualityScore: writing.available ? writing.writingScore : 50,
-      // AI-suspected verbatim sentences from Hugging Face → red highlights + AI attribution.
-      flaggedSegments: aiResult.available ? (aiResult.flaggedSegments || []) : [],
-      metrics: {
-        classification: aiResult.available ? aiResult.classification : 'Unknown',
-        grammarErrors: writing.available ? writing.grammarErrors : 0,
-        feedbackSuggestions: writing.available ? writing.feedback : [],
-        providers: {
-          aiDetector: aiResult.available ? 'ok' : aiResult.reason || 'unavailable',
-          vwt: writing.available ? 'ok' : writing.reason || 'unavailable',
-        },
-      },
-    };
+    // One service failing never blocks the submission (services/analysisProviders.js).
+    const ai = await runAnalysis(plainText);
 
     // "Plagiarism" = copy-paste percentage from paste events vs total content length.
     const pastedChars = pasteEvents.reduce(

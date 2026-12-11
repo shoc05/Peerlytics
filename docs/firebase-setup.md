@@ -1,0 +1,152 @@
+# Firebase setup
+
+This page covers everything Peerlytics needs from Firebase: the web config, a service account key, where each value goes, how to deploy the rules, indexes, Storage rules and Remote Config by hand, and how to deploy or take down Hosting.
+
+Nothing here runs in CI. No workflow deploys to Firebase or needs Firebase credentials. CI tests the rules in the local emulators with no secrets.
+
+> **Never put real keys in any file in the repo.** Real values go only in your own `.env`, which git ignores, and in the hosts' environment settings. `.env.example` lists the names with empty values.
+
+## 1. What you need
+
+- A Firebase project. The repo's default project is in `.firebaserc`; use `firebase use <project-id>` to pick another.
+- The Firebase CLI: `npm install -g firebase-tools`, then `firebase login`.
+- **Authentication** with Email/Password turned on (console → Build → Authentication → Sign-in method).
+- **Cloud Firestore** in production mode (console → Build → Firestore Database).
+- **Storage** (console → Build → Storage) for payment screenshots and the payment QR image. New projects need the Blaze (pay-as-you-go) plan for Storage. Without Storage the admin screens still work, but nobody can attach a screenshot or upload a QR image.
+- **Remote Config** (console → Run → Remote Config) for the feature flags.
+
+## 2. The web config (website)
+
+1. Console → Project settings (gear icon) → **General** → **Your apps**.
+2. If there is no web app yet, click the `</>` icon, give it a name and register it. Hosting does not need to be ticked.
+3. Under **SDK setup and configuration**, choose **Config**. Copy the six values into your `.env`:
+
+| `firebaseConfig` key | `.env` name |
+|---|---|
+| `apiKey` | `VITE_FIREBASE_API_KEY` |
+| `authDomain` | `VITE_FIREBASE_AUTH_DOMAIN` |
+| `projectId` | `VITE_FIREBASE_PROJECT_ID` |
+| `storageBucket` | `VITE_FIREBASE_STORAGE_BUCKET` |
+| `messagingSenderId` | `VITE_FIREBASE_MESSAGING_SENDER_ID` |
+| `appId` | `VITE_FIREBASE_APP_ID` |
+
+These values end up in the built website, where anyone can read them; `firestore.rules` and `storage.rules` are what protect the data. They still belong in `.env` and the build settings, not in a file in the repo. Without them the website shows a "Firebase required" screen.
+
+## 3. A service account key (backend and collab server)
+
+The backend uses the Admin SDK for roles (custom claims), the billing and college admin routes, the deadline lock and the reminder emails. The collab server uses it to check ID tokens and store documents.
+
+1. Console → Project settings → **Service accounts** → **Generate new private key**. A JSON file downloads.
+2. Keep the file **outside the repo folder** (for example in your Documents folder). Never commit it or send it in chat.
+3. Set `FIREBASE_SERVICE_ACCOUNT` to either:
+   - the file's path, relative to `backend/` (or absolute); or
+   - the JSON itself on one line, in single quotes: `FIREBASE_SERVICE_ACCOUNT='{"type":"service_account",...}'`.
+
+If a key gets out, delete it on the same Service accounts page (Manage service account permissions → Keys) and generate a new one.
+
+## 4. Where each value goes
+
+| Value | Local development | Backend host | Collab host | Website build |
+|---|---|---|---|---|
+| `VITE_FIREBASE_*` (six) | `.env` | — | — | the build's environment (GitHub variables for the Pages and release workflows) |
+| `VITE_API_URL`, `VITE_COLLAB_URL` | `.env` (usually empty) | — | — | the build's environment |
+| `FIREBASE_SERVICE_ACCOUNT` | `.env` | the server's env file (`/opt/peerlytics/.env.staging` or `.env.prod`, see [deploy.md](deploy.md)) | the same env file | never |
+| `CORS_ORIGIN`, `PORT`, `PANGRAM_API_KEY`, `OPENAI_API_KEY`, `HF_API_KEY`, `VWT_API_KEY`, `SMTP_*` | `.env` | the server's env file | — | never |
+| `COLLAB_PORT`, `COLLAB_DEBOUNCE_MS` | `.env` | — | the server's env file | never |
+
+`.env.example` lists every name with a one-line comment.
+
+## 5. Password reset emails
+
+"Forgot password?" on the sign-in page (`/forgot-password`) sends Firebase's reset email. Two settings in console → Authentication → **Templates** → **Password reset**:
+
+- **Action URL** (pencil icon → *Customize action URL*): set it to `https://<your-site>/reset-password` (on GitHub Pages, include the repo path). The link then opens the app's own page, styled like sign-in. If you leave the default, Firebase's own page resets the password and then returns to `/login`; both work.
+- **Sender name and reply-to**: optional; set them so the email looks like it comes from Peerlytics.
+
+The site's domain must be in Authentication → Settings → **Authorized domains** (`localhost` is there by default). The page never says whether an email address has an account.
+
+### Email verification
+
+Sign-up with email and password sends Firebase's **Email address verification** email. Until the link is clicked, the app shows a "Check your email" screen (with *Resend email*) instead of the dashboard. Google accounts and the two admin roles are not held.
+
+- Firebase uses **one action URL for all templates**. With it set to `/reset-password` as above, verification links open the same page, which sees `mode=verifyEmail` and confirms the address (`src/components/EmailAction.jsx`). With the default URL, Firebase's own page confirms it; the user then presses *I've verified my email*.
+- Accounts that signed up with a password **before this change** and never verified will see the "Check your email" screen on their next sign-in. They press *Resend email* and click the link. To let one through without the email, mark it verified in the Admin SDK (`auth.updateUser(uid, { emailVerified: true })`).
+
+### Lecturers join their college by email domain
+
+When a college is created (super admin → Colleges), the backend also writes `collegeDomains/{domain}` → `{ collegeId, name }`. A lecturer who signs up with an address at that domain sees "Your college: …" on the sign-up page. Once the email is verified, the backend puts the `collegeId` in their claims (`POST /api/auth/college`, `backend/src/auth/collegeLink.js`). Colleges created **before** this change have no `collegeDomains` doc. Add one by hand in the console (document ID = the domain, e.g. `cst.edu.bt`; fields `collegeId`, `name`). Anyone may read one of these docs; nobody may list or write them from the browser (`firestore.rules`).
+
+## 6. Roles
+
+Roles are Firebase custom claims (`superAdmin`, `collegeAdmin`, `lecturer`, `student`), mirrored to `users/{uid}.role`. The backend checks them on every request except `/api/health`.
+
+- **First super admin.** Sign up in the website, copy your UID from console → Authentication, then run, from the repo root:
+
+  ```bash
+  node backend/src/auth/set-role.js <uid> superAdmin
+  ```
+
+  Sign out and in again so the new claim reaches the browser. After that, super admins change roles on the **Users** screen. A super admin can't be demoted, and nobody can be made a super admin, from the screens; use the script for that.
+- **College admins** are appointed by a super admin on the **Colleges** screen (the person signs up first, with an address at the college's email domain).
+- **Existing accounts from before custom claims:** run once, after the backend is deployed:
+
+  ```bash
+  node backend/src/auth/migrate-roles.js --dry-run   # shows what would change
+  node backend/src/auth/migrate-roles.js
+  ```
+
+## 7. Deploy rules, indexes, Storage rules and Remote Config by hand
+
+From the repo root, signed in with `firebase login`:
+
+```bash
+firebase deploy --only firestore:rules,firestore:indexes   # firestore.rules and firestore.indexes.json
+firebase deploy --only storage                             # storage.rules (needs Storage turned on)
+firebase deploy --only remoteconfig                        # remoteconfig.template.json
+```
+
+Before deploying, run `npm run test:rules`; it tests `firestore.rules` and `storage.rules` in the local emulators.
+
+**Remote Config.** Deploying `remoteconfig.template.json` **replaces** the live template, so every flag goes back to its default (off). To change one flag, change it in the console instead (Run → Remote Config → edit the parameter → Publish changes). See [feature-flags.md](feature-flags.md) and, for the editor flag, [blocknote.md](blocknote.md).
+
+**Storage CORS.** The admin screens read images with `getBlob`, which needs the bucket to allow the website's origin. Once per bucket, with the Google Cloud CLI:
+
+```bash
+cat > cors.json <<'EOF'
+[{ "origin": ["https://<your-site>", "http://localhost:3000"], "method": ["GET"], "maxAgeSeconds": 3600 }]
+EOF
+gcloud storage buckets update gs://<VITE_FIREBASE_STORAGE_BUCKET> --cors-file=cors.json
+```
+
+Use your own site address in `origin`, and delete `cors.json` afterwards; it is not part of the repo.
+
+## 8. Hosting (optional)
+
+`firebase.json` keeps a `hosting` block (it serves `dist/` as a single-page app), so you can deploy the website to Firebase Hosting by hand:
+
+```bash
+npm run build                        # with the VITE_* values in .env
+firebase deploy --only hosting
+```
+
+To roll back, use console → Hosting → release history → **Rollback**.
+
+### Take Hosting down
+
+```bash
+firebase hosting:disable
+```
+
+This stops serving the site at `<project-id>.web.app` and `<project-id>.firebaseapp.com`. Nothing else changes: Auth, Firestore, Storage and Remote Config keep working, and the website can be served from elsewhere (GitHub Pages, the deploy server). Deploy again with `firebase deploy --only hosting` to bring it back.
+
+## 9. Local emulators
+
+For tests and screenshots without a real project:
+
+```bash
+npm run test:rules      # Firestore and Storage rules
+npm run test:billing    # billing and college admin store
+npm run test:visual     # screenshots (SHOT_DIR=..., SHOT_ADMIN=true for the admin screens)
+```
+
+To run the website against the emulators yourself, set `VITE_USE_EMULATORS=true` in `.env` and start them with `firebase emulators:start --only auth,firestore,storage --project demo-peerlytics`. Emulator data is test data only and never goes to a real project.

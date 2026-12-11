@@ -1,0 +1,123 @@
+// Billing rules shared by the website (admin screens) and the backend (billing routes), so the
+// period an approval preview shows is the period the server stores. No Firebase imports: the
+// backend image copies this file (backend/Dockerfile) and node --test runs it directly.
+
+export const DAY_MS = 24 * 60 * 60 * 1000;
+export const ENDING_SOON_DAYS = 7;
+export const MAX_GRACE_DAYS = 30;
+export const EXTEND_DAYS = 30;
+export const REFERENCE_PATTERN = /^PL-[A-HJ-NP-Z2-9]{4}$/;
+export const PAYMENT_METHODS = ['mBoB transfer (Bank of Bhutan)', 'mBoB QR scan', 'Transfer from another bank'];
+export const REJECT_REASONS = [
+  'Journal number not found in mBoB statement.',
+  'Amount in statement does not match.',
+  'Reference missing from remarks; please contact support.',
+  'Duplicate of an earlier payment.',
+];
+const REFERENCE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0 or 1
+
+/** Milliseconds since the epoch from a Date, a number, an ISO string or a Firestore Timestamp. */
+export function toMillis(value) {
+  if (value == null) return null;
+  if (typeof value === 'number') return value;
+  if (value instanceof Date) return value.getTime();
+  if (typeof value.toMillis === 'function') return value.toMillis();
+  if (typeof value.seconds === 'number') return value.seconds * 1000;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+/**
+ * The period an approval or a grant starts. A subscription that is still running is extended
+ * from its end, so no paid days are lost; otherwise the new period starts now.
+ */
+export function nextPeriod({ current = null, days, now = Date.now() }) {
+  const end = current && current.status !== 'revoked' ? toMillis(current.endsAt) : null;
+  const startsAt = end != null && end > now ? end : now;
+  return { startsAt, endsAt: startsAt + days * DAY_MS, extendsCurrent: startsAt !== now };
+}
+
+/**
+ * Where a subscription stands now: active, ending (within a week), grace (ended, still inside
+ * the grace days), expired, revoked or none. daysLeft counts whole days to the end.
+ */
+export function subscriptionState(sub, { graceDays = 0, now = Date.now() } = {}) {
+  if (!sub) return { status: 'none', daysLeft: null };
+  if (sub.status === 'revoked') return { status: 'revoked', daysLeft: null };
+  const end = toMillis(sub.endsAt);
+  if (end == null) return { status: 'none', daysLeft: null };
+  const daysLeft = Math.ceil((end - now) / DAY_MS);
+  if (end > now) return { status: daysLeft <= ENDING_SOON_DAYS ? 'ending' : 'active', daysLeft };
+  if (now < end + graceDays * DAY_MS) return { status: 'grace', daysLeft };
+  return { status: 'expired', daysLeft };
+}
+
+/** True while the college's lecturers are covered: active, ending soon or in grace. */
+export function isCovered(state) {
+  return ['active', 'ending', 'grace'].includes(state?.status);
+}
+
+/** A payment reference such as PL-7KQD. `random` returns numbers in [0, 1). */
+export function makeReference(random = Math.random) {
+  let code = '';
+  for (let i = 0; i < 4; i += 1) code += REFERENCE_ALPHABET[Math.floor(random() * REFERENCE_ALPHABET.length)];
+  return `PL-${code}`;
+}
+
+/** "2026-11" for a date, in UTC so the server and the website agree on the month. */
+export function monthKey(value = Date.now()) {
+  const d = new Date(toMillis(value));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/** "cst.edu.bt" from " @CST.edu.bt ", or '' when it isn't a plausible domain. */
+export function normalizeDomain(value) {
+  const domain = String(value ?? '').trim().toLowerCase().replace(/^@/, '');
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain) ? domain : '';
+}
+
+export function emailDomain(email) {
+  const at = String(email ?? '').lastIndexOf('@');
+  return at < 0 ? '' : String(email).slice(at + 1).trim().toLowerCase();
+}
+
+/** True when the address is at the college's domain (not a lookalike such as evilcst.edu.bt). */
+export function emailMatchesDomain(email, domain) {
+  const want = normalizeDomain(domain);
+  return Boolean(want) && emailDomain(email) === want;
+}
+
+/** Approved payment totals for the last `count` months, oldest first: [{ month, total }]. */
+export function revenueByMonth(payments, { count = 6, now = Date.now() } = {}) {
+  const months = [];
+  const d = new Date(toMillis(now));
+  for (let i = count - 1; i >= 0; i -= 1) {
+    months.push(monthKey(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1)));
+  }
+  const totals = Object.fromEntries(months.map((m) => [m, 0]));
+  for (const p of payments) {
+    if (p.status !== 'approved') continue;
+    const key = monthKey(p.reviewedAt ?? p.submittedAt);
+    if (key in totals) totals[key] += Number(p.amount) || 0;
+  }
+  return months.map((month) => ({ month, total: totals[month] }));
+}
+
+function csvCell(value) {
+  const text = value == null ? '' : String(value);
+  // A leading = + - @ would run as a formula in a spreadsheet; prefix it with an apostrophe.
+  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+/** CSV text from rows and [{ key, label }] columns, with a header row. */
+export function toCsv(rows, columns) {
+  const lines = [columns.map((c) => csvCell(c.label)).join(',')];
+  for (const row of rows) lines.push(columns.map((c) => csvCell(row[c.key])).join(','));
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+/** "Nu. 25,000" */
+export function formatNu(amount) {
+  return `Nu. ${Number(amount || 0).toLocaleString('en-IN')}`;
+}

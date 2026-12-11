@@ -8,7 +8,6 @@ const { createApp } = await import('./app.js');
 const { createDb } = await import('./db/pool.js');
 const { startDeadlineReminders } = await import('./services/reminderService.js');
 const { startServerDeadlines } = await import('./src/jobs/deadlines/index.js');
-const { startFlagMirror } = await import('./src/flags/firestoreMirror.js');
 
 const config = loadConfig();
 
@@ -17,13 +16,13 @@ const config = loadConfig();
 // analysis falls back gracefully ("AI checker not available") on any provider error.
 const missing = missingProviderKeys();
 if (missing.length) {
-  console.warn('⚠ Analysis API keys not configured:');
+  console.warn('⚠ Analysis services not configured:');
   for (const [k, label] of missing) {
     console.warn(`  • ${k} (${label}) is missing or a placeholder — that provider will show "unavailable".`);
   }
   console.warn('  Submissions still work; affected scores are hidden with a notice.');
 } else {
-  console.log('✓ Analysis API keys present (Hugging Face + VWT).');
+  console.log(`✓ Analysis services configured (${process.env.FLAG_AI_PROVIDER === 'openai' ? 'Pangram + OpenAI + LanguageTool' : 'Hugging Face + VWT'}).`);
 }
 if (!config.databaseUrl) {
   console.warn('⚠ DATABASE_URL is not set: PostgreSQL features are off and /api/health leaves out "db".');
@@ -44,8 +43,6 @@ const server = app.listen(PORT, () => {
   startDeadlineReminders();
   // Every minute: submit and lock workspaces past their deadline (dormant without the Admin SDK key).
   startServerDeadlines({ pool: db.pool });
-  // Copies courses_v2 to Firestore for the rules (dormant without the Admin SDK key).
-  startFlagMirror();
 });
 
 server.on('error', (err) => {

@@ -14,8 +14,6 @@ const ProfilePanel = lazy(() => import('./ProfilePanel'));
 const StoragePanel = lazy(() => import('./StoragePanel'));
 const CalendarPanel = lazy(() => import('./CalendarPanel'));
 const ReportsPanel = lazy(() => import('./ReportsPanel'));
-const AdminArea = lazy(() => import('./AdminArea'));
-const CollegeAdminConsole = lazy(() => import('../admin/CollegeAdminConsole'));
 const CoursesPanel = lazy(() => import('../courses/CoursesPanel'));
 import { enrichMembers } from '../utils/scoring';
 import { gradeSubmission, writingFromReport } from '../utils/behaviorGrade';
@@ -50,9 +48,9 @@ import {
 } from '../firebase/firestoreService';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { billingApi, courseApi } from '../api';
-import { useFlag } from '../flags/FlagsProvider';
+import { courseApi } from '../api';
 import { isCourseApiReady } from '../courses/courseApi';
+import { readPendingJoinCode } from '../courses/joinCode';
 import { logOut } from '../firebase/authService';
 import { createActivityEntry, formatRelativeTime, formatDuration, formatDate, formatDateTime } from '../utils/workspaceHelpers';
 import { effectiveDeadline, isExtended } from '../deadlines/effectiveDeadline';
@@ -150,8 +148,7 @@ function formatSecondsExact(totalSeconds) {
 
 const PeerlyticsDashboard = () => {
   const navigate = useNavigate();
-  const { user: currentUser, isLecturer, isAdmin, isCollegeAdmin, refreshProfile } = useAuth();
-  const coursesV2 = useFlag('courses_v2');
+  const { user: currentUser, isLecturer, refreshProfile } = useAuth();
   const [darkMode, setDarkMode] = useState(() => {
     try {
       return localStorage.getItem('peerlytics-theme') === 'dark';
@@ -180,7 +177,8 @@ const PeerlyticsDashboard = () => {
   const [showNotifications, setShowNotifications] = useState(false);
   const notifRef = React.useRef(null);
   const [language, setLanguage] = useState('en');
-  const [activeTab, setActiveTab] = useState('projects');
+  // Someone who came with a class code (join link or sign-up) lands on Modules to use it.
+  const [activeTab, setActiveTab] = useState(() => (readPendingJoinCode() ? 'courses' : 'projects'));
   const [selectedGroup, setSelectedGroup] = useState(null);
   const [availableGroups, setAvailableGroups] = useState([]);
   const [groupCreateName, setGroupCreateName] = useState('');
@@ -314,13 +312,13 @@ const PeerlyticsDashboard = () => {
     setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 3200);
   }, []);
 
-  const handleProfileSave = async ({ name, classSection }) => {
+  const handleProfileSave = async ({ name }) => {
     if (!currentUser?.uid) return;
     setProfileSaving(true);
     try {
       const { updateUserProfile } = await import('../firebase/firestoreService');
-      // Name is always editable; students may also update their class/section.
-      await updateUserProfile(currentUser.uid, { name, classSection });
+      // Only the name is editable here (email and role are fixed).
+      await updateUserProfile(currentUser.uid, { name });
       await refreshProfile?.();
       setShowProfilePanel(false);
       pushToast('Profile updated');
@@ -389,17 +387,6 @@ const PeerlyticsDashboard = () => {
     const unsub = subscribeGroupsForUser(currentUser.uid, setAvailableGroups);
     return unsub;
   }, [currentUser?.uid]);
-
-  // With courses_v2, Courses is the home screen and only workspaces outside a course are listed
-  // under "Older workspaces". They can't be created any more; they keep working for their members.
-  const standaloneGroups = useMemo(() => availableGroups.filter((g) => !g.courseId), [availableGroups]);
-  const listedGroups = coursesV2 ? standaloneGroups : availableGroups;
-  const homeSetRef = React.useRef(false);
-  useEffect(() => {
-    if (!coursesV2 || homeSetRef.current) return;
-    homeSetRef.current = true;
-    if (!activeWorkspaceId) setActiveTab((tab) => (tab === 'projects' ? 'courses' : tab));
-  }, [coursesV2, activeWorkspaceId]);
 
   useEffect(() => {
     if (!isLecturer || selectedGroup || !availableGroups.length) return;
@@ -603,7 +590,7 @@ const PeerlyticsDashboard = () => {
       offline: 'Offline Mode',
       sync: 'Sync Changes',
       projects: 'Projects',
-      courses: 'Courses',
+      courses: 'Modules',
       notAvailableYet: 'Not available yet',
       analytics: 'Analytics',
       analysis: 'Analysis',
@@ -830,38 +817,6 @@ const PeerlyticsDashboard = () => {
   };
 
   if (!currentUser) return null;
-
-  // Admins get their own page (not the student/lecturer workspace layout): a superAdmin the
-  // oversight and billing area, a collegeAdmin their college's console.
-  if (isAdmin || isCollegeAdmin) {
-    return (
-      <div style={{
-        background: pageBackground(darkMode), color: darkMode ? '#ededed' : '#1a2e24',
-        minHeight: '100vh', fontFamily: '"Segoe UI", "Helvetica Neue", Arial, sans-serif',
-      }}>
-        <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 28px', background: darkMode ? 'rgba(13, 13, 13, 0.92)' : 'rgba(255, 255, 255, 0.98)', backdropFilter: 'blur(10px)', borderBottom: `1px solid ${darkMode ? '#2e2e2e' : '#dce5e0'}` }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontWeight: 800, fontSize: 18 }}>
-            <Logo variant="banner" darkMode={darkMode} height={44} width="auto" />
-            <span style={{ fontSize: 11, fontWeight: 700, color: '#fff', background: isAdmin ? '#6c5ce7' : '#0f7a5a', borderRadius: 4, padding: '2px 8px' }}>{isAdmin ? 'ADMIN' : 'COLLEGE ADMIN'}</span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ fontSize: 13, color: darkMode ? '#9a9a9a' : '#666' }}>{currentUser.name || currentUser.email}</span>
-            <button type="button" onClick={() => setDarkMode((v) => !v)} style={{ background: 'transparent', border: `1px solid ${darkMode ? '#2e2e2e' : '#ddd'}`, color: darkMode ? '#ededed' : '#333', borderRadius: 6, padding: '6px 12px', fontSize: 12, cursor: 'pointer' }}>
-              {darkMode ? 'Light' : 'Dark'}
-            </button>
-            <button type="button" onClick={performLogout} style={{ background: 'transparent', border: '1px solid #e74c3c', color: '#e74c3c', borderRadius: 6, padding: '6px 12px', fontSize: 12, cursor: 'pointer' }}>
-              Logout
-            </button>
-          </div>
-        </header>
-        <div style={{ padding: '30px', maxWidth: 1100, margin: '0 auto' }}>
-          <Suspense fallback={<div style={{ padding: 40, textAlign: 'center', color: darkMode ? '#9a9a9a' : '#666' }}>Loading admin…</div>}>
-            {isAdmin ? <AdminArea darkMode={darkMode} /> : <CollegeAdminConsole api={billingApi} darkMode={darkMode} />}
-          </Suspense>
-        </div>
-      </div>
-    );
-  }
 
   return (
    <Suspense fallback={<div style={{ padding: 40, textAlign: 'center', color: darkMode ? '#9a9a9a' : '#666' }}>Loading…</div>}>
@@ -1218,15 +1173,14 @@ const PeerlyticsDashboard = () => {
       {/* MAIN LAYOUT */}
       <div style={{ display: 'flex', height: 'calc(100vh - 65px)' }}>
         {/* SIDEBAR */}
-        <aside className={`w-[60px] sm:w-[220px] flex-shrink-0 overflow-y-auto p-2 sm:p-3 flex flex-col gap-1 backdrop-blur-md border-r ${
+        <aside className={`w-[220px] overflow-y-auto p-3 flex flex-col gap-1 backdrop-blur-md border-r ${
           darkMode ? 'bg-[#202020] border-[#333333]' : 'bg-white border-slate-200 shadow-[2px_0_12px_rgba(45,74,62,0.04)]'
         }`}>
           {/* Main nav — spec: Projects · Analytics · Storage · Calendar */}
           {[
-            ...(coursesV2 ? [] : [{ id: 'projects', label: t('projects'), icon: NavIconProjects }]),
+            { id: 'projects', label: t('projects'), icon: NavIconProjects },
             // Courses (step 1.7) stays visible but marked until the course API exists.
-            { id: 'courses', label: t('courses'), icon: NavIconCourses, note: coursesV2 && isCourseApiReady(courseApi) ? null : t('notAvailableYet') },
-            ...(coursesV2 && standaloneGroups.length ? [{ id: 'projects', label: 'Older workspaces', icon: NavIconProjects }] : []),
+            { id: 'courses', label: t('courses'), icon: NavIconCourses, note: isCourseApiReady(courseApi) ? null : t('notAvailableYet') },
             // Analytics is not in the main nav: students don't get it at all, and for
             // lecturers it lives in "Analytics Tools" as "Analysis".
             { id: 'storage', label: t('storage'), icon: NavIconStorage },
@@ -1245,9 +1199,7 @@ const PeerlyticsDashboard = () => {
                   setActiveTab(item.id);
                   if (item.id === 'projects') { setActiveWorkspaceId(null); setOpenFile(null); }
                 }}
-                aria-label={item.note ? `${item.label}, ${item.note}` : item.label}
-                title={item.label}
-                className={`group w-full px-3 py-2.5 rounded-lg text-[13px] text-left flex items-center justify-center sm:justify-start gap-2.5 transition active:scale-[0.98] ${
+                className={`group w-full px-3 py-2.5 rounded-lg text-[13px] text-left flex items-center gap-2.5 transition active:scale-[0.98] ${
                   isActive
                     ? 'bg-brand-gradient text-white font-bold shadow-soft'
                     : darkMode
@@ -1257,14 +1209,14 @@ const PeerlyticsDashboard = () => {
               >
                 <Icon className="w-4 h-4 flex-shrink-0 transition-transform group-hover:scale-110" />
                 {item.note ? (
-                  <span className="hidden sm:inline min-w-0 leading-tight">
+                  <span className="min-w-0 leading-tight">
                     <span className="block">{item.label}</span>
                     <span className={`block text-[10px] font-semibold ${
                       isActive ? 'text-white/90' : darkMode ? 'text-amber-200' : 'text-amber-800'
                     }`}>{item.note}</span>
                   </span>
                 ) : (
-                  <span className="hidden sm:inline">{item.label}</span>
+                  <span>{item.label}</span>
                 )}
                 {unread > 0 && (
                   <span className="ml-auto bg-rose-500 text-white rounded-full text-[10px] px-2 py-0.5 font-bold ring-2 ring-rose-500/30 animate-pulse">
@@ -1278,10 +1230,10 @@ const PeerlyticsDashboard = () => {
           {/* Active workspace section */}
           {activeWorkspaceId && groupMeta && (
             <div className="mt-3">
-              <div className={`hidden sm:block text-[10px] font-bold uppercase tracking-[0.08em] px-1 mb-1.5 ${darkMode ? 'text-ink-400' : 'text-slate-400'}`}>
+              <div className={`text-[10px] font-bold uppercase tracking-[0.08em] px-1 mb-1.5 ${darkMode ? 'text-ink-400' : 'text-slate-400'}`}>
                 {t('workspace')}
               </div>
-              <div className={`hidden sm:block px-3 py-2.5 rounded-lg border-l-[3px] border-brand-500 mb-1.5 ${
+              <div className={`px-3 py-2.5 rounded-lg border-l-[3px] border-brand-500 mb-1.5 ${
                 darkMode ? 'bg-brand-500/10' : 'bg-brand-50'
               }`}>
                 <div className={`text-xs font-bold truncate ${darkMode ? 'text-ink-100' : 'text-slate-900'}`}>{groupMeta.name}</div>
@@ -1298,9 +1250,7 @@ const PeerlyticsDashboard = () => {
                     type="button"
                     disabled={item.disabled}
                     onClick={() => !item.disabled && setActiveTab(item.id)}
-                    aria-label={item.label}
-                    title={item.label}
-                    className={`w-full px-2.5 py-2 rounded-lg text-xs text-left flex items-center justify-center sm:justify-start gap-2 overflow-hidden transition ${
+                    className={`w-full px-2.5 py-2 rounded-lg text-xs text-left flex items-center gap-2 overflow-hidden transition ${
                       item.disabled
                         ? darkMode ? 'text-ink-700 cursor-default' : 'text-slate-300 cursor-default'
                         : isActive
@@ -1311,7 +1261,7 @@ const PeerlyticsDashboard = () => {
                     } active:scale-[0.98]`}
                   >
                     <Icon className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span className="hidden sm:inline truncate">{item.label}</span>
+                    <span className="truncate">{item.label}</span>
                   </button>
                 );
               })}
@@ -1321,7 +1271,7 @@ const PeerlyticsDashboard = () => {
           {/* Lecturer analytics tools */}
           {isLecturer && (
             <div className="mt-3">
-              <div className={`hidden sm:block text-[10px] font-bold uppercase tracking-[0.08em] px-1 mb-1.5 ${darkMode ? 'text-ink-400' : 'text-slate-400'}`}>
+              <div className={`text-[10px] font-bold uppercase tracking-[0.08em] px-1 mb-1.5 ${darkMode ? 'text-ink-400' : 'text-slate-400'}`}>
                 {t('analyticsTools')}
               </div>
               {[
@@ -1340,8 +1290,7 @@ const PeerlyticsDashboard = () => {
                     type="button"
                     onClick={() => !locked && setActiveTab(item.id)}
                     title={locked ? 'Open Submitted Work and select a submission' : item.label}
-                    aria-label={locked ? `${item.label}, locked` : item.label}
-                    className={`w-full px-2.5 py-2 rounded-lg text-xs text-left flex items-center justify-center sm:justify-start gap-2 transition ${
+                    className={`w-full px-2.5 py-2 rounded-lg text-xs text-left flex items-center gap-2 transition ${
                       locked
                         ? darkMode ? 'text-ink-700 cursor-not-allowed' : 'text-slate-300 cursor-not-allowed'
                         : isActive
@@ -1352,8 +1301,8 @@ const PeerlyticsDashboard = () => {
                     } active:scale-[0.98]`}
                   >
                     <Icon className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span className="hidden sm:inline">{item.label}</span>
-                    {locked && <span className="hidden sm:inline ml-auto text-[10px] font-bold opacity-70">Locked</span>}
+                    <span>{item.label}</span>
+                    {locked && <span className="ml-auto text-[10px] font-bold opacity-70">Locked</span>}
                   </button>
                 );
               })}
@@ -1364,7 +1313,6 @@ const PeerlyticsDashboard = () => {
             <button
               type="button"
               onClick={() => setOfflineMode(!offlineMode)}
-              aria-label={offlineMode ? t('offline') : t('online')}
               className={`w-full px-2.5 py-2 rounded-lg text-xs text-left flex items-center gap-2 border transition active:scale-[0.98] ${
                 offlineMode
                   ? 'bg-amber-400/15 text-amber-400 border-amber-400/40'
@@ -1374,7 +1322,7 @@ const PeerlyticsDashboard = () => {
               }`}
             >
               <span className={`w-1.5 h-1.5 rounded-full ${offlineMode ? 'bg-amber-400' : 'bg-emerald-500 animate-pulse'}`} />
-              <span className="hidden sm:inline">{offlineMode ? t('offline') : t('online')}</span>
+              {offlineMode ? t('offline') : t('online')}
             </button>
           </div>
         </aside>
@@ -2240,7 +2188,6 @@ const PeerlyticsDashboard = () => {
                 lecturerIds={groupMeta?.lecturerIds || []}
                 initialFile={openFile}
                 inlineEditor={true}
-                canShare={!groupMeta?.courseId}
                 onEditorClose={() => { setOpenFile(null); setActiveTab('drive'); }}
               />
             </div>
@@ -2269,19 +2216,19 @@ const PeerlyticsDashboard = () => {
             <div style={{ padding: 32, overflow: 'auto' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 28, flexWrap: 'wrap', gap: 16 }}>
                 <div>
-                  <h1 style={{ margin: '0 0 6px', fontSize: 26, fontWeight: 700 }}>{coursesV2 ? 'Older workspaces' : 'My Workspaces'}</h1>
+                  <h1 style={{ margin: '0 0 6px', fontSize: 26, fontWeight: 700 }}>My Workspaces</h1>
                   <p style={{ margin: 0, fontSize: 13, color: darkMode ? '#9a9a9a' : '#666' }}>
                     {isLecturer ? 'Manage your workspaces, invite students, and review submissions.' : 'Your collaborative workspaces. Click a workspace to open its files.'}
                   </p>
                 </div>
-                {!coursesV2 && <button type="button" onClick={createGroup} disabled={groupCreateLoading}
+                <button type="button" onClick={createGroup} disabled={groupCreateLoading}
                   style={{ background: 'linear-gradient(135deg, #1D9E75 0%, #0F6E56 100%)', color: '#fff', border: 'none', padding: '10px 20px', borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: groupCreateLoading ? 'wait' : 'pointer' }}>
                   {groupCreateLoading ? 'Creating…' : '+ New Workspace'}
-                </button>}
+                </button>
               </div>
 
               {/* Create workspace form */}
-              {!coursesV2 && <div style={{ background: darkMode ? 'rgba(28, 28, 28,0.6)' : '#fff', border: `1px solid ${darkMode ? '#2e2e2e' : '#e0e0e0'}`, borderRadius: 14, padding: 20, marginBottom: 28, backdropFilter: 'blur(10px)' }}>
+              <div style={{ background: darkMode ? 'rgba(28, 28, 28,0.6)' : '#fff', border: `1px solid ${darkMode ? '#2e2e2e' : '#e0e0e0'}`, borderRadius: 14, padding: 20, marginBottom: 28, backdropFilter: 'blur(10px)' }}>
                 <h3 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 700, color: darkMode ? '#ededed' : '#222' }}>Create a new Workspace</h3>
                 <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                   <input value={groupCreateName} onChange={e => setGroupCreateName(e.target.value)}
@@ -2295,10 +2242,10 @@ const PeerlyticsDashboard = () => {
                     Create
                   </button>
                 </div>
-              </div>}
+              </div>
 
               {/* Workspace grid */}
-              {listedGroups.length === 0 ? (
+              {availableGroups.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '60px 24px', color: darkMode ? '#9a9a9a' : '#888' }}>
                   <div style={{ fontSize: 14, fontWeight: 700, color: darkMode ? '#9a9a9a' : '#888', marginBottom: 16 }}>No workspaces</div>
                   <div style={{ fontSize: 18, fontWeight: 700, color: darkMode ? '#ededed' : '#333', marginBottom: 8 }}>No workspaces yet</div>
@@ -2306,7 +2253,7 @@ const PeerlyticsDashboard = () => {
                 </div>
               ) : (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 16 }}>
-                  {listedGroups.map(ws => {
+                  {availableGroups.map(ws => {
                     const isActive = activeWorkspaceId === ws.id;
                     return (
                       <div key={ws.id}
@@ -2412,13 +2359,18 @@ const PeerlyticsDashboard = () => {
           {/* COURSES (step 1.7) */}
           {activeTab === 'courses' && (
             <CoursesPanel
-              api={coursesV2 ? courseApi : null}
-              onOpenWorkspace={openWorkspace}
+              api={courseApi}
               language={language}
               darkMode={darkMode}
               isLecturer={isLecturer}
-              billingApi={isLecturer ? billingApi : null}
+              uid={currentUser?.uid}
               pushToast={pushToast}
+              onClassJoined={refreshProfile}
+              onOpenWorkspace={(id) => {
+                setActiveWorkspaceId(id);
+                setSelectedGroup(id);
+                setActiveTab('drive');
+              }}
             />
           )}
 
@@ -2680,4 +2632,20 @@ const PeerlyticsDashboard = () => {
   );
 };
 
-export default PeerlyticsDashboard;
+// College admins and super admins get their own layout (src/admin); it mounts instead of the
+// student/lecturer dashboard, so none of that dashboard's listeners run for them.
+const AdminApp = lazy(() => import('../admin/AdminApp'));
+
+function Dashboard() {
+  const { isCollegeAdmin, isSuperAdmin } = useAuth();
+  if (isCollegeAdmin || isSuperAdmin) {
+    return (
+      <Suspense fallback={null}>
+        <AdminApp />
+      </Suspense>
+    );
+  }
+  return <PeerlyticsDashboard />;
+}
+
+export default Dashboard;

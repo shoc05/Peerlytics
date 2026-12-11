@@ -9,10 +9,12 @@ import {
 import {
   arrayRemove,
   arrayUnion,
+  collection,
   deleteDoc,
   deleteField,
   doc,
   getDoc,
+  getDocs,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -190,15 +192,6 @@ test('denies changing or removing your own role', async () => {
   }
   await assertFails(updateDoc(doc(db, 'users/student-2'), { role: deleteField() }));
   await assertFails(setDoc(doc(db, 'users/student-2'), { uid: 'student-2', name: 'S' }));
-});
-
-test('denies setting your own college, which only the backend writes', async () => {
-  await seedUser('lecturer-9', { uid: 'lecturer-9', name: 'L', role: 'lecturer' });
-  const db = testEnvironment.authenticatedContext('lecturer-9').firestore();
-  await assertFails(updateDoc(doc(db, 'users/lecturer-9'), { collegeId: '0b5c1f9e-2a71-4c8e-9d3b-6e0f4a2c7b11' }));
-  const fresh = testEnvironment.authenticatedContext('newcomer-9').firestore();
-  await assertFails(setDoc(doc(fresh, 'users/newcomer-9'), { uid: 'newcomer-9', name: 'N', collegeId: 'x' }));
-  await assertSucceeds(setDoc(doc(fresh, 'users/newcomer-9'), { uid: 'newcomer-9', name: 'N' }));
 });
 
 test('allows updating your own profile fields other than role', async () => {
@@ -476,113 +469,138 @@ test('the group reads feedback but cannot change it; the author edits or deletes
   await assertSucceeds(deleteDoc(doc(lecturer(), 'groups/acc-g/feedback/fb2')));
 });
 
-// ── Step 6.3: course workspaces and the courses_v2 flag ──
-async function seedCourseWorkspaces() {
+// ——— Billing and colleges (backend/src/billing): clients read, only the backend writes ———
+
+const claims = (uid, extra) => testEnvironment.authenticatedContext(uid, extra).firestore();
+const superAdmin = () => claims('bill-sa', { role: 'superAdmin' });
+const collegeAdmin = (collegeId = 'col-a') => claims('bill-ca', { role: 'collegeAdmin', collegeId });
+const BILLING_DOCS = {
+  'colleges/col-a': { name: 'College A', emailDomain: 'a.edu.bt', adminUids: ['bill-ca'] },
+  'colleges/col-b': { name: 'College B', emailDomain: 'b.edu.bt', adminUids: [] },
+  'colleges/col-a/seats/bill-lec': { uid: 'bill-lec' },
+  'colleges/col-a/invites/new@a.edu.bt': { email: 'new@a.edu.bt' },
+  'plans/plan-on': { name: 'On sale', price: 100, hidden: false },
+  'plans/plan-off': { name: 'Hidden', price: 100, hidden: true },
+  'subscriptions/col-a': { collegeId: 'col-a', status: 'active' },
+  'subscriptions/col-b': { collegeId: 'col-b', status: 'active' },
+  'payments/pay-a': { collegeId: 'col-a', status: 'pending', journalNo: 'JN1' },
+  'payments/pay-b': { collegeId: 'col-b', status: 'pending', journalNo: 'JN2' },
+  'paymentSettings/current': { bank: 'Bank of Bhutan', graceDays: 7 },
+  'usage/col-a/months/2026-11': { total: 3 },
+  'usage/col-b/months/2026-11': { total: 9 },
+  'auditLog/entry-1': { action: 'Payment approved', actorUid: 'bill-sa' },
+};
+
+async function seedBilling() {
   await testEnvironment.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
-    await setDoc(doc(db, 'groups/course-a'), {
-      name: 'Team A',
-      deadline: '2099-01-01T00:00:00.000Z',
-      courseId: 'course-1',
-      assignmentId: 'project-1',
-      memberIds: ['student-a'],
-      lecturerIds: ['course-lecturer'],
-      submittedToLecturers: [],
-    });
-    await setDoc(doc(db, 'groups/course-a/files/file-a'), { name: 'draft' });
-    await setDoc(doc(db, 'groups/course-b'), {
-      courseId: 'course-1',
-      assignmentId: 'project-1',
-      memberIds: ['student-b'],
-      lecturerIds: ['course-lecturer'],
-      submittedToLecturers: [],
-    });
-    await setDoc(doc(db, 'groups/course-b/files/file-b'), { name: 'draft' });
+    for (const [path, data] of Object.entries(BILLING_DOCS)) await setDoc(doc(db, path), data);
   });
 }
 
-const setCoursesV2 = (on) =>
-  testEnvironment.withSecurityRulesDisabled((context) => setDoc(doc(context.firestore(), 'config/flags'), { courses_v2: on }));
-
-const lecturerDb = () => testEnvironment.authenticatedContext('course-lecturer', { role: 'lecturer' }).firestore();
-const studentDb = (uid) => testEnvironment.authenticatedContext(uid, { role: 'student' }).firestore();
-const newGroup = (uid) => ({ memberIds: [uid], lecturerIds: [], submittedToLecturers: [] });
-
-test('a student not in a course workspace can read neither it nor its files', async () => {
-  await seedCourseWorkspaces();
-  const db = studentDb('not-enrolled');
-  await assertFails(getDoc(doc(db, 'groups/course-a')));
-  await assertFails(getDoc(doc(db, 'groups/course-a/files/file-a')));
+test('a superAdmin reads every billing collection and the audit log', async () => {
+  await seedBilling();
+  for (const path of Object.keys(BILLING_DOCS)) await assertSucceeds(getDoc(doc(superAdmin(), path)));
 });
 
-test('a student reads their own group and not another group in the same project', async () => {
-  await seedCourseWorkspaces();
-  const db = studentDb('student-a');
-  await assertSucceeds(getDoc(doc(db, 'groups/course-a/files/file-a')));
-  await assertFails(getDoc(doc(db, 'groups/course-b')));
-  await assertFails(getDoc(doc(db, 'groups/course-b/files/file-b')));
-});
-
-test('the course lecturer cannot read workspace content before submission', async () => {
-  await seedCourseWorkspaces();
-  await assertSucceeds(getDoc(doc(lecturerDb(), 'groups/course-a')));
-  await assertFails(getDoc(doc(lecturerDb(), 'groups/course-a/files/file-a')));
-});
-
-test('a collegeAdmin cannot read a course workspace or its content', async () => {
-  await seedCourseWorkspaces();
-  const db = testEnvironment.authenticatedContext('college-admin', { role: 'collegeAdmin' }).firestore();
-  await assertFails(getDoc(doc(db, 'groups/course-a')));
-  await assertFails(getDoc(doc(db, 'groups/course-a/files/file-a')));
-});
-
-test('clients cannot change who is in a course workspace, or its name or deadline', async () => {
-  await seedCourseWorkspaces();
-  const student = doc(studentDb('student-a'), 'groups/course-a');
-  await assertFails(updateDoc(student, { memberIds: arrayUnion('friend') }));
-  await assertFails(updateDoc(student, { lecturerIds: arrayUnion('other-lecturer') }));
-  await assertFails(updateDoc(student, { name: 'Renamed' }));
-  await assertFails(updateDoc(student, { deadline: '2100-01-01T00:00:00.000Z' }));
-  await assertFails(updateDoc(doc(lecturerDb(), 'groups/course-a'), { memberIds: arrayUnion('friend') }));
-});
-
-test('clients cannot set or move a workspace\'s course or project', async () => {
-  await seedCourseWorkspaces();
-  await assertFails(updateDoc(doc(studentDb('student-a'), 'groups/course-a'), { courseId: 'course-2' }));
-  await assertFails(updateDoc(doc(studentDb('student-1'), 'groups/group-1'), { courseId: 'course-1' }));
-  await assertFails(setDoc(doc(studentDb('student-z'), 'groups/made-up'), { ...newGroup('student-z'), courseId: 'course-1' }));
-});
-
-test('clients cannot delete a course workspace, but can still hand it in', async () => {
-  await seedCourseWorkspaces();
-  await assertFails(deleteDoc(doc(studentDb('student-a'), 'groups/course-a')));
-  await assertFails(deleteDoc(doc(lecturerDb(), 'groups/course-a')));
-  await assertSucceeds(updateDoc(doc(studentDb('student-a'), 'groups/course-a'), { submittedToLecturers: arrayUnion('course-lecturer') }));
-  await assertSucceeds(getDoc(doc(lecturerDb(), 'groups/course-a/files/file-a')));
-});
-
-test('with courses_v2 off or unset, browsers can still create standalone workspaces', async () => {
-  await assertSucceeds(setDoc(doc(studentDb('student-y'), 'groups/standalone-1'), newGroup('student-y')));
-  await setCoursesV2(false);
-  await assertSucceeds(setDoc(doc(studentDb('student-y'), 'groups/standalone-2'), newGroup('student-y')));
-});
-
-test('with courses_v2 on, browsers cannot create a workspace, and existing ones keep working', async () => {
-  await setCoursesV2(true);
-  try {
-    await assertFails(setDoc(doc(studentDb('student-y'), 'groups/standalone-3'), newGroup('student-y')));
-    await assertFails(setDoc(doc(lecturerDb(), 'groups/standalone-4'), { memberIds: [], lecturerIds: ['course-lecturer'], submittedToLecturers: [] }));
-    await assertSucceeds(getDoc(doc(studentDb('student-y'), 'groups/standalone-1')));
-    await assertSucceeds(setDoc(doc(studentDb('student-y'), 'groups/standalone-1/files/f1'), { name: 'kept working' }));
-    await assertSucceeds(deleteDoc(doc(studentDb('student-y'), 'groups/standalone-2')));
-  } finally {
-    await setCoursesV2(false);
+test('a collegeAdmin reads only their own college, its seats, invites, plan, payments and usage', async () => {
+  await seedBilling();
+  const db = collegeAdmin();
+  for (const path of ['colleges/col-a', 'colleges/col-a/seats/bill-lec', 'colleges/col-a/invites/new@a.edu.bt',
+    'subscriptions/col-a', 'payments/pay-a', 'usage/col-a/months/2026-11', 'paymentSettings/current', 'plans/plan-on']) {
+    await assertSucceeds(getDoc(doc(db, path)));
+  }
+  for (const path of ['colleges/col-b', 'subscriptions/col-b', 'payments/pay-b', 'usage/col-b/months/2026-11',
+    'plans/plan-off', 'auditLog/entry-1']) {
+    await assertFails(getDoc(doc(db, path)));
   }
 });
 
-test('no client reads or writes config/flags', async () => {
-  const db = studentDb('student-y');
-  await assertFails(getDoc(doc(db, 'config/flags')));
-  await assertFails(setDoc(doc(db, 'config/flags'), { courses_v2: false }));
-  await assertFails(setDoc(doc(lecturerDb(), 'config/flags'), { courses_v2: true }));
+test('a collegeAdmin without the collegeId claim reads no college data', async () => {
+  await seedBilling();
+  const db = claims('bill-ca2', { role: 'collegeAdmin' });
+  for (const path of ['colleges/col-a', 'subscriptions/col-a', 'payments/pay-a', 'usage/col-a/months/2026-11']) {
+    await assertFails(getDoc(doc(db, path)));
+  }
+});
+
+test('students and lecturers read no billing data; a lecturer may read their own seat', async () => {
+  await seedBilling();
+  for (const db of [claims('bill-stu', { role: 'student' }), claims('bill-lec', { role: 'lecturer', collegeId: 'col-a' })]) {
+    for (const path of ['colleges/col-a', 'colleges/col-a/invites/new@a.edu.bt', 'plans/plan-on', 'subscriptions/col-a',
+      'payments/pay-a', 'paymentSettings/current', 'usage/col-a/months/2026-11', 'auditLog/entry-1']) {
+      await assertFails(getDoc(doc(db, path)));
+    }
+  }
+  await assertSucceeds(getDoc(doc(claims('bill-lec', { role: 'lecturer' }), 'colleges/col-a/seats/bill-lec')));
+  await assertFails(getDoc(doc(claims('bill-other', { role: 'lecturer' }), 'colleges/col-a/seats/bill-lec')));
+});
+
+test('no client writes billing data or the audit log, not even a superAdmin', async () => {
+  await seedBilling();
+  for (const db of [superAdmin(), collegeAdmin(), claims('bill-lec', { role: 'lecturer' })]) {
+    for (const path of Object.keys(BILLING_DOCS)) {
+      await assertFails(setDoc(doc(db, path), { status: 'approved' }, { merge: true }));
+      await assertFails(deleteDoc(doc(db, path)));
+    }
+    await assertFails(setDoc(doc(db, 'payments/new-pay'), { collegeId: 'col-a', status: 'approved' }));
+    await assertFails(setDoc(doc(db, 'auditLog/new-entry'), { action: 'Payment approved' }));
+  }
+});
+
+test('a collegeAdmin never reads student documents, reports, submissions or grades, even as a group member', async () => {
+  await seedAccess({ unlocked: true });
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await updateDoc(doc(db, 'groups/acc-g'), { memberIds: ['acc-stu', 'acc-stu2', 'bill-ca'] });
+    await setDoc(doc(db, 'groups/acc-g/grades/acc-stu'), { grade: 7, lecturerId: 'acc-lec' });
+    await setDoc(doc(db, 'groups/acc-g/overrides/o-ca'), { grade: 7, lecturerId: 'acc-lec' });
+    await setDoc(doc(db, 'analytics/acc-g/members/acc-stu'), { edits: 3 });
+    await setDoc(doc(db, 'submissions/ca-sub'), { workspaceId: 'acc-g', submittedBy: 'acc-stu', lecturerId: 'acc-lec' });
+  });
+  const db = collegeAdmin();
+  for (const path of [...ACC_CONTENT, 'documents/acc-done', 'groups/acc-g/grades/acc-stu', 'groups/acc-g/overrides/o-ca',
+    'analytics/acc-g/members/acc-stu', 'submissions/ca-sub']) {
+    await assertFails(getDoc(doc(db, path)));
+  }
+  await assertFails(setDoc(doc(db, 'documents/acc-open'), { fileId: 'acc-open', groupId: 'acc-g', text: 'x' }));
+  // The student members still read their own work.
+  await assertSucceeds(getDoc(doc(student(), 'documents/acc-open')));
+  await assertSucceeds(getDoc(doc(student(), 'groups/acc-g/grades/acc-stu')));
+});
+
+test('users cannot set their own collegeId or suspended flag', async () => {
+  await seedUser('self-1', { uid: 'self-1', name: 'Me' });
+  const db = as('self-1', 'lecturer');
+  await assertFails(update(doc(db, 'users/self-1'), { collegeId: 'col-a' }));
+  await assertFails(update(doc(db, 'users/self-1'), { suspended: false }));
+  await assertSucceeds(update(doc(db, 'users/self-1'), { name: 'New name' }));
+  await assertFails(setDoc(doc(as('self-2', 'lecturer'), 'users/self-2'), { name: 'X', collegeId: 'col-a' }));
+});
+
+test('anyone may look up one college by email domain, but not list or write the lookup', async () => {
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'collegeDomains/cst.edu.bt'), { collegeId: 'col-a', name: 'CST' });
+  });
+  const anon = testEnvironment.unauthenticatedContext().firestore();
+  await assertSucceeds(getDoc(doc(anon, 'collegeDomains/cst.edu.bt')));
+  await assertFails(getDocs(collection(anon, 'collegeDomains')));
+  for (const db of [anon, superAdmin()]) {
+    await assertFails(setDoc(doc(db, 'collegeDomains/evil.edu'), { collegeId: 'col-a', name: 'Fake' }));
+  }
+});
+
+test("a module group's assignment and deadline are the server's; its members keep the rest", async () => {
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    const base = { name: 'Team', memberIds: ['mod-stu'], lecturerIds: ['mod-lec'], submittedToLecturers: [], deadline: '2027-01-01T00:00:00Z' };
+    await setDoc(doc(context.firestore(), 'groups/mod-g'), { ...base, assignmentId: 'as-1', courseId: 'co-1' });
+    await setDoc(doc(context.firestore(), 'groups/free-g'), base);
+  });
+  const db = testEnvironment.authenticatedContext('mod-stu', { role: 'student' }).firestore();
+  await assertFails(update(doc(db, 'groups/mod-g'), { deadline: '2028-01-01T00:00:00Z' }));
+  await assertFails(update(doc(db, 'groups/mod-g'), { assignmentId: 'as-2' }));
+  await assertFails(update(doc(db, 'groups/free-g'), { assignmentId: 'as-1' }));
+  await assertFails(setDoc(doc(db, 'groups/mod-new'), { name: 'X', memberIds: ['mod-stu'], lecturerIds: [], submittedToLecturers: [], assignmentId: 'as-1' }));
+  await assertSucceeds(update(doc(db, 'groups/mod-g'), { name: 'Renamed' }));
+  await assertSucceeds(update(doc(db, 'groups/free-g'), { deadline: '2028-01-01T00:00:00Z' }));
 });

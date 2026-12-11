@@ -1,0 +1,1357 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Peerlytics Prototype</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Great+Vibes&family=Oswald:wght@500&display=swap">
+<style>
+/* Layout: same shell as the live app — white header, left sidebar, mint canvas with soft waves; a slim prototype bar on top switches role and subscription state. */
+:root{
+  --bg:#eef6f1; --wave:#dcefe4; --wave2:#e6f3ec;
+  --surface:#ffffff; --surface-2:#f5f8f6; --line:#e1e8e4; --chip:#eceeed;
+  --fg:#16211b; --muted:#5d6c64; --faint:#a4b1aa;
+  --accent:#148a64; --accent-2:#0d6a4c; --accent-soft:#e2f2ea; --on-accent:#ffffff;
+  --warn:#9a5b00; --warn-soft:#fff2d8; --danger:#b8352a; --danger-soft:#fde8e5;
+  --info:#2b5f8a; --info-soft:#e4eef7; --avatar:#ec7a28;
+  --proto:#1d2a24; --proto-fg:#e7efe9;
+  --shadow:0 1px 2px rgba(20,60,40,.05),0 6px 20px rgba(20,60,40,.06);
+  --font:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --script:"Great Vibes","Brush Script MT",cursive;
+  --cond:"Oswald","Arial Narrow",sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0e1713; --wave:#14231c; --wave2:#111e18;
+  --surface:#16211c; --surface-2:#1b2822; --line:#28382f; --chip:#22302a;
+  --fg:#e4eee8; --muted:#9db0a6; --faint:#5f7068;
+  --accent:#2fb886; --accent-2:#1d8f66; --accent-soft:#163a2c; --on-accent:#06130d;
+  --warn:#f0b65c; --warn-soft:#3a2c12; --danger:#ff8070; --danger-soft:#3e1d19;
+  --info:#8cc0ea; --info-soft:#17293a; --avatar:#e0732a;
+  --proto:#070d0a; --proto-fg:#cfe0d6;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 20px rgba(0,0,0,.25);
+  color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0e1713; --wave:#14231c; --wave2:#111e18;
+  --surface:#16211c; --surface-2:#1b2822; --line:#28382f; --chip:#22302a;
+  --fg:#e4eee8; --muted:#9db0a6; --faint:#5f7068;
+  --accent:#2fb886; --accent-2:#1d8f66; --accent-soft:#163a2c; --on-accent:#06130d;
+  --warn:#f0b65c; --warn-soft:#3a2c12; --danger:#ff8070; --danger-soft:#3e1d19;
+  --info:#8cc0ea; --info-soft:#17293a; --avatar:#e0732a;
+  --proto:#070d0a; --proto-fg:#cfe0d6;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 20px rgba(0,0,0,.25);
+  color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--font);font-size:15px;line-height:1.5}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+h1,h2,h3{margin:0;text-wrap:balance}
+.num{font-variant-numeric:tabular-nums}
+
+/* prototype bar */
+.proto{background:var(--proto);color:var(--proto-fg);padding-block:8px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;font-size:13px}
+.proto b{font-weight:600;letter-spacing:.06em;text-transform:uppercase;font-size:11px;opacity:.8}
+.seg{display:inline-flex;background:rgba(255,255,255,.08);border-radius:999px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{border:0;background:transparent;color:inherit;padding:4px 12px;border-radius:999px;font-size:13px}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);font-weight:600}
+.proto select{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:4px 8px;color:var(--proto-fg)}
+.proto select option{color:#111;background:#fff}
+.proto .ghost{background:transparent;border:1px solid rgba(255,255,255,.2);border-radius:8px;padding:4px 10px;color:inherit;font-size:13px}
+.proto .tag{margin-left:auto;opacity:.7}
+
+/* header */
+.top{background:var(--surface);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;padding-block:14px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.logo{display:flex;align-items:center;text-decoration:none;color:var(--fg)}
+.logo .mark{background:linear-gradient(135deg,#7fcf9f,#4fb07a);height:48px;padding:0 4px 0 6px;display:flex;align-items:center;font-family:var(--script);font-size:38px;color:#0d2a1c;line-height:1}
+.logo .word{font-family:var(--cond);font-size:30px;letter-spacing:.01em;margin-left:2px}
+.top .spacer{flex:1}
+.hbtn{background:var(--chip);border:1px solid var(--line);border-radius:10px;padding:8px 16px;min-height:42px;display:inline-flex;align-items:center;gap:8px;position:relative}
+.hbtn:hover{border-color:var(--faint)}
+.dot{position:absolute;top:-5px;right:-5px;background:var(--danger);color:#fff;font-size:11px;font-weight:700;border-radius:999px;min-width:19px;height:19px;display:grid;place-items:center;padding:0 5px}
+.who{display:flex;align-items:center;gap:10px;background:var(--chip);border:1px solid var(--line);border-radius:12px;padding:6px 14px 6px 8px}
+.av{width:40px;height:40px;border-radius:50%;background:var(--avatar);color:#fff;font-weight:700;display:grid;place-items:center;font-size:14px;flex:none}
+.who small{display:block;color:var(--muted);font-size:12px;line-height:1.2}
+.who span{font-weight:600;line-height:1.2}
+
+/* shell */
+.shell{display:grid;grid-template-columns:300px minmax(0,1fr);min-height:calc(100vh - 120px)}
+.side{background:var(--surface);border-right:1px solid var(--line);padding:16px 16px 18px;display:flex;flex-direction:column;gap:4px}
+.nav{display:flex;align-items:center;gap:14px;width:100%;text-align:left;border:0;background:transparent;padding:12px 18px;border-radius:12px;font-size:16px;font-weight:500;color:var(--fg)}
+.nav:hover{background:var(--surface-2)}
+.nav svg{flex:none}
+.nav.on{background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--on-accent);font-weight:700;box-shadow:0 6px 16px rgba(20,138,100,.25)}
+.nav .sub{display:block;font-size:12.5px;color:var(--warn);font-weight:500}
+.nav.locked{color:var(--faint);cursor:default;font-size:15px;padding:9px 18px}
+.nav.locked:hover{background:transparent}
+.nav .lk{margin-left:auto;font-size:12px;color:var(--faint)}
+.nav .badge{margin-left:auto;background:var(--danger);color:#fff;border-radius:999px;font-size:12px;font-weight:700;padding:1px 8px}
+.nav.on .badge{background:var(--on-accent);color:var(--accent-2)}
+.sect{font-size:12px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);padding:18px 8px 6px}
+.side .grow{flex:1}
+.online{border:1px solid var(--line);border-radius:12px;padding:12px 16px;display:flex;align-items:center;gap:10px;color:var(--muted);margin-top:14px}
+.online i{width:8px;height:8px;border-radius:50%;background:var(--accent)}
+
+.main{position:relative;overflow:hidden;background:
+  radial-gradient(120% 80% at 110% -10%,var(--wave) 0 38%,transparent 38.5%),
+  radial-gradient(90% 70% at -15% 110%,var(--wave) 0 40%,transparent 40.5%),
+  linear-gradient(160deg,var(--wave2),var(--bg) 60%)}
+.page{position:relative;max-width:1180px;margin:0 auto;padding-block:40px 56px;padding-left:max(16px,4vw);padding-right:max(16px,4vw);display:flex;flex-direction:column;gap:22px}
+.ver{position:absolute;right:16px;bottom:10px;font-size:12.5px;color:var(--muted)}
+
+.ph{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.ph h1{font-size:34px;font-weight:800;letter-spacing:-.02em}
+.ph p{margin:6px 0 0;color:var(--muted);font-size:16px;max-width:62ch}
+.crumb{font-size:13px;color:var(--muted);margin-bottom:6px}
+.crumb button{border:0;background:none;color:var(--accent);padding:0;font-weight:600}
+
+/* components */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:24px;box-shadow:var(--shadow);min-width:0}
+.card h2{font-size:19px;font-weight:700;margin-bottom:14px}
+.card h3{font-size:16px;font-weight:700}
+.btn{border:0;border-radius:12px;padding:11px 20px;font-weight:700;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--on-accent);display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.btn:hover{filter:brightness(1.06)}
+.btn.lg{padding:14px 28px;font-size:16px}
+.btn.sec{background:var(--surface);color:var(--fg);border:1px solid var(--line);font-weight:600}
+.btn.danger{background:var(--danger);color:#fff}
+.btn.ghost-d{background:var(--surface);border:1px solid var(--line);color:var(--danger);font-weight:600}
+.btn.sm{padding:7px 12px;font-size:13.5px;border-radius:10px}
+.btn[disabled]{opacity:.45;cursor:not-allowed;filter:grayscale(.4)}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.field label{font-size:13.5px;font-weight:600}
+.field .hint{font-size:12.5px;color:var(--muted)}
+.field .err{font-size:13px;color:var(--danger);font-weight:600}
+.in{background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;width:100%;min-height:48px}
+.in:focus{outline:2px solid var(--accent);outline-offset:0;border-color:transparent}
+.in.bad{border-color:var(--danger);background:var(--danger-soft)}
+textarea.in{min-height:96px;resize:vertical}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;padding:3px 10px;border-radius:999px;white-space:nowrap}
+.pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.p-ok{background:var(--accent-soft);color:var(--accent-2)}
+.p-warn{background:var(--warn-soft);color:var(--warn)}
+.p-bad{background:var(--danger-soft);color:var(--danger)}
+.p-info{background:var(--info-soft);color:var(--info)}
+.p-mute{background:var(--chip);color:var(--muted)}
+:root[data-theme="dark"] .p-ok{color:var(--accent)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .p-ok{color:var(--accent)}}
+.ex{font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);background:var(--chip);border-radius:6px;padding:2px 8px}
+
+.tw{overflow-x:auto;margin:0 -24px;padding:0 24px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th{text-align:left;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:700;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:13px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+td .s{display:block;font-size:12.5px;color:var(--muted)}
+td.r,th.r{text-align:right}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:13.5px;letter-spacing:.02em}
+.acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+
+.banner{display:flex;gap:14px;align-items:center;flex-wrap:wrap;border-radius:14px;padding:14px 18px;font-size:14.5px;border:1px solid transparent}
+.banner .t{flex:1;min-width:220px}
+.banner strong{display:block}
+.b-warn{background:var(--warn-soft);color:var(--warn);border-color:color-mix(in srgb,var(--warn) 25%,transparent)}
+.b-bad{background:var(--danger-soft);color:var(--danger);border-color:color-mix(in srgb,var(--danger) 25%,transparent)}
+.b-info{background:var(--info-soft);color:var(--info)}
+.b-ok{background:var(--accent-soft);color:var(--accent-2)}
+.banner .t span{color:var(--fg);opacity:.85}
+
+.kpi{display:flex;flex-direction:column;gap:4px;padding:20px}
+.kpi .k{font-size:12.5px;color:var(--muted);font-weight:600}
+.kpi .v{font-size:28px;font-weight:800;letter-spacing:-.02em}
+.kpi .d{font-size:12.5px;color:var(--muted)}
+.meter{height:9px;background:var(--chip);border-radius:999px;overflow:hidden}
+.meter i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent-2));border-radius:999px}
+.meter.w i{background:var(--warn)}
+.mrow{display:flex;justify-content:space-between;font-size:13.5px;margin-bottom:6px;gap:10px}
+
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs button{border:0;background:none;padding:10px 14px;font-weight:600;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabs button[aria-selected="true"]{color:var(--accent);border-bottom-color:var(--accent)}
+.tabs .c{background:var(--chip);border-radius:999px;font-size:12px;padding:0 7px;margin-left:6px}
+
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chipb{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:5px 12px;font-size:13.5px;font-weight:600}
+.chipb[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-2)}
+
+/* stepper */
+.steps{display:flex;gap:0;list-style:none;margin:0;padding:0;counter-reset:s;flex-wrap:wrap}
+.steps li{flex:1;min-width:120px;display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;color:var(--muted);padding:6px 10px 6px 0}
+.steps li b{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;border:2px solid var(--line);background:var(--surface);flex:none;font-size:13px}
+.steps li.done b{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.steps li.now{color:var(--fg)}
+.steps li.now b{border-color:var(--accent);color:var(--accent)}
+
+.plan{border:2px solid var(--line);border-radius:16px;padding:20px;background:var(--surface);text-align:left;display:flex;flex-direction:column;gap:8px;min-width:0}
+.plan:hover{border-color:var(--faint)}
+.plan[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft)}
+.plan .price{font-size:28px;font-weight:800;letter-spacing:-.02em}
+.plan .price small{font-size:14px;font-weight:600;color:var(--muted)}
+.plan ul{margin:4px 0 0;padding-left:18px;color:var(--muted);font-size:14px}
+
+.paybox{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:24px;align-items:start}
+.kv{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px 16px;font-size:14.5px}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0;font-weight:600;min-width:0;overflow-wrap:anywhere}
+.ref{display:flex;align-items:center;gap:12px;background:var(--accent-soft);border:1px dashed var(--accent);border-radius:14px;padding:14px 16px;flex-wrap:wrap}
+.ref .code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:24px;font-weight:800;letter-spacing:.12em;color:var(--accent-2)}
+:root[data-theme="dark"] .ref .code{color:var(--accent)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .ref .code{color:var(--accent)}}
+.qr{width:190px;max-width:100%;aspect-ratio:1;border-radius:14px;border:1px solid var(--line);background:#fff;padding:12px;display:grid;place-items:center}
+.qr canvas{width:100%;height:100%;image-rendering:pixelated}
+.qr-cap{font-size:12px;color:var(--muted);text-align:center;margin-top:6px}
+.how{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:14.5px}
+
+.tl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:0}
+.tl li{display:flex;gap:14px;padding-bottom:18px;position:relative}
+.tl li::after{content:"";position:absolute;left:13px;top:30px;bottom:2px;width:2px;background:var(--line)}
+.tl li:last-child::after{display:none}
+.tl b{width:28px;height:28px;border-radius:50%;flex:none;display:grid;place-items:center;border:2px solid var(--line);background:var(--surface);font-size:13px}
+.tl li.done b{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.tl li.now b{border-color:var(--warn);color:var(--warn)}
+.tl .s{color:var(--muted);font-size:13.5px}
+
+.ws{display:flex;flex-direction:column;gap:12px}
+.wsc{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.wsc .ic{width:46px;height:46px;border-radius:12px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;flex:none}
+.wsc .t{flex:1;min-width:200px}
+.stack{display:flex}
+.stack .av{width:30px;height:30px;font-size:11px;border:2px solid var(--surface);margin-left:-8px}
+.stack .av:first-child{margin-left:0}
+.empty{text-align:center;padding:40px 16px;color:var(--muted)}
+.empty h3{color:var(--fg);font-size:22px;margin:6px 0}
+
+.bars{display:flex;flex-direction:column;gap:12px}
+.hb{display:grid;grid-template-columns:150px minmax(0,1fr) 70px;gap:12px;align-items:center;font-size:14px}
+.hb .meter{height:12px}
+
+.chart svg{width:100%;height:auto;display:block}
+.chart text{fill:var(--muted);font-size:12px;font-family:var(--font)}
+
+.audit{display:flex;flex-direction:column}
+.audit li{display:grid;grid-template-columns:150px minmax(0,1fr);gap:14px;padding:12px 0;border-bottom:1px solid var(--line);font-size:14px}
+.audit li:last-child{border-bottom:0}
+.audit .w{color:var(--muted);font-size:13px}
+.audit ul{list-style:none;margin:0;padding:0}
+
+/* modal + toast + notifications */
+.scrim{position:fixed;inset:0;background:rgba(8,20,14,.45);display:grid;place-items:center;z-index:50;padding:16px}
+.modal{background:var(--surface);border-radius:20px;width:min(560px,100%);max-height:calc(100vh - 32px);overflow:auto;padding:26px;box-shadow:0 20px 60px rgba(0,0,0,.3);display:flex;flex-direction:column;gap:16px}
+.modal h2{font-size:20px}
+.modal .foot{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.shot{border-radius:12px;background:var(--surface-2);border:1px solid var(--line);padding:18px;font-size:14px;display:flex;flex-direction:column;gap:6px}
+.shot .big{font-size:26px;font-weight:800}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--fg);color:var(--bg);padding:12px 20px;border-radius:12px;font-weight:600;z-index:60;box-shadow:0 10px 30px rgba(0,0,0,.25);max-width:calc(100% - 32px)}
+.notes{position:absolute;top:calc(100% + 10px);right:0;width:min(360px,92vw);background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 20px 50px rgba(0,0,0,.18);z-index:40;padding:8px;text-align:left}
+.notes h4{margin:6px 10px 8px;font-size:14px}
+.notes .n{padding:10px;border-radius:10px;font-size:13.5px;display:flex;flex-direction:column;gap:2px}
+.notes .n:hover{background:var(--surface-2)}
+.notes .n small{color:var(--muted)}
+.bellwrap{position:relative}
+
+@media (max-width:1000px){.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}.grid3{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:860px){
+  .shell{grid-template-columns:minmax(0,1fr)}
+  .side{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px 12px;gap:6px}
+  .side .sect,.side .grow,.online,.nav.locked{display:none}
+  .nav{width:auto;white-space:nowrap;padding:9px 14px;font-size:14.5px}
+  .nav .sub{display:none}
+  .grid2,.paybox{grid-template-columns:minmax(0,1fr)}
+  .who .nm,.hbtn .lbl{display:none}
+  .logo .mark{height:40px;font-size:30px}.logo .word{font-size:24px}
+  .top{gap:8px}.hbtn{padding:6px 10px}
+}
+@media (max-width:520px){
+  .grid4,.grid3{grid-template-columns:minmax(0,1fr)}
+  .ph h1{font-size:27px}
+  .kv{grid-template-columns:minmax(0,1fr)}.kv dd{margin-bottom:6px}
+  .hb{grid-template-columns:100px minmax(0,1fr) 54px}
+  .audit li{grid-template-columns:minmax(0,1fr)}
+  .card{padding:18px}.tw{margin:0 -18px;padding:0 18px}
+  .who{padding:4px}.logout{display:none}
+}
+@media (prefers-reduced-motion:no-preference){.toast{animation:up .25s ease}@keyframes up{from{opacity:0;transform:translate(-50%,8px)}}}
+
+/* workspace editor */
+.wsgrid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;align-items:start}
+@media (max-width:1100px){.wsgrid{grid-template-columns:minmax(0,1fr)}}
+.tb{display:flex;gap:6px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line);margin-bottom:14px}
+.tb button{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:5px 11px;font-size:13.5px;font-weight:600}
+.tb button:hover{border-color:var(--faint)}
+.doc{min-height:360px;display:flex;flex-direction:column;gap:2px;font-size:16px;line-height:1.65}
+.doc.rep{min-height:0}
+.brow{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:8px;align-items:start;border-radius:8px;padding:2px 4px}
+.brow:focus-within{background:var(--surface-2)}
+.ga{font-size:10.5px;font-weight:700;color:#fff;background:var(--c);border-radius:6px;padding:1px 0;text-align:center;margin-top:5px;opacity:.85}
+.blk{outline:none;min-height:1.65em;white-space:pre-wrap;overflow-wrap:anywhere;padding:2px 0}
+.blk:empty::before{content:attr(data-ph);color:var(--faint)}
+.t-h2 .blk{font-size:20px;font-weight:700;padding-top:10px}
+.t-h2 .ga{margin-top:15px}
+.t-li .blk{display:list-item;list-style:disc;margin-left:20px}
+.flag{font-size:11px;font-weight:700;color:var(--warn);background:var(--warn-soft);border-radius:6px;padding:1px 6px;margin-top:6px;white-space:nowrap}
+.flag.ai{color:var(--danger);background:var(--danger-soft)}
+.brow.typing .blk::after{content:"";display:inline-block;width:2px;height:1.1em;background:var(--c);vertical-align:text-bottom;margin-left:1px}
+@media (prefers-reduced-motion:no-preference){.brow.typing .blk::after{animation:blink 1s steps(2) infinite}@keyframes blink{50%{opacity:0}}}
+.pres{display:flex;align-items:center;gap:4px}
+.pres .av{width:34px;height:34px;font-size:12px;box-shadow:0 0 0 2px var(--surface)}
+.pres small{color:var(--muted);font-size:12.5px;margin-left:6px}
+.hl-ai{background:var(--danger-soft);box-shadow:inset 3px 0 0 var(--danger)}
+.hl-paste{background:var(--warn-soft);box-shadow:inset 3px 0 0 var(--warn)}
+.rep .brow{padding:6px 8px;margin-bottom:4px}
+.av.sm{width:24px;height:24px;font-size:10px}
+.task{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px;cursor:pointer}
+.task input{margin-top:3px;width:17px;height:17px;accent-color:var(--accent);flex:none}
+.task.done .tt{text-decoration:line-through;color:var(--muted)}
+.mini{font-size:12.5px;color:var(--muted)}
+.lrow{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+.lrow:last-child{border-bottom:0}
+.lrow .av{width:32px;height:32px;font-size:11.5px}
+.live{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--accent-2)}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--accent)}
+.live.idle{color:var(--muted)}.live.idle i{background:var(--faint)}
+.tip{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border:1px dashed var(--line);border-radius:14px;padding:10px 14px;font-size:13.5px;color:var(--muted);background:var(--surface)}
+.tip select{min-height:36px;padding:4px 10px;width:auto}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.legend span{display:inline-flex;gap:6px;align-items:center}
+.legend i{width:14px;height:14px;border-radius:4px;display:inline-block}
+.gt td{white-space:nowrap}
+.gt .fin{font-size:18px;font-weight:800}
+.wform{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:12px;align-items:end}
+@media (max-width:860px){.wform{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* calendar */
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.cal .h{font-size:12px;font-weight:700;color:var(--muted);text-align:center;padding-bottom:2px}
+.cal .d{min-height:92px;border:1px solid var(--line);border-radius:10px;padding:6px 8px;background:var(--surface);font-size:12.5px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.cal .d.o{visibility:hidden}
+.cal .d.today{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.cal .d b{font-weight:700}
+.cal .ev{background:var(--accent-soft);color:var(--accent-2);border-radius:6px;padding:2px 6px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal .ev.w{background:var(--warn-soft);color:var(--warn)}
+@media (max-width:640px){.cal .d{min-height:56px;padding:4px}.cal .ev{font-size:0;height:6px;padding:0}}
+</style>
+
+<div class="proto" role="region" aria-label="Prototype controls">
+  <b>Prototype</b>
+  <div class="seg" id="roleSeg" role="group" aria-label="View as role"></div>
+  <label class="row" style="gap:8px">Lecturer subscription
+    <select id="subSel">
+      <option value="active">Active</option>
+      <option value="expiring">Ends in 7 days</option>
+      <option value="grace">In grace period</option>
+      <option value="readonly">Read-only</option>
+    </select>
+  </label>
+  <button class="ghost" id="resetBtn" type="button">Reset demo</button>
+  <span class="tag">Example data · saved in this browser · open in two tabs to co-edit</span>
+</div>
+<div id="app"></div>
+<div id="layer"></div>
+
+<script>
+(function(){
+/* ---------- icons ---------- */
+const P={
+ folder:'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+ book:'M6 3h11a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM4 17a2 2 0 0 1 2-2h12',
+ stack:'M4 5h16v5H4zM4 14h16v5H4z',
+ cal:'M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM4 10h16M8 3v4M16 3v4',
+ chart:'M4 20h16M7 16V10M12 16V6M17 16v-4',
+ check:'M5 4h14v16H5zM9 12l2 2 4-4',
+ card:'M3 6h18v12H3zM3 10h18M7 15h4',
+ grid:'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+ users:'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M16 4.5a3 3 0 0 1 0 6M21 20c0-2.6-1.6-4.5-4-5.2',
+ inbox:'M4 13l2.5-8h11L20 13v6H4zM4 13h5l1 2h4l1-2h5',
+ tag:'M3 12V4h8l9 9-8 8zM7.5 8.5h.01',
+ bank:'M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18',
+ building:'M5 21V5l7-2v18M12 7h7v14M8 8h1M8 12h1M8 16h1M15 11h1M15 15h1',
+ list:'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
+ bell:'M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0',
+ lock:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+ copy:'M9 9h11v11H9zM5 15H4V4h11v1',
+ plus:'M12 5v14M5 12h14',
+ doc:'M7 3h7l5 5v13H7zM14 3v5h5',
+ shield:'M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z',
+};
+const I=(n,s=22)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nu=n=>'Nu. '+Number(n).toLocaleString('en-IN');
+const METHODS=['mBoB transfer (Bank of Bhutan)','mBoB QR scan','mPAY (BNB)','TPay (T Bank)','DK Bank','DrukPNB mBanking','BDBL','Cash deposit at BoB branch'];
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const D=s=>{const d=new Date(s+'T00:00:00');return d.getDate()+' '+MON[d.getMonth()]+' '+d.getFullYear()};
+const add=(s,n)=>{const d=new Date(s+'T00:00:00');d.setDate(d.getDate()+n);return d.toISOString().slice(0,10)};
+const diff=(a,b)=>Math.round((new Date(b+'T00:00:00')-new Date(a+'T00:00:00'))/864e5);
+const TODAY='2026-11-06';
+
+/* ---------- group members + document blocks ---------- */
+const MEM={PW:'Pema Wangmo',JT:'Jigme Tobgay',SC:'Sonam Choki',TY:'Tenzin Yeshi',UT:'Ugyen Tshomo',DL:'Dechen Lhamo',KW:'Kinga Wangmo',NY:'Nima Yangchen'};
+const COL=['#148a64','#2b6cb0','#c05621','#805ad5','#b83280','#2c7a7b','#975a16','#4a5568'];
+const colOf=i=>COL[Math.max(0,Object.keys(MEM).indexOf(i))%COL.length];
+const avatar=(i,cls='')=>`<span class="av ${cls}" style="background:${colOf(i)}" title="${esc(MEM[i]||i)}">${esc(i)}</span>`;
+const AIRX=/\b(delve|furthermore|moreover|in conclusion|it is important to note|tapestry|leverag\w*|seamless\w*|robust)\b/i;
+let BIDN=0;const bid=()=>'b'+Date.now().toString(36)+(BIDN++).toString(36)+Math.random().toString(36).slice(2,5);
+const blk=(author,text,type='p',extra={})=>({id:bid(),author,text,type,ai:AIRX.test(text),...extra});
+const clone=o=>JSON.parse(JSON.stringify(o));
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const nowT=()=>new Date().toTimeString().slice(0,5);
+function newWs(key,cid,proj,group,members,tabs,o={}){
+ return {key,course:cid,project:proj,group,members:[...members],tabs,
+  stats:o.stats||Object.fromEntries(members.map(i=>[i,{active:0,edits:0,pastes:0}])),
+  days:o.days||{},pastes:o.pastes||[],tasks:o.tasks||[],versions:o.versions||[],
+  status:o.status||'open',submittedAt:o.submittedAt||null,auto:false,extDue:null,editCount:0,
+  grade:{w:{time:.25,edits:.25,writing:.25,tasks:.25},ov:{},released:!!o.released}};
+}
+function seedWs(){
+ const W={};
+ const t1=[{id:'r',name:'Report',blocks:[
+   blk('PW','1. Introduction','h2'),
+   blk('PW','Peerlytics is a shared writing space for student groups. It records who wrote what, so a lecturer can grade each member fairly instead of giving one mark to the whole group.'),
+   blk('JT','2. System design','h2'),
+   blk('JT','The frontend is a React app on Firebase Hosting. The API, the collaboration server and PostgreSQL run in Docker containers on one server managed with k3s.'),
+   blk('SC','Furthermore, it is important to note that the architecture leverages a robust and seamless microservice tapestry to deliver value to every stakeholder.'),
+   blk('TY','3. Security','h2'),
+   blk('TY','OWASP ZAP is a free, open-source scanner that finds security weaknesses in running web applications.','p',{pasted:true,pasteBy:'TY'}),
+   blk('TY','We run Snyk and Gitleaks on every pull request, and a ZAP baseline scan against staging every night.')]},
+  {id:'f',name:'References',blocks:[blk('PW','Yjs documentation, docs.yjs.dev','li'),blk('JT','Hocuspocus documentation, tiptap.dev/docs/hocuspocus','li')]}];
+ W['cte412|Group report']=newWs('cte412|Group report','cte412','Group report','Group 3',['PW','JT','SC','TY'],t1,{
+  stats:{PW:{active:4210,edits:310,pastes:0},JT:{active:3620,edits:260,pastes:0},SC:{active:880,edits:70,pastes:0},TY:{active:2140,edits:150,pastes:1}},
+  days:{'2026-10-29':{PW:40,JT:22},'2026-10-30':{PW:35,JT:41,TY:12},'2026-11-01':{PW:60,JT:50,SC:20,TY:30},'2026-11-03':{PW:80,JT:70,TY:48},'2026-11-04':{PW:55,JT:47,SC:50,TY:40},'2026-11-05':{PW:40,JT:30,TY:20}},
+  pastes:[{ini:'TY',text:'OWASP ZAP is a free, open-source scanner that finds security weaknesses in running web applications.',chars:101,at:'3 Nov, 22:41',tab:'r'}],
+  tasks:[{id:'k1',title:'Write the introduction',owner:'PW',tab:'r',due:'2026-11-03',done:true},{id:'k2',title:'System design section',owner:'JT',tab:'r',due:'2026-11-04',done:true},{id:'k3',title:'Security section',owner:'TY',tab:'r',due:'2026-11-06',done:false},{id:'k4',title:'Proofread the whole report',owner:'SC',tab:'r',due:'2026-11-07',done:false},{id:'k5',title:'Reference list',owner:'PW',tab:'f',due:'2026-11-06',done:true}],
+  versions:[{id:'v0',at:'4 Nov, 21:10',by:'JT',label:'Saved by Jigme Tobgay',tabs:clone(t1)}]});
+ const t2=[{id:'r',name:'Write-up',blocks:[
+   blk('PW','Lab 2: REST endpoints','h2'),
+   blk('PW','We built three endpoints for the library service: list books, add a book and borrow a book.'),
+   blk('UT','Each endpoint checks its input with Zod and returns a clear error message when a field is missing.'),
+   blk('DL','A 422 status means the server understood the request format but could not process the data inside it.','p',{pasted:true,pasteBy:'DL'}),
+   blk('DL','In conclusion, it is important to note that our solution seamlessly delivers robust value.')]}];
+ W['cte305|Lab 2 write-up']=newWs('cte305|Lab 2 write-up','cte305','Lab 2 write-up','Group 7',['PW','UT','DL'],t2,{
+  stats:{PW:{active:2400,edits:180,pastes:0},UT:{active:2010,edits:150,pastes:0},DL:{active:700,edits:40,pastes:1}},
+  days:{'2026-10-25':{PW:60,UT:40},'2026-10-27':{PW:70,UT:70,DL:15},'2026-10-29':{PW:50,UT:40,DL:25}},
+  pastes:[{ini:'DL',text:'A 422 status means the server understood the request format but could not process the data inside it.',chars:104,at:'29 Oct, 21:50',tab:'r'}],
+  tasks:[{id:'k1',title:'Build the three endpoints',owner:'PW',tab:'r',due:'2026-10-27',done:true},{id:'k2',title:'Input validation',owner:'UT',tab:'r',due:'2026-10-28',done:true},{id:'k3',title:'Error codes summary',owner:'DL',tab:'r',due:'2026-10-29',done:true}],
+  status:'submitted',submittedAt:'29 Oct 2026, 22:05'});
+ return W;
+}
+
+/* ---------- state ---------- */
+const PEOPLE={
+ student:{name:'Pema Wangmo',ini:'PW',role:'student'},
+ lecturer:{name:'Karma Dorji',ini:'KD',role:'lecturer'},
+ collegeAdmin:{name:'Dorji Lhamo',ini:'DL',role:'collegeAdmin · CST'},
+ superAdmin:{name:'Sangay',ini:'ST',role:'superAdmin'}
+};
+const SUBSTATE={
+ active:{end:'2026-12-12',label:'Active'},
+ expiring:{end:'2026-11-13',label:'Ends soon'},
+ grace:{end:'2026-11-03',label:'Grace period'},
+ readonly:{end:'2026-10-20',label:'Read-only'}
+};
+function fresh(){return{
+ role:'lecturer',view:'lec-billing',sub:'active',endOverride:null,theme:null,
+ flow:{step:1,plan:null,ref:'PL-7F3K',err:{},vals:{}},
+ caflow:{step:1,plan:'col20',ref:'PL-C2W9',err:{},vals:{}},
+ myPending:null,courseId:'cte412',cTab:'projects',
+ courses:[
+  {id:'cte412',code:'CTE412',name:'Integrated Systems Technology',join:'K7Q-2PX',term:'Autumn 2026',students:24,enrolled:true,myGroup:'Group 3',mates:['PW','JT','SC','TY'],
+   desc:'Design, deploy and secure an integrated system as a team. Your group writes the report together; each member\'s contribution is tracked.',
+   projects:[{name:'Group report',due:'2026-11-07T23:59',size:4,groups:6,submitted:2,mine:'In progress'},{name:'Presentation slides',due:'2026-11-20T09:00',size:4,groups:6,submitted:0,mine:'Not started'}]},
+  {id:'cte305',code:'CTE305',name:'Web Engineering',join:'M2D-8LW',term:'Autumn 2026',students:31,enrolled:true,myGroup:'Group 7',mates:['PW','UT','DL'],
+   desc:'Build and document a small web service in teams of three.',
+   projects:[{name:'Team API design doc',due:'2026-11-14T17:00',size:3,groups:11,submitted:0,mine:'In progress'},{name:'Lab 2 write-up',due:'2026-10-29T23:59',size:3,groups:11,submitted:11,mine:'Submitted'}]},
+  {id:'cte210',code:'CTE210',name:'Technical Writing',join:'A9F-4TQ',term:'Autumn 2026',students:18,enrolled:false,myGroup:'Group 2',mates:['PW','KW','NY'],
+   desc:'Plan, draft and peer-review technical documents.',
+   projects:[{name:'Peer-reviewed essay',due:'2026-11-28T23:59',size:3,groups:6,submitted:0,mine:'Not started'}]},
+ ],
+ plans:[
+  {id:'sem',name:'Semester',price:1500,days:150,courses:5,ai:200,kind:'lecturer',active:true},
+  {id:'yr',name:'Yearly',price:2800,days:365,courses:10,ai:500,kind:'lecturer',active:true},
+  {id:'pilot',name:'Pilot',price:0,days:14,courses:2,ai:40,kind:'lecturer',active:true,manual:true},
+  {id:'col20',name:'College · 20 seats',price:25000,days:365,courses:10,ai:4000,kind:'college',seats:20,active:true},
+ ],
+ history:[
+  {date:'2026-07-14',plan:'Semester',amount:1500,journal:'JN83920144',method:'mBoB transfer (Bank of Bhutan)',ref:'PL-2K9D',status:'approved',receipt:'PL-2026-0031'},
+  {date:'2026-02-03',plan:'Pilot',amount:0,journal:'—',ref:'—',status:'manual',receipt:'—'},
+ ],
+ queue:[
+  {id:11,payer:'Tashi Phuntsho',email:'tashi.p@gcbs.edu.bt',college:'Gedu College of Business Studies',plan:'Semester',amount:1500,journal:'JN84102257',method:'mPAY (BNB)',ref:'PL-Q8MZ',paid:'2026-11-04',at:'4 Nov, 18:22',status:'pending'},
+  {id:12,payer:'Kinley Wangchuk',email:'kinley.w@cst.edu.bt',college:'College of Science and Technology',plan:'Yearly',amount:2800,journal:'JN84100391',method:'mBoB transfer (Bank of Bhutan)',ref:'PL-4TRX',paid:'2026-11-05',at:'5 Nov, 09:47',status:'pending'},
+  {id:13,payer:'Dorji Lhamo (collegeAdmin)',email:'dorji.l@cst.edu.bt',college:'College of Science and Technology',plan:'College · 20 seats',amount:25000,journal:'JN84111520',method:'mBoB transfer (Bank of Bhutan)',ref:'PL-C7HN',paid:'2026-11-05',at:'5 Nov, 16:03',status:'pending'},
+  {id:9,payer:'Sonam Choden',email:'sonam.c@sherubtse.edu.bt',college:'Sherubtse College',plan:'Semester',amount:1500,journal:'JN83998012',method:'mBoB QR scan',ref:'PL-M3VE',paid:'2026-11-01',at:'1 Nov, 11:10',status:'approved',by:'Sangay'},
+  {id:8,payer:'Ugyen Tenzin',email:'ugyen.t@jnec.edu.bt',college:'Jigme Namgyel Engineering College',plan:'Semester',amount:1500,journal:'JN83987744',method:'TPay (T Bank)',ref:'PL-9PLA',paid:'2026-10-30',at:'30 Oct, 20:41',status:'rejected',reason:'Journal number not found in mBoB statement.',by:'Sangay'},
+ ],
+ subs:[
+  {owner:'Karma Dorji',type:'Lecturer',college:'CST',plan:'Semester',ends:'2026-12-12',status:'active',grant:'Paid'},
+  {owner:'College of Science and Technology',type:'College',college:'CST',plan:'College · 20 seats',ends:'2027-01-31',status:'active',grant:'Paid'},
+  {owner:'Sonam Choden',type:'Lecturer',college:'Sherubtse',plan:'Semester',ends:'2027-03-30',status:'active',grant:'Paid'},
+  {owner:'Ugyen Tenzin',type:'Lecturer',college:'JNEC',plan:'Semester',ends:'2026-11-02',status:'grace',grant:'Paid'},
+  {owner:'Deki Yangzom',type:'Lecturer',college:'GCBS',plan:'Pilot',ends:'2026-11-18',status:'active',grant:'Manual'},
+  {owner:'Phurba Namgay',type:'Lecturer',college:'CST',plan:'Yearly',ends:'2026-09-28',status:'expired',grant:'Paid'},
+ ],
+ colleges:[
+  {name:'College of Science and Technology',short:'CST',domain:'cst.edu.bt',admins:'Dorji Lhamo',lect:18,seats:'14 / 20'},
+  {name:'Gedu College of Business Studies',short:'GCBS',domain:'gcbs.edu.bt',admins:'—',lect:4,seats:'—'},
+  {name:'Sherubtse College',short:'Sherubtse',domain:'sherubtse.edu.bt',admins:'Tandin Bidha',lect:6,seats:'—'},
+  {name:'Jigme Namgyel Engineering College',short:'JNEC',domain:'jnec.edu.bt',admins:'—',lect:3,seats:'—'},
+ ],
+ users:[
+  {name:'Sangay',email:'sangay@peerlytics.bt',role:'superAdmin',college:'—',on:true},
+  {name:'Dorji Lhamo',email:'dorji.l@cst.edu.bt',role:'collegeAdmin',college:'CST',on:true},
+  {name:'Karma Dorji',email:'karma.d@cst.edu.bt',role:'lecturer',college:'CST',on:true},
+  {name:'Kinley Wangchuk',email:'kinley.w@cst.edu.bt',role:'lecturer',college:'CST',on:true},
+  {name:'Pema Wangmo',email:'pema.w@cst.edu.bt',role:'student',college:'CST',on:true},
+  {name:'Jigme Tobgay',email:'jigme.t@cst.edu.bt',role:'student',college:'CST',on:false},
+ ],
+ lecturers:[
+  {name:'Karma Dorji',email:'karma.d@cst.edu.bt',seat:false,own:'Semester (own)',courses:3},
+  {name:'Kinley Wangchuk',email:'kinley.w@cst.edu.bt',seat:false,own:'Pending payment',courses:1},
+  {name:'Tshering Yangki',email:'tshering.y@cst.edu.bt',seat:true,own:'College seat',courses:4},
+  {name:'Namgay Wangdi',email:'namgay.w@cst.edu.bt',seat:true,own:'College seat',courses:2},
+  {name:'Yeshi Lhendup',email:'yeshi.l@cst.edu.bt',seat:true,own:'College seat',courses:3},
+  {name:'Choki Dema',email:'choki.d@cst.edu.bt',seat:false,own:'None',courses:0},
+ ],
+ seatsUsed:14,
+ audit:[
+  {w:'5 Nov, 21:14',a:'Sangay',act:'Plan edited',t:'Yearly',r:'Price Nu. 3,000 → Nu. 2,800 for second semester'},
+  {w:'1 Nov, 12:02',a:'Sangay',act:'Payment approved',t:'Sonam Choden · JN83998012',r:'Matched in statement'},
+  {w:'31 Oct, 08:15',a:'Sangay',act:'Payment rejected',t:'Ugyen Tenzin · JN83987744',r:'Journal number not found in mBoB statement.'},
+  {w:'28 Oct, 10:40',a:'Sangay',act:'Manual grant',t:'Deki Yangzom · Pilot 14 days',r:'Pilot for GCBS writing course'},
+ ],
+ notes:{
+  lecturer:[{t:'Payment approved',d:'Semester plan active until 12 Dec 2026. Receipt PL-2026-0031.',w:'14 Jul'}],
+  student:[{t:'Deadline tomorrow',d:'Group report for CTE412 closes 7 Nov, 23:59.',w:'Today'}],
+  collegeAdmin:[{t:'Seat request',d:'Choki Dema asked for a college seat.',w:'Yesterday'}],
+  superAdmin:[{t:'New payment to verify',d:'Dorji Lhamo · College · 20 seats · Nu. 25,000',w:'5 Nov'},{t:'New payment to verify',d:'Kinley Wangchuk · Yearly · Nu. 2,800',w:'5 Nov'}],
+ },
+ unread:{lecturer:0,student:1,collegeAdmin:1,superAdmin:2},
+ qtab:'pending',q:'',subf:'all',bell:false,modal:null,projErr:null,
+ ws:seedWs(),wsKey:null,wsTab:null,me:'PW',consent:false,lecKey:'cte305|Lab 2 write-up',lgProj:0,calM:null,
+ payset:{acct:'Peerlytics',num:'XXXX XXXX XXXX',bank:'Bank of Bhutan (mBoB)',verify:'We verify payments within 24 hours (Mon–Sat).',refund:'Refunds within 7 days of approval if no AI analysis has been run.',grace:7},
+}}
+let S=fresh();
+
+/* ---------- derived ---------- */
+const endDate=()=>S.endOverride||SUBSTATE[S.sub].end;
+const daysLeft=()=>diff(TODAY,endDate());
+const readOnly=()=>S.sub==='readonly';
+const pending=()=>S.queue.filter(q=>q.status==='pending').length;
+const lecPlan=()=>S.plans.find(p=>p.id==='sem');
+
+/* ---------- nav ---------- */
+const NAV={
+ student:[['st-courses','My Courses','book'],['sub-work','Submitted Work','stack'],['cal','Calendar','cal']],
+ lecturer:[['lec-courses','Courses','book'],['sub-work','Submitted Work','stack'],['cal','Calendar','cal'],
+   {s:'Analytics tools'},['lec-analysis','Analysis','chart'],['lec-ai','AI Report','check'],['lec-grading','Grading','shield'],
+   {s:'Account'},['lec-billing','Billing','card']],
+ collegeAdmin:[['ca-overview','Overview','grid'],['ca-lecturers','Lecturers','users'],['ca-plan','College plan','card'],['ca-courses','Courses','book'],['ca-usage','Usage','chart']],
+ superAdmin:[{s:'Payments'},['sa-queue','Verify payments','inbox'],['sa-subs','Subscriptions','card'],['sa-plans','Plans','tag'],['sa-payment','Payment settings','bank'],
+   {s:'Platform'},['sa-colleges','Colleges','building'],['sa-users','Users','users'],['sa-reports','Reports','chart'],['sa-audit','Audit log','list']],
+};
+const HOME={student:'st-courses',lecturer:'lec-courses',collegeAdmin:'ca-overview',superAdmin:'sa-queue'};
+const PARENT={'lec-subscribe':'lec-billing','ca-renew':'ca-plan','lec-course':'lec-courses','st-course':'st-courses','st-work':'st-courses','lec-groups':'lec-courses'};
+const SHARED=['sub-work','cal'];
+function roleOf(v){if(SHARED.includes(v))return null;for(const r in NAV){if(NAV[r].some(n=>Array.isArray(n)&&n[0]===v))return r}
+  if(v==='lec-subscribe'||v==='lec-course'||v==='lec-groups')return 'lecturer';if(v==='st-course'||v==='st-work')return 'student';if(v==='ca-renew')return 'collegeAdmin';return null}
+const validView=v=>SHARED.includes(v)||!!roleOf(v);
+
+/* ---------- shell ---------- */
+function shell(body){
+ const p=PEOPLE[S.role];const active=PARENT[S.view]||S.view;
+ const nav=NAV[S.role].map(n=>{
+  if(n.s)return `<div class="sect">${n.s}</div>`;
+  if(n.l)return `<div class="nav locked">${I(n.i,18)}${n.l}<span class="lk">Locked</span></div>`;
+  const [id,label,ic]=n;const b=id==='sa-queue'&&pending()?`<span class="badge num">${pending()}</span>`:'';
+  const sub=id==='lec-billing'&&S.sub!=='active'?`<span class="sub">${SUBSTATE[S.sub].label}</span>`:'';
+  return `<button class="nav${active===id?' on':''}" data-go="${id}">${I(ic)}<span>${label}${sub}</span>${b}</button>`}).join('');
+ const notes=S.notes[S.role];
+ return `
+ <header class="top">
+  <a class="logo" href="#${HOME[S.role]}" aria-label="Peerlytics home"><span class="mark">Peer</span><span class="word">LYTICS</span></a>
+  <div class="spacer"></div>
+  <button class="hbtn" data-act="lang" type="button" aria-label="Switch language">རྫོང་ཁ</button>
+  <button class="hbtn" data-act="theme" type="button">${isDark()?'Light':'Dark'}</button>
+  <div class="bellwrap"><button class="hbtn" data-act="bell" type="button" aria-label="Notifications" aria-expanded="${S.bell}">${I('bell')}${S.unread[S.role]?`<span class="dot num">${S.unread[S.role]}</span>`:''}</button>
+   ${S.bell?`<div class="notes" role="dialog" aria-label="Notifications"><h4>Notifications</h4>${notes.length?notes.map(n=>`<div class="n"><strong>${esc(n.t)}</strong><span>${esc(n.d)}</span><small>${esc(n.w)}</small></div>`).join(''):'<div class="n"><span>No notifications yet.</span></div>'}</div>`:''}</div>
+  <div class="who"><span class="av">${p.ini}</span><div class="nm"><span>${p.name}</span><small>${p.role}</small></div></div>
+  <button class="hbtn logout" type="button" data-act="toast" data-msg="Logout is disabled in the prototype">Logout</button>
+ </header>
+ <div class="shell">
+  <nav class="side" aria-label="Main">${nav}<div class="grow"></div><div class="online"><i></i>Online</div></nav>
+  <main class="main"><div class="page">${body}</div><div class="ver">Version 3b82ff2 · prototype</div></main>
+ </div>`;
+}
+function isDark(){const t=document.documentElement.dataset.theme;if(t)return t==='dark';return matchMedia('(prefers-color-scheme: dark)').matches}
+
+/* ---------- banners ---------- */
+function lecBanner(){
+ const e=D(endDate());
+ if(S.sub==='expiring')return `<div class="banner b-warn"><div class="t"><strong>Your subscription ends in ${daysLeft()} days (${e}).</strong><span>Renew now so your students keep full access.</span></div><button class="btn sm" data-go="lec-subscribe">Renew</button></div>`;
+ if(S.sub==='grace'){const g=diff(TODAY,add(endDate(),S.payset.grace));return `<div class="banner b-warn"><div class="t"><strong>Your subscription ended on ${e}. ${g} grace days left.</strong><span>Everything still works until ${D(add(endDate(),S.payset.grace))}. After that the workspace becomes read-only.</span></div><button class="btn sm" data-go="lec-subscribe">Renew now</button></div>`}
+ if(S.sub==='readonly')return `<div class="banner b-bad"><div class="t"><strong>Read-only: your subscription has ended.</strong><span>You can still view, export and grade analysed work. Creating courses, assignments and new AI analysis is paused until you renew.</span></div><button class="btn sm" data-go="lec-subscribe">Renew</button></div>`;
+ return '';
+}
+function pendingBanner(){
+ if(!S.myPending)return '';const q=S.queue.find(x=>x.id===S.myPending);if(!q||q.status!=='pending')return '';
+ return `<div class="banner b-info"><div class="t"><strong>Payment submitted, waiting for verification.</strong><span>Journal ${esc(q.journal)} · ${esc(q.method||'')} · ${nu(q.amount)} · reference ${q.ref}. ${esc(S.payset.verify)}</span></div></div>`;
+}
+
+/* ---------- views ---------- */
+const V={};
+
+const DT=s=>{const [d,t]=s.split('T');return D(d)+(t?', '+t:'')};
+const course=()=>S.courses.find(c=>c.id===S.courseId)||S.courses[0];
+const dueState=p=>p.due.slice(0,10)<TODAY?'closed':'open';
+const NEXT=c=>c.projects.filter(p=>dueState(p)==='open').sort((a,b)=>a.due<b.due?-1:1)[0];
+
+V['st-courses']=()=>{
+ const mine=S.courses.filter(c=>c.enrolled);
+ return `${readOnly()?`<div class="banner b-info"><div class="t"><strong>Your lecturer's subscription has ended.</strong><span>You can still open, read and export your work. Editing resumes when your lecturer renews.</span></div></div>`:''}
+ <div class="ph"><div><h1>My Courses</h1><p>Your projects are inside each course. Join a course with the code your lecturer gives you to see its projects.</p></div>
+  <button class="btn lg" data-act="modal" data-m="join">${I('plus',18)} Join course</button></div>
+ ${mine.length?`<div class="grid2">${mine.map(c=>{const n=NEXT(c);return `<div class="card" style="display:flex;flex-direction:column;gap:14px">
+  <div><div class="crumb" style="margin:0">${c.code} · ${c.term}</div><h2 style="margin:2px 0 0">${c.name}</h2></div>
+  <div class="row" style="gap:8px"><span class="pill p-mute num">${c.projects.length} project${c.projects.length>1?'s':''}</span><span class="pill p-info">You're in ${c.myGroup}</span></div>
+  ${n?`<div class="shot" style="padding:12px 14px"><span style="color:var(--muted);font-size:13px">Next deadline</span><strong>${n.name}</strong><span class="num">${DT(n.due)}</span></div>`:'<div class="shot" style="padding:12px 14px"><span style="color:var(--muted)">No open projects</span></div>'}
+  <div><button class="btn" data-course="${c.id}" data-cr="st">Open course</button></div></div>`}).join('')}</div>`
+ :`<div class="card empty"><div style="font-weight:600">No courses</div><h3>Join a course to see your projects</h3><div>Ask your lecturer for the join code.</div></div>`}`;
+};
+
+V['st-course']=()=>{
+ const c=course(),ro=readOnly();
+ const tabs=[['projects','Projects',c.projects.length],['overview','Overview'],['members','Members'],['grades','Grades']];
+ let b='';
+ if(S.cTab==='projects')b=`<div class="ws">${c.projects.slice().sort((a,b)=>a.due<b.due?-1:1).map(p=>{const w=S.ws[c.id+'|'+p.name];const mine=w?.status==='submitted'?'Submitted':p.mine;const pl=mine==='Submitted'?'p-info':mine==='Not started'?'p-mute':'p-ok';const due=w?.extDue||p.due;return `<div class="wsc" style="padding:14px 0;border-bottom:1px solid var(--line)">
+  <div class="ic">${I('doc')}</div><div class="t"><h3>${esc(p.name)}</h3><div style="color:var(--muted);font-size:14px">Due ${DT(due)}${w?.extDue?' (extended)':''} · ${c.myGroup}</div></div>
+  <div class="stack">${c.mates.map(i=>avatar(i)).join('')}</div><span class="pill ${pl}">${mine}</span>
+  <button class="btn sec sm" data-openws="${c.id}|${esc(p.name)}">${mine==='Submitted'||ro?'View':'Open workspace'}</button></div>`}).join('')}</div>
+  <p style="margin:14px 0 0;color:var(--muted);font-size:13.5px">You only see your own group's workspace. Your lecturer sees it after you submit.</p>`;
+ if(S.cTab==='overview')b=`<div class="grid2"><div><h3 style="margin-bottom:8px">About this course</h3><p style="margin:0;color:var(--muted)">${c.desc}</p></div>
+  <div><h3 style="margin-bottom:8px">Announcements</h3><div class="shot"><strong>Presentation slots posted</strong><span style="color:var(--muted)">Karma Dorji · 4 Nov</span><span>Each group has 15 minutes including questions.</span></div></div></div>`;
+ if(S.cTab==='members')b=`<p style="margin:0;color:var(--muted)">Karma Dorji (lecturer) · <span class="num">${c.students}</span> students</p>`;
+ if(S.cTab==='grades'){const rel=Object.values(S.ws).filter(w=>w.course===c.id&&w.grade.released);
+  b=rel.length?`<div class="ws">${rel.map(w=>{const r=gradeRows(w).find(x=>x.ini===S.me)||gradeRows(w)[0];return `<div class="shot"><div class="row" style="justify-content:space-between"><strong>${esc(w.project)}</strong><span class="big num">${r.fin.toFixed(1)} / 10</span></div>
+   <span class="num">Time ${r.time.toFixed(1)} · Edits ${r.edits.toFixed(1)} · Writing ${r.writing.toFixed(1)} · Tasks ${r.tasks==null?'none assigned':r.tasks.toFixed(1)}${r.ded?` · deductions −${r.ded.toFixed(2)}`:''}</span>
+   ${r.ov?`<span style="color:var(--muted)">Set by your lecturer: ${esc(r.ov.reason)}</span>`:''}</div>`}).join('')}</div>`
+  :`<div class="banner b-info"><div class="t"><strong>Grades appear after your lecturer releases them.</strong><span>Your grade uses Time, Edits, Writing and Tasks. AI flags are a signal, not proof.</span></div></div>`}
+ return `${ro?`<div class="banner b-info"><div class="t"><strong>Your lecturer's subscription has ended.</strong><span>You can still open, read and export your work.</span></div></div>`:''}
+ <div class="ph"><div><div class="crumb"><button data-go="st-courses">My Courses</button> / ${c.code}</div><h1>${c.code} ${c.name}</h1><p>Karma Dorji · ${c.term}</p></div></div>
+ <div class="card"><div class="tabs" role="tablist">${tabs.map(([k,l,n])=>`<button role="tab" aria-selected="${S.cTab===k}" data-ct="${k}">${l}${n!=null?`<span class="c num">${n}</span>`:''}</button>`).join('')}</div><div style="padding-top:18px">${b}</div></div>`;
+};
+
+V['lec-courses']=()=>{const ro=readOnly();return `${lecBanner()}
+ <div class="ph"><div><h1>Courses</h1><p>Every project lives inside a course. Students see a project only after they join its course.</p></div>
+ <button class="btn lg" ${ro?'disabled title="Renew to create courses"':''} data-act="modal" data-m="newcourse">${I('plus',18)} New course</button></div>
+ <div class="grid3">${S.courses.map(c=>`<div class="card" style="display:flex;flex-direction:column;gap:12px">
+  <div><div class="crumb" style="margin:0">${c.code} · ${c.term}</div><h2 style="margin:2px 0 0">${c.name}</h2></div>
+  <dl class="kv" style="grid-template-columns:110px minmax(0,1fr);margin:0;font-size:14px"><dt>Students</dt><dd class="num">${c.students}</dd><dt>Projects</dt><dd class="num">${c.projects.length}</dd><dt>Join code</dt><dd class="mono">${c.join}</dd></dl>
+  <div style="margin-top:auto"><button class="btn" data-course="${c.id}" data-cr="lec">Open course</button></div></div>`).join('')}</div>
+ <p style="margin:0;color:var(--muted);font-size:13.5px">Your plan allows ${lecPlan().courses} courses. <span class="num">${S.courses.length}</span> used.</p>`};
+
+V['lec-course']=()=>{
+ const c=course(),ro=readOnly();
+ const tabs=[['projects','Projects',c.projects.length],['overview','Overview'],['groups','Groups'],['members','Members',c.students],['grades','Grades']];
+ let b='';
+ if(S.cTab==='projects'){const e=S.projErr||{};b=`${ro?'<div class="banner b-bad" style="margin-bottom:16px"><div class="t"><strong>Creating projects is paused while your subscription is read-only.</strong><span>Existing projects stay open to view, export and grade.</span></div></div>':''}
+  <form id="projForm" novalidate style="background:var(--surface-2);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:18px">
+   <h3 style="margin-bottom:12px">New project in ${c.code}</h3>
+   <div class="row" style="align-items:flex-start">
+    <div class="field" style="flex:3;min-width:200px"><label for="pj-name">Project name</label><input class="in${e.name?' bad':''}" id="pj-name" placeholder="e.g. Group report" ${ro?'disabled':''}>${e.name?`<span class="err">${e.name}</span>`:''}</div>
+    <div class="field" style="flex:2;min-width:200px"><label for="pj-due">Deadline</label><input class="in${e.due?' bad':''}" id="pj-due" type="datetime-local" ${ro?'disabled':''}>${e.due?`<span class="err">${e.due}</span>`:''}</div>
+    <div class="field" style="flex:1;min-width:120px"><label for="pj-size">Group size</label><select class="in" id="pj-size" ${ro?'disabled':''}>${[2,3,4,5,6].map(n=>`<option ${n===4?'selected':''}>${n}</option>`).join('')}</select></div>
+   </div>
+   <div class="row" style="justify-content:space-between;margin-top:14px"><span style="font-size:13.5px;color:var(--muted)">Each group gets its own workspace. Only students in ${c.code} can see this project.</span><button class="btn" type="submit" ${ro?'disabled':''}>Create project</button></div>
+  </form>
+  ${c.projects.length?`<div class="tw"><table><thead><tr><th>Project</th><th>Deadline</th><th class="r">Groups</th><th class="r">Submitted</th><th>Status</th><th class="r"></th></tr></thead><tbody>
+  ${c.projects.map((p,pi)=>{const st=dueState(p);return `<tr><td><strong>${esc(p.name)}</strong><span class="s">Groups of ${p.size}</span></td><td class="num">${DT(p.due)}</td><td class="r num">${p.groups}</td><td class="r num">${p.submitted} / ${p.groups}</td><td>${st==='open'?'<span class="pill p-ok">Open</span>':'<span class="pill p-mute">Closed</span>'}</td>
+   <td class="r"><button class="btn sec sm" data-lg="${pi}">Group workspaces</button></td></tr>`}).join('')}</tbody></table></div>`
+  :`<div class="empty"><h3>No projects yet</h3><div>Create the first project for this course above.</div></div>`}`}
+ if(S.cTab==='overview')b=`<div class="grid2"><div><h3 style="margin-bottom:8px">Description</h3><p style="margin:0;color:var(--muted)">${c.desc}</p></div>
+  <div class="field"><label for="ann">Post an announcement</label><textarea class="in" id="ann" placeholder="Visible to everyone in ${c.code}" ${ro?'disabled':''}></textarea><div><button class="btn sm" data-act="toast" data-msg="Announcement posted" ${ro?'disabled':''}>Post</button></div></div></div>`;
+ if(S.cTab==='groups')b=`<div class="row" style="justify-content:space-between;margin-bottom:14px"><span style="color:var(--muted)">Groups are made per project.</span><button class="btn sec sm" data-act="toast" data-msg="Random groups created" ${ro?'disabled':''}>Make random groups</button></div>
+  <div class="grid3">${Array.from({length:Math.min(6,Math.ceil(c.students/4))},(_,i)=>`<div class="shot"><strong>Group ${i+1}</strong><span style="color:var(--muted)">4 members</span></div>`).join('')}</div>`;
+ if(S.cTab==='members')b=`<div class="grid2"><div><h3 style="margin-bottom:8px">Join code</h3><div class="ref"><span class="code" id="refcode">${c.join}</span><button class="btn sec sm" data-act="copy" data-v="${c.join}">${I('copy',16)} Copy</button></div>
+  <p style="margin:10px 0 0;color:var(--muted);font-size:13.5px">Students enter this code to join ${c.code} and see its projects.</p></div>
+  <div class="field"><label for="inv">Invite students by email</label><textarea class="in" id="inv" placeholder="One college email per line, or upload a CSV"></textarea><div><button class="btn sm" data-act="toast" data-msg="Invites sent" ${ro?'disabled':''}>Send invites</button></div></div></div>`;
+ if(S.cTab==='grades'){const subs=Object.values(S.ws).filter(w=>w.course===c.id&&w.status==='submitted');
+  b=subs.length?`<div class="ws">${subs.map(w=>`<div class="wsc"><div class="ic">${I('shield')}</div><div class="t"><h3>${esc(w.project)} · ${esc(w.group)}</h3><div class="mini">${w.grade.released?'Grades released to students':'Not released yet'}</div></div><button class="btn sm" data-lk="${esc(w.key)}" data-to="lec-grading">Open grading</button></div>`).join('')}</div>`
+  :`<p style="margin:0;color:var(--muted)">Grades for each project appear here after groups submit. Export to CSV for the VLE.</p>`}
+ return `${lecBanner()}
+ <div class="ph"><div><div class="crumb"><button data-go="lec-courses">Courses</button> / ${c.code}</div><h1>${c.code} ${c.name}</h1><p>${c.term} · join code <span class="mono">${c.join}</span> · <span class="num">${c.students}</span> students</p></div></div>
+ <div class="card"><div class="tabs" role="tablist">${tabs.map(([k,l,n])=>`<button role="tab" aria-selected="${S.cTab===k}" data-ct="${k}">${l}${n!=null?`<span class="c num">${n}</span>`:''}</button>`).join('')}</div><div style="padding-top:18px">${b}</div></div>`;
+};
+
+V['lec-billing']=()=>{
+ const st=S.sub, e=D(endDate()), dl=daysLeft();
+ const pill={active:'<span class="pill p-ok">Active</span>',expiring:'<span class="pill p-warn">Ends soon</span>',grace:'<span class="pill p-warn">Grace period</span>',readonly:'<span class="pill p-bad">Read-only</span>'}[st];
+ const hist=S.history.map(h=>`<tr><td class="num">${D(h.date)}</td><td>${h.plan}</td><td class="r num">${h.amount?nu(h.amount):'Free'}</td><td class="mono">${esc(h.journal)}${h.method?`<span class="s" style="font-family:var(--font)">${esc(h.method)}</span>`:''}</td>
+  <td>${h.status==='approved'?'<span class="pill p-ok">Approved</span>':h.status==='pending'?'<span class="pill p-info">Verifying</span>':h.status==='rejected'?`<span class="pill p-bad">Rejected</span><span class="s">${esc(h.reason||'')}</span>`:'<span class="pill p-mute">Manual grant</span>'}</td>
+  <td class="r">${h.receipt&&h.receipt!=='—'?`<button class="btn sec sm" data-act="modal" data-m="receipt" data-r="${h.receipt}">Receipt</button>`:'<span style="color:var(--faint)">—</span>'}</td></tr>`).join('');
+ return `${pendingBanner()||lecBanner()}
+ <div class="ph"><div><h1>Billing</h1><p>Your subscription covers every course you teach. Your students never pay.</p></div>
+  <button class="btn lg" data-go="lec-subscribe" ${S.myPending&&S.queue.find(q=>q.id===S.myPending)?.status==='pending'?'disabled':''}>${st==='active'?'Renew early':'Renew subscription'}</button></div>
+ <div class="grid2">
+  <div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Semester plan</h2>${pill}</div>
+   <dl class="kv" style="margin:18px 0 0">
+    <dt>${st==='grace'||st==='readonly'?'Ended':'Renews or ends'}</dt><dd class="num">${e}${dl>=0?` · ${dl} days left`:''}</dd>
+    <dt>Price</dt><dd class="num">${nu(1500)} for 150 days</dd>
+    <dt>Paid with</dt><dd>mBoB transfer, verified manually</dd>
+    ${st==='grace'?`<dt>Read-only from</dt><dd class="num">${D(add(endDate(),S.payset.grace))}</dd>`:''}
+   </dl></div>
+  <div class="card"><h2>This month's usage</h2>
+   <div class="mrow"><span>AI analyses</span><span class="num">34 of 200</span></div><div class="meter"><i style="width:17%"></i></div>
+   <div class="mrow" style="margin-top:16px"><span>Courses</span><span class="num">3 of 5</span></div><div class="meter"><i style="width:60%"></i></div>
+   <p style="margin:16px 0 0;color:var(--muted);font-size:13.5px">When AI analyses run out, Peerlytics switches to the backup analysis until next month.</p></div>
+ </div>
+ <div class="card"><h2>Payment history</h2><div class="tw"><table><thead><tr><th>Date</th><th>Plan</th><th class="r">Amount</th><th>Journal no.</th><th>Status</th><th class="r">Receipt</th></tr></thead><tbody>${hist}</tbody></table></div></div>`;
+};
+
+/* --- shared mBoB flow (lecturer + collegeAdmin) --- */
+function qrCanvas(seed){return `<canvas width="29" height="29" data-qr="${seed}"></canvas>`}
+function drawQR(){document.querySelectorAll('canvas[data-qr]').forEach(c=>{const x=c.getContext('2d');let s=0;for(const ch of c.dataset.qr)s=(s*31+ch.charCodeAt(0))>>>0;
+ const r=()=>{s=(s*1103515245+12345)>>>0;return s/4294967296};x.fillStyle='#fff';x.fillRect(0,0,29,29);x.fillStyle='#0d2a1c';
+ for(let i=0;i<29;i++)for(let j=0;j<29;j++)if(r()>.52)x.fillRect(i,j,1,1);
+ [[0,0],[22,0],[0,22]].forEach(([a,b])=>{x.fillStyle='#fff';x.fillRect(a,b,7,7);x.fillStyle='#0d2a1c';x.fillRect(a,b,7,7);x.fillStyle='#fff';x.fillRect(a+1,b+1,5,5);x.fillStyle='#0d2a1c';x.fillRect(a+2,b+2,3,3)})})}
+
+function flowView(kind){
+ const F=kind==='college'?S.caflow:S.flow;
+ const plans=S.plans.filter(p=>p.kind===kind&&p.active&&!p.manual);
+ const plan=S.plans.find(p=>p.id===F.plan);
+ const labels=['Choose plan','Pay with mBoB','Enter payment details','Verification'];
+ const steps=`<ol class="steps">${labels.map((l,i)=>`<li class="${i+1<F.step?'done':i+1===F.step?'now':''}"><b>${i+1<F.step?'✓':i+1}</b>${l}</li>`).join('')}</ol>`;
+ const back=kind==='college'?'ca-plan':'lec-billing';
+ let body='';
+ if(F.step===1)body=`<div class="card"><h2>Choose a plan</h2><div class="grid${plans.length>2?3:2}">${plans.map(p=>`<button class="plan" aria-pressed="${F.plan===p.id}" data-plan="${p.id}" data-k="${kind}">
+   <h3>${p.name}</h3><div class="price num">${nu(p.price)} <small>/ ${p.days} days</small></div>
+   <ul><li>${p.seats?p.seats+' lecturer seats':'All your courses, up to '+p.courses}</li><li class="num">${p.ai.toLocaleString('en-IN')} AI analyses a month</li><li>Students join free</li></ul></button>`).join('')}</div>
+   <div class="row" style="justify-content:flex-end;margin-top:20px"><button class="btn sec" data-go="${back}">Cancel</button><button class="btn" data-next="${kind}" ${F.plan?'':'disabled'}>Continue</button></div></div>`;
+ if(F.step===2)body=`<div class="card"><h2>Pay ${nu(plan.price)} with mBoB</h2>
+   <div class="paybox"><div style="display:flex;flex-direction:column;gap:18px;min-width:0">
+    <dl class="kv" style="margin:0"><dt>Bank</dt><dd>${esc(S.payset.bank)}</dd><dt>Account name</dt><dd>${esc(S.payset.acct)}</dd><dt>Account number</dt><dd class="mono">${esc(S.payset.num)}</dd><dt>Amount</dt><dd class="num">${nu(plan.price)} exactly</dd></dl>
+    <div><div style="font-size:13.5px;font-weight:600;margin-bottom:8px">Type this reference in the mBoB remarks</div>
+     <div class="ref"><span class="code" id="refcode">${F.ref}</span><button class="btn sec sm" data-act="copy" data-v="${F.ref}">${I('copy',16)} Copy</button><span style="font-size:13px;color:var(--muted);flex:1;min-width:160px">It lets us match your payment to your account.</span></div></div>
+    <div><div style="font-size:13.5px;font-weight:600;margin-bottom:8px">How to pay</div><ol class="how">
+     <li>Open mBoB (or your bank's app) and choose Transfer, or scan the QR code.</li><li>Pay ${nu(plan.price)} to the account above.</li><li>Put <span class="mono">${F.ref}</span> in the remarks.</li><li>Note the journal number on the success screen, or take a screenshot.</li></ol></div>
+   </div><div><div class="qr">${qrCanvas(F.ref)}</div><div class="qr-cap">QR placeholder · real QR is uploaded in Payment settings</div></div></div>
+   <div class="row" style="justify-content:flex-end;margin-top:22px"><button class="btn sec" data-prev="${kind}">Back</button><button class="btn" data-next="${kind}">I've paid · enter details</button></div></div>`;
+ if(F.step===3){const e=F.err,v=F.vals;body=`<div class="card"><h2>Enter your payment details</h2><form id="payForm" data-k="${kind}" novalidate>
+   <div class="grid2"><div class="field"><label for="f-journal">Journal number</label><input class="in mono${e.journal?' bad':''}" id="f-journal" value="${esc(v.journal||'')}" placeholder="e.g. JN84123456" autocomplete="off"><span class="hint">Shown on the mBoB success screen.</span>${e.journal?`<span class="err">${e.journal}</span>`:''}</div>
+    <div class="field"><label for="f-amount">Amount paid (Nu.)</label><input class="in num${e.amount?' bad':''}" id="f-amount" inputmode="numeric" value="${esc(v.amount||'')}" placeholder="${plan.price}">${e.amount?`<span class="err">${e.amount}</span>`:`<span class="hint">Must be ${nu(plan.price)} for the ${plan.name} plan.</span>`}</div>
+    <div class="field"><label for="f-method">Payment method</label><select class="in${e.method?' bad':''}" id="f-method"><option value="">Choose how you paid</option>${METHODS.map(x=>`<option ${v.method===x?'selected':''}>${x}</option>`).join('')}</select>${e.method?`<span class="err">${e.method}</span>`:'<span class="hint">From another bank? Pick your bank; transfers to BoB can take longer to show.</span>'}</div>
+    <div class="field"><label for="f-date">Date paid</label><input class="in${e.date?' bad':''}" id="f-date" type="date" max="${TODAY}" value="${esc(v.date||TODAY)}">${e.date?`<span class="err">${e.date}</span>`:''}</div>
+    <div class="field"><label for="f-shot">Screenshot (optional)</label><input class="in" id="f-shot" type="file" accept="image/*"><span class="hint">PNG or JPG, up to 5 MB. Only the superAdmin can see it.</span></div></div>
+   <div class="shot" style="margin-top:18px"><span><strong>Reference:</strong> <span class="mono">${F.ref}</span> · <strong>Plan:</strong> ${plan.name} · ${nu(plan.price)}</span><span style="color:var(--muted)">${esc(S.payset.refund)}</span></div>
+   <label class="row" style="margin-top:14px;gap:10px;font-size:14px"><input type="checkbox" id="f-ok" ${v.ok?'checked':''}> I paid from my own mBoB account and the details are correct.</label>${e.ok?`<div class="err" style="color:var(--danger);font-size:13px;font-weight:600;margin-top:6px">${e.ok}</div>`:''}
+   <div class="row" style="justify-content:flex-end;margin-top:20px"><button class="btn sec" type="button" data-prev="${kind}">Back</button><button class="btn" type="submit">Submit for verification</button></div></form></div>`}
+ if(F.step===4){const q=S.queue.find(x=>x.ref===F.ref);const st=q?q.status:'pending';
+  body=`<div class="card"><h2>${st==='approved'?'Payment approved':st==='rejected'?'Payment not approved':'Waiting for verification'}</h2>
+   <ul class="tl"><li class="done"><b>✓</b><div><strong>Payment details submitted</strong><div class="s">Journal ${esc(q?.journal)} · ${esc(q?.method||'')} · ${nu(q?.amount||0)} · ${q?.at||''}</div></div></li>
+   <li class="${st==='pending'?'now':'done'}"><b>${st==='pending'?'2':'✓'}</b><div><strong>Checked against the mBoB statement</strong><div class="s">${esc(S.payset.verify)}</div></div></li>
+   <li class="${st==='approved'?'done':''}"><b>${st==='approved'?'✓':st==='rejected'?'!':'3'}</b><div><strong>${st==='rejected'?'Rejected':'Subscription starts'}</strong><div class="s">${st==='rejected'?esc(q.reason):st==='approved'?'You will find the receipt in Billing.':'You get an email and a notification when it is approved.'}</div></div></li></ul>
+   <p style="margin:4px 0 16px;color:var(--muted);font-size:14px">Tip: switch the prototype to <strong>superAdmin</strong> to approve or reject this payment.</p>
+   <div class="row"><button class="btn sec" data-go="${back}">Back to ${kind==='college'?'College plan':'Billing'}</button>${st==='rejected'?`<button class="btn" data-restart="${kind}">Try again</button>`:''}</div></div>`}
+ return `<div class="ph"><div><div class="crumb"><button data-go="${back}">${kind==='college'?'College plan':'Billing'}</button> / Subscribe</div><h1>${kind==='college'?'Renew college plan':'Subscribe or renew'}</h1><p>Pay by mBoB transfer, then send us the journal number. We check it and switch your plan on.</p></div></div>
+ <div class="card" style="padding:16px 20px">${steps}</div>${body}`;
+}
+V['lec-subscribe']=()=>flowView('lecturer');
+V['ca-renew']=()=>flowView('college');
+
+/* --- collegeAdmin --- */
+V['ca-overview']=()=>`<div class="ph"><div><h1>College of Science and Technology</h1><p>Lecturers, seats and usage for your college. You don't see student documents or grades.</p></div><button class="btn lg" data-go="ca-lecturers">${I('plus',18)} Invite lecturer</button></div>
+ <div class="grid4"><div class="card kpi"><span class="k">Seats used</span><span class="v num">${S.seatsUsed} / 20</span><span class="d">${20-S.seatsUsed} free</span></div>
+ <div class="card kpi"><span class="k">Lecturers</span><span class="v num">18</span><span class="d">4 pay for their own plan</span></div>
+ <div class="card kpi"><span class="k">Courses</span><span class="v num">26</span><span class="d">612 students</span></div>
+ <div class="card kpi"><span class="k">AI analyses this month</span><span class="v num">1,284</span><span class="d">of 4,000</span></div></div>
+ <div class="grid2"><div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">College plan</h2><span class="pill p-ok">Active</span></div>
+  <dl class="kv" style="margin:16px 0"><dt>Plan</dt><dd>College · 20 seats</dd><dt>Ends</dt><dd class="num">31 Jan 2027 · 86 days left</dd></dl><button class="btn sec" data-go="ca-plan">Manage seats</button></div>
+ <div class="card"><h2>Needs attention</h2><div class="ws">
+  <div class="banner b-warn"><div class="t"><strong>Choki Dema has no plan.</strong><span>Her courses are read-only until she gets a seat.</span></div><button class="btn sm" data-go="ca-lecturers">Assign seat</button></div>
+  <div class="banner b-info"><div class="t"><strong>Renewal payment is being verified.</strong><span>Journal JN84111520 · Nu. 25,000</span></div></div></div></div></div>`;
+
+V['ca-lecturers']=()=>`<div class="ph"><div><h1>Lecturers</h1><p>Invite lecturers with a <span class="mono">@cst.edu.bt</span> address and give them a college seat.</p></div></div>
+ <div class="card"><h2>Invite a lecturer</h2><form id="inviteForm" class="row" novalidate><input class="in" id="invEmail" type="email" placeholder="name@cst.edu.bt" style="flex:1;min-width:220px"><button class="btn" type="submit">Send invite</button></form><div id="invErr" class="err" style="color:var(--danger);font-size:13px;font-weight:600;margin-top:8px"></div></div>
+ <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">Lecturers</h2><span class="num" style="color:var(--muted);font-size:14px">${S.seatsUsed} of 20 seats used</span></div>
+ <div class="tw"><table><thead><tr><th>Lecturer</th><th>Plan</th><th class="r">Courses</th><th class="r">College seat</th></tr></thead><tbody>
+ ${S.lecturers.map((l,i)=>`<tr><td>${l.name}<span class="s">${l.email}</span></td><td>${l.seat?'<span class="pill p-ok">College seat</span>':l.own==='None'?'<span class="pill p-bad">No plan</span>':l.own==='Pending payment'?'<span class="pill p-info">Payment pending</span>':`<span class="pill p-mute">${l.own}</span>`}</td><td class="r num">${l.courses}</td>
+ <td class="r">${l.seat?`<button class="btn ghost-d sm" data-seat="${i}">Remove seat</button>`:`<button class="btn sm" data-seat="${i}" ${S.seatsUsed>=20?'disabled':''}>Assign seat</button>`}</td></tr>`).join('')}</tbody></table></div></div>`;
+
+V['ca-plan']=()=>`<div class="ph"><div><h1>College plan</h1><p>One payment covers seats for your lecturers. Assign seats on the Lecturers page.</p></div><button class="btn lg" data-go="ca-renew">Renew or add seats</button></div>
+ <div class="grid2"><div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">College · 20 seats</h2><span class="pill p-ok">Active</span></div>
+  <dl class="kv" style="margin:16px 0 0"><dt>Period</dt><dd class="num">1 Feb 2026 – 31 Jan 2027</dd><dt>Price</dt><dd class="num">${nu(25000)} a year</dd><dt>Billing contact</dt><dd>Dorji Lhamo</dd></dl></div>
+ <div class="card"><h2>Seats</h2><div class="mrow"><span>Assigned</span><span class="num">${S.seatsUsed} of 20</span></div><div class="meter"><i style="width:${S.seatsUsed/20*100}%"></i></div>
+  <p style="margin:14px 0 0;color:var(--muted);font-size:14px">Seats you remove go back to the pool straight away. The lecturer's work stays; it becomes read-only after 7 days unless they get a plan.</p></div></div>
+ <div class="card"><h2>Payments</h2><div class="tw"><table><thead><tr><th>Date</th><th>Journal no.</th><th class="r">Amount</th><th>Status</th></tr></thead><tbody>
+ <tr><td class="num">5 Nov 2026</td><td class="mono">JN84111520</td><td class="r num">${nu(25000)}</td><td>${(()=>{const q=S.queue.find(x=>x.id===13);return q.status==='approved'?'<span class="pill p-ok">Approved</span>':q.status==='rejected'?'<span class="pill p-bad">Rejected</span>':'<span class="pill p-info">Verifying</span>'})()}</td></tr>
+ <tr><td class="num">29 Jan 2026</td><td class="mono">JN79220381</td><td class="r num">${nu(25000)}</td><td><span class="pill p-ok">Approved</span></td></tr></tbody></table></div></div>`;
+
+V['ca-courses']=()=>`<div class="ph"><div><h1>Courses</h1><p>All courses at your college. Course content and grades stay with the lecturer.</p></div></div>
+ <div class="card"><div class="tw"><table><thead><tr><th>Course</th><th>Lecturer</th><th class="r">Students</th><th class="r">Assignments</th><th>Plan</th></tr></thead><tbody>
+ ${[['CTE412 Integrated Systems Technology','Karma Dorji',24,2,'ok'],['CTE305 Web Engineering','Karma Dorji',31,3,'ok'],['CAS401 PLC, HMI & SCADA','Tshering Yangki',28,5,'ok'],['DIS405 Information Security','Namgay Wangdi',35,2,'ok'],['EEE302 Power Systems','Choki Dema',22,1,'bad']].map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td class="r num">${r[2]}</td><td class="r num">${r[3]}</td><td>${r[4]==='ok'?'<span class="pill p-ok">Covered</span>':'<span class="pill p-bad">No plan</span>'}</td></tr>`).join('')}</tbody></table></div></div>`;
+
+V['ca-usage']=()=>{const L=[['Tshering Yangki',412],['Karma Dorji',301],['Namgay Wangdi',268],['Yeshi Lhendup',190],['Kinley Wangchuk',113]];
+ return `<div class="ph"><div><h1>Usage</h1><p>AI analyses in November 2026. The college limit is 4,000 a month.</p></div></div>
+ <div class="grid3"><div class="card kpi"><span class="k">Analyses used</span><span class="v num">1,284</span><span class="d">32% of limit</span></div><div class="card kpi"><span class="k">Estimated AI cost</span><span class="v num">$18.40</span><span class="d">OpenAI, this month</span></div><div class="card kpi"><span class="k">Backup analyses</span><span class="v num">0</span><span class="d">Used when the limit is hit</span></div></div>
+ <div class="card"><h2>By lecturer</h2><div class="bars">${L.map(([n,v])=>`<div class="hb"><span>${n}</span><div class="meter"><i style="width:${v/412*100}%"></i></div><span class="num" style="text-align:right">${v}</span></div>`).join('')}</div></div>`};
+
+/* --- superAdmin --- */
+V['sa-queue']=()=>{const c=k=>S.queue.filter(q=>q.status===k).length;
+ return `<div class="ph"><div><h1>Verify payments</h1><p>Check each journal number against your mBoB statement, then approve or reject. Oldest first.</p></div></div>
+ <div class="card"><div class="row" style="justify-content:space-between;gap:16px">
+  <div class="tabs" role="tablist" style="border:0">${[['pending','Pending'],['approved','Approved'],['rejected','Rejected']].map(([k,l])=>`<button role="tab" aria-selected="${S.qtab===k}" data-qt="${k}">${l}<span class="c num">${c(k)}</span></button>`).join('')}</div>
+  <input class="in" id="qSearch" placeholder="Search journal no. or reference" value="${esc(S.q)}" style="max-width:300px;min-height:42px"></div>
+  <div id="qtable" style="margin-top:8px">${qTable()}</div></div>`};
+function qTable(){
+ const q=S.q.trim().toUpperCase();
+ let rows=S.queue.filter(x=>x.status===S.qtab&&(!q||x.journal.includes(q)||x.ref.includes(q)));
+ rows.sort((a,b)=>S.qtab==='pending'?a.id-b.id:b.id-a.id);
+ if(!rows.length)return `<div class="empty"><h3>${q?'No match':'Nothing here'}</h3><div>${q?'No payment has that journal number or reference.':S.qtab==='pending'?'All payments are verified.':'No payments yet.'}</div></div>`;
+ return `<div class="tw"><table><thead><tr><th>Payer</th><th>Plan</th><th class="r">Amount</th><th>Journal no.</th><th>Method</th><th>Reference</th><th>Paid on</th><th class="r">${S.qtab==='pending'?'Actions':'Result'}</th></tr></thead><tbody>
+ ${rows.map(x=>`<tr><td>${esc(x.payer)}<span class="s">${esc(x.college)}</span></td><td>${esc(x.plan)}</td><td class="r num">${nu(x.amount)}</td><td class="mono">${esc(x.journal)}</td><td>${esc(x.method||'—')}</td><td class="mono">${x.ref}</td><td class="num">${D(x.paid)}<span class="s">sent ${x.at}</span></td>
+ <td class="r">${x.status==='pending'?`<div class="acts"><button class="btn sec sm" data-act="modal" data-m="shot" data-id="${x.id}">Screenshot</button><button class="btn ghost-d sm" data-act="modal" data-m="reject" data-id="${x.id}">Reject</button><button class="btn sm" data-act="modal" data-m="approve" data-id="${x.id}">Approve</button></div>`
+  :x.status==='approved'?`<span class="pill p-ok">Approved</span><span class="s">by ${x.by}</span>`:`<span class="pill p-bad">Rejected</span><span class="s">${esc(x.reason)}</span>`}</td></tr>`).join('')}</tbody></table></div>`}
+
+V['sa-subs']=()=>{const f=S.subf;const rows=S.subs.filter(s=>f==='all'||s.status===f);
+ const pl={active:'p-ok',grace:'p-warn',expired:'p-mute',revoked:'p-bad'};
+ return `<div class="ph"><div><h1>Subscriptions</h1><p>Every lecturer and college plan. Manual grants are for pilots and fixes, and always need a reason.</p></div><button class="btn lg" data-act="modal" data-m="grant">${I('plus',18)} Manual grant</button></div>
+ <div class="card"><div class="chips" style="margin-bottom:10px">${['all','active','grace','expired','revoked'].map(k=>`<button class="chipb" aria-pressed="${f===k}" data-sf="${k}">${k[0].toUpperCase()+k.slice(1)}</button>`).join('')}</div>
+ <div class="tw"><table><thead><tr><th>Owner</th><th>Plan</th><th>Ends</th><th>Status</th><th>Source</th><th class="r">Actions</th></tr></thead><tbody>
+ ${rows.map(s=>{const i=S.subs.indexOf(s);return `<tr><td>${s.owner}<span class="s">${s.type} · ${s.college}</span></td><td>${s.plan}</td><td class="num">${D(s.ends)}</td><td><span class="pill ${pl[s.status]}">${s.status[0].toUpperCase()+s.status.slice(1)}</span></td><td>${s.grant}</td>
+ <td class="r"><div class="acts"><button class="btn sec sm" data-ext="${i}" ${s.status==='revoked'?'disabled':''}>Extend 30 days</button><button class="btn ghost-d sm" data-act="modal" data-m="revoke" data-id="${i}" ${s.status==='revoked'||s.status==='expired'?'disabled':''}>Revoke</button></div></td></tr>`}).join('')||'<tr><td colspan="6" class="empty">No subscriptions with this status.</td></tr>'}</tbody></table></div></div>`};
+
+V['sa-plans']=()=>`<div class="ph"><div><h1>Plans</h1><p>Prices lecturers and colleges see when they subscribe. Plans with subscribers can be hidden, not deleted.</p></div><button class="btn lg" data-act="modal" data-m="plan">${I('plus',18)} New plan</button></div>
+ <div class="grid2">${S.plans.map((p,i)=>`<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${p.name}</h2>${p.active?(p.manual?'<span class="pill p-info">Manual grant only</span>':'<span class="pill p-ok">Shown to buyers</span>'):'<span class="pill p-mute">Hidden</span>'}</div>
+  <div class="price num" style="font-size:26px;font-weight:800;margin:10px 0">${p.price?nu(p.price):'Free'} <small style="font-size:14px;color:var(--muted);font-weight:600">/ ${p.days} days</small></div>
+  <dl class="kv" style="margin:0 0 16px"><dt>For</dt><dd>${p.kind==='college'?'Colleges · '+p.seats+' seats':'Lecturers'}</dd><dt>Courses</dt><dd class="num">${p.kind==='college'?p.courses+' per seat':'Up to '+p.courses}</dd><dt>AI analyses</dt><dd class="num">${p.ai.toLocaleString('en-IN')} a month</dd></dl>
+  <div class="row"><button class="btn sec sm" data-act="modal" data-m="plan" data-id="${i}">Edit</button><button class="btn sec sm" data-hide="${i}">${p.active?'Hide':'Show'}</button></div></div>`).join('')}</div>`;
+
+V['sa-payment']=()=>{const p=S.payset;return `<div class="ph"><div><h1>Payment settings</h1><p>What lecturers and colleges see on the mBoB payment step.</p></div></div>
+ <form id="paysetForm" class="card" novalidate><div class="grid2">
+  <div class="field"><label for="ps-acct">Account name</label><input class="in" id="ps-acct" value="${esc(p.acct)}"></div>
+  <div class="field"><label for="ps-num">Account number</label><input class="in mono" id="ps-num" value="${esc(p.num)}"><span class="hint">Shown to payers. Stored as a setting, not in code.</span></div>
+  <div class="field"><label for="ps-bank">Bank</label><input class="in" id="ps-bank" value="${esc(p.bank)}"></div>
+  <div class="field"><label for="ps-qr">mBoB QR image</label><input class="in" id="ps-qr" type="file" accept="image/*"></div>
+  <div class="field"><label for="ps-verify">Verification time message</label><input class="in" id="ps-verify" value="${esc(p.verify)}"></div>
+  <div class="field"><label for="ps-grace">Grace period (days)</label><input class="in num" id="ps-grace" type="number" min="0" max="30" value="${p.grace}"></div>
+  <div class="field" style="grid-column:1/-1"><label for="ps-refund">Refund policy</label><textarea class="in" id="ps-refund">${esc(p.refund)}</textarea></div></div>
+  <div class="row" style="justify-content:flex-end;margin-top:18px"><button class="btn" type="submit">Save settings</button></div></form>`};
+
+V['sa-colleges']=()=>`<div class="ph"><div><h1>Colleges</h1><p>Each college has an email domain for sign-in and one or more collegeAdmins.</p></div><button class="btn lg" data-act="modal" data-m="college">${I('plus',18)} Add college</button></div>
+ <div class="card"><div class="tw"><table><thead><tr><th>College</th><th>Email domain</th><th>collegeAdmins</th><th class="r">Lecturers</th><th class="r">Seats used</th></tr></thead><tbody>
+ ${S.colleges.map(c=>`<tr><td>${c.name}<span class="s">${c.short}</span></td><td class="mono">@${c.domain}</td><td>${c.admins==='—'?'<button class="btn sec sm" data-act="toast" data-msg="Appoint a collegeAdmin from Users">Appoint</button>':c.admins}</td><td class="r num">${c.lect}</td><td class="r num">${c.seats}</td></tr>`).join('')}</tbody></table></div></div>`;
+
+V['sa-users']=()=>`<div class="ph"><div><h1>Users</h1><p>Change roles or suspend accounts. Every change goes to the audit log.</p></div></div>
+ <div class="card"><div class="tw"><table><thead><tr><th>User</th><th>College</th><th>Role</th><th class="r">Account</th></tr></thead><tbody>
+ ${S.users.map((u,i)=>`<tr><td>${u.name}<span class="s">${u.email}</span></td><td>${u.college}</td><td><select class="in" style="min-height:38px;padding:6px 10px;width:auto" data-role="${i}" ${u.role==='superAdmin'?'disabled':''} aria-label="Role for ${u.name}">${['student','lecturer','collegeAdmin','superAdmin'].map(r=>`<option ${u.role===r?'selected':''} ${r==='superAdmin'&&u.role!=='superAdmin'?'disabled':''}>${r}</option>`).join('')}</select></td>
+ <td class="r">${u.role==='superAdmin'?'<span class="pill p-ok">Active</span>':`<button class="btn ${u.on?'ghost-d':''} sm" data-sus="${i}">${u.on?'Suspend':'Reactivate'}</button>`}</td></tr>`).join('')}</tbody></table></div></div>`;
+
+V['sa-reports']=()=>{const M=[['Jun',0],['Jul',4500],['Aug',9700],['Sep',31000],['Oct',12400],['Nov',S.queue.filter(q=>q.status==='approved'&&q.paid>='2026-11-01').reduce((a,q)=>a+q.amount,0)]];
+ const W=640,H=260,l=56,b=34,t=14,max=40000,cw=(W-l-16)/M.length;
+ const y=v=>H-b-(v/max)*(H-b-t);
+ const grid=[0,10000,20000,30000,40000].map(v=>`<line x1="${l}" x2="${W-8}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${l-8}" y="${y(v)+4}" text-anchor="end">${v?v/1000+'k':'0'}</text>`).join('');
+ const bars=M.map(([m,v],i)=>{const x=l+i*cw+cw*.22,w=cw*.56;return `<rect x="${x}" y="${y(v)}" width="${w}" height="${Math.max(0,H-b-y(v))}" rx="6" fill="${i===M.length-1?'var(--accent)':'var(--accent-soft)'}" stroke="var(--accent)" stroke-opacity=".35"/><text x="${x+w/2}" y="${H-12}" text-anchor="middle">${m}</text>${v?`<text x="${x+w/2}" y="${y(v)-6}" text-anchor="middle" style="fill:var(--fg);font-weight:600">${(v/1000).toFixed(1)}k</text>`:''}`}).join('');
+ return `<div class="ph"><div><h1>Reports</h1><p>Approved payments and subscriptions across all colleges.</p></div><button class="btn sec lg" data-act="toast" data-msg="The server builds the CSV and emails it to you">Export CSV</button></div>
+ <div class="grid4"><div class="card kpi"><span class="k">Revenue in November</span><span class="v num">${nu(M[5][1])}</span><span class="d">approved payments only</span></div><div class="card kpi"><span class="k">Active subscriptions</span><span class="v num">${S.subs.filter(s=>s.status==='active').length}</span><span class="d">lecturer and college</span></div><div class="card kpi"><span class="k">Waiting to verify</span><span class="v num">${pending()}</span><span class="d">${nu(S.queue.filter(q=>q.status==='pending').reduce((a,q)=>a+q.amount,0))}</span></div><div class="card kpi"><span class="k">Ending in 7 days</span><span class="v num">1</span><span class="d">reminders sent</span></div></div>
+ <div class="card chart"><h2>Revenue by month (Nu.)</h2><div style="overflow-x:auto"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Revenue by month">${grid}${bars}</svg></div></div>`};
+
+V['sa-audit']=()=>`<div class="ph"><div><h1>Audit log</h1><p>Every approval, rejection, grant, revoke and settings change, with who did it and why.</p></div></div>
+ <div class="card"><ul class="audit">${S.audit.map(a=>`<li><span class="w num">${a.w}</span><div><strong>${esc(a.act)}</strong> · ${esc(a.t)}<div style="color:var(--muted);font-size:13.5px">${esc(a.a)} — ${esc(a.r)}</div></div></li>`).join('')}</ul></div>`;
+
+V['stub']=()=>`<div class="ph"><div><h1>${{'stub-sub':'Submitted Work','stub-cal':'Calendar','stub-rep':'Reports'}[S.view]}</h1><p>This screen already exists in the app and doesn't change for subscriptions.</p></div></div>
+ <div class="card empty"><h3>Unchanged screen</h3><div>Use the sidebar to open the screens this prototype covers.</div></div>`;
+
+/* ---------- workspace helpers ---------- */
+const curWs=()=>S.wsKey?S.ws[S.wsKey]:null;
+const curTab=ws=>ws?(ws.tabs.find(t=>t.id===S.wsTab)||ws.tabs[0]):null;
+const allBlocks=ws=>ws.tabs.flatMap(t=>t.blocks);
+const wcount=s=>(s.trim().match(/\S+/g)||[]).length;
+const wordsOf=(ws,i)=>allBlocks(ws).filter(b=>b.author===i).reduce((a,b)=>a+wcount(b.text),0);
+const tabName=(ws,id)=>(ws.tabs.find(t=>t.id===id)||{name:'—'}).name;
+const projOf=ws=>{const c=S.courses.find(x=>x.id===ws.course);return {c,p:(c&&c.projects.find(x=>x.name===ws.project))||{due:TODAY+'T23:59',groups:1,submitted:0}}};
+const fmtT=s=>{s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h?`${h}h ${m}m`:`${m}m ${String(x).padStart(2,'0')}s`};
+function wsLock(ws){if(!ws)return 'none';if(ws.status==='submitted')return 'submitted';if(readOnly())return 'readonly';if(!S.consent)return 'consent';return ''}
+function ensureWs(cid,pname){const key=cid+'|'+pname;const c=S.courses.find(x=>x.id===cid);
+ if(!S.ws[key])S.ws[key]=newWs(key,cid,pname,c.myGroup,c.mates,[{id:'t'+Date.now().toString(36),name:'Document',blocks:[blk(c.mates.includes(S.me)?S.me:c.mates[0],'')]}]);
+ const ws=S.ws[key];const {p}=projOf(ws);const due=(ws.extDue||p.due);
+ if(ws.status==='open'&&due.slice(0,10)<TODAY){ws.status='submitted';ws.auto=true;ws.submittedAt=D(due.slice(0,10))+', '+(due.slice(11)||'23:59')}
+ return ws}
+function stat(ws,i){return ws.stats[i]||(ws.stats[i]={active:0,edits:0,pastes:0})}
+function bump(ws,i,n=1){stat(ws,i).edits+=n;const d=ws.days[TODAY]||(ws.days[TODAY]={});d[i]=(d[i]||0)+n}
+function saveVer(ws,label){ws.versions.unshift({id:'v'+Date.now().toString(36)+Math.random().toString(36).slice(2,4),at:'6 Nov, '+nowT(),by:S.me,label,tabs:clone(ws.tabs)});ws.versions=ws.versions.slice(0,15)}
+function quality(ws,i){const txt=allBlocks(ws).filter(b=>b.author===i&&b.type!=='h2').map(b=>b.text).join(' ').trim();if(!txt)return 0;
+ const words=wcount(txt),sents=Math.max(1,txt.split(/[.!?]+/).filter(s=>s.trim()).length);let q=9-Math.abs(words/sents-17)*.12;if(words<40)q-=1.5;
+ if(allBlocks(ws).some(b=>b.author===i&&b.ai))q-=1;return clamp(q,2,9.5)}
+function gradeRows(ws){const m=ws.members,mx=k=>Math.max(1,...m.map(i=>stat(ws,i)[k]));const all=allBlocks(ws),w=ws.grade.w;
+ return m.map(i=>{const s=stat(ws,i);const time=10*s.active/mx('active'),edits=10*s.edits/mx('edits'),writing=quality(ws,i);
+  const my=ws.tasks.filter(t=>t.owner===i);const tasks=my.length?10*my.filter(t=>t.done).length/my.length:null;
+  const parts=[['time',time],['edits',edits],['writing',writing]];if(tasks!=null)parts.push(['tasks',tasks]);
+  const wsum=parts.reduce((a,[k])=>a+w[k],0)||1;const sug=parts.reduce((a,[k,v])=>a+v*w[k],0)/wsum;
+  const aiN=all.filter(b=>b.author===i&&b.ai).length,pN=all.filter(b=>b.pasted&&(b.pasteBy||b.author)===i).length;
+  const ded=Math.min(2,aiN*.5+pN*.25);const ov=ws.grade.ov[i];
+  return {ini:i,time,edits,writing,tasks,myTasks:my.length,doneTasks:my.filter(t=>t.done).length,sug,ded,aiN,pN,ov,parts,wsum,fin:ov?ov.grade:clamp(sug-ded,0,10),words:wordsOf(ws,i),active:s.active,ed:s.edits,pastes:s.pastes}})}
+const aiPct=b=>{let h=0;for(const ch of b.id)h=(h*31+ch.charCodeAt(0))>>>0;return 62+h%31};
+
+/* ---------- student workspace ---------- */
+function blockHTML(b,ro,i){const typing=BOT.on&&BOT.bid===b.id;
+ return `<div class="brow t-${b.type}${typing?' typing':''}" data-bid="${b.id}" data-sig="${esc(sig(b,ro,i))}" style="--c:${colOf(b.author)}"><span class="ga" title="Written by ${esc(MEM[b.author]||b.author)}">${esc(b.author)}</span><div class="blk" data-bid="${b.id}" ${ro?'':'contenteditable="true" role="textbox" aria-multiline="true"'} aria-label="Paragraph by ${esc(MEM[b.author]||b.author)}" ${i===0?'data-ph="Start writing…"':''}>${esc(b.text)}</div>${b.pasted?`<span class="flag" title="Pasted by ${esc(MEM[b.pasteBy]||'')}">pasted</span>`:'<span></span>'}</div>`}
+const sig=(b,ro,i)=>[b.type,b.author,b.text,b.pasted?1:0,ro?1:0,i===0?1:0,BOT.on&&BOT.bid===b.id?1:0].join('\u0001');
+function caretOff(el){const s=getSelection();if(!s.rangeCount||!el.contains(s.focusNode))return el.textContent.length;const r=document.createRange();r.selectNodeContents(el);r.setEnd(s.focusNode,s.focusOffset);return r.toString().length}
+function setCaret(el,n){el.focus({preventScroll:false});const s=getSelection(),r=document.createRange();let rem=n,node=null;const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+ while(w.nextNode()){const t=w.currentNode;if(rem<=t.length){node=t;break}rem-=t.length}
+ if(node)r.setStart(node,rem);else{r.selectNodeContents(el);r.collapse(false)}r.collapse(true);s.removeAllRanges();s.addRange(r)}
+function drawDoc(focusId,off){const d=document.getElementById('doc');const ws=curWs();if(!d||!ws)return;const tab=curTab(ws),ro=!!wsLock(ws);
+ const act=document.activeElement;const fid=act&&act.classList&&act.classList.contains('blk')&&d.contains(act)?act.dataset.bid:null;const foff=fid?caretOff(act):0;
+ const nodes=new Map([...d.children].map(n=>[n.dataset.bid,n]));let prev=null;
+ tab.blocks.forEach((b,i)=>{let n=nodes.get(b.id);const sg=sig(b,ro,i);
+  if(n){nodes.delete(b.id);if(n.dataset.sig!==sg&&b.id!==fid){const t=document.createElement('div');t.innerHTML=blockHTML(b,ro,i);const nn=t.firstElementChild;n.replaceWith(nn);n=nn}}
+  else{const t=document.createElement('div');t.innerHTML=blockHTML(b,ro,i);n=t.firstElementChild}
+  const want=prev?prev.nextSibling:d.firstChild;if(n!==want)d.insertBefore(n,want);prev=n});
+ nodes.forEach(n=>n.remove());
+ if(focusId){const el=d.querySelector(`.blk[data-bid="${focusId}"]`);if(el)setCaret(el,off)}
+ else if(fid&&document.activeElement!==d.querySelector(`.blk[data-bid="${fid}"]`)){const el=d.querySelector(`.blk[data-bid="${fid}"]`);if(el)setCaret(el,foff)}}
+function sideHTML(ws,lock){
+ return `<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">Contribution</h2><span class="live idle" id="liveState"><i></i><span>Idle</span></span></div>
+ ${ws.members.map(i=>{const s=stat(ws,i);return `<div class="lrow">${avatar(i)}<div style="min-width:0"><strong>${esc(MEM[i])}${i===S.me?' (you)':''}</strong><div class="mini num" id="cs-${i}">${s.edits} edits · ${s.pastes} pastes · ${wordsOf(ws,i)} words</div></div><span class="num" id="act-${i}" style="font-weight:700">${fmtT(s.active)}</span></div>`}).join('')}
+ <p class="mini" style="margin:10px 0 0">Active writing time pauses after 30 seconds without typing. Peerlytics never records which keys you press, only that an edit happened.</p></div>
+ <div class="card"><h2>Group tasks</h2>${ws.tasks.length?ws.tasks.map(t=>`<label class="task ${t.done?'done':''}"><input type="checkbox" data-task="${t.id}" ${t.done?'checked':''} ${lock?'disabled':''}><span style="flex:1;min-width:0"><span class="tt">${esc(t.title)}</span><span class="mini" style="display:block">${esc(MEM[t.owner]||t.owner)} · ${esc(tabName(ws,t.tab))} · due ${D(t.due)}</span></span></label>`).join(''):'<p class="mini" style="margin:0 0 6px">No tasks yet. Split the work so everyone knows their part.</p>'}
+ ${lock?'':`<form id="taskForm" novalidate style="display:flex;flex-direction:column;gap:8px;margin-top:12px">
+  <input class="in" id="tk-title" placeholder="New task, e.g. Write the testing section" style="min-height:42px" aria-label="Task">
+  <div class="row" style="gap:8px"><select class="in" id="tk-owner" style="flex:1;min-height:42px;min-width:110px;width:auto" aria-label="Owner">${ws.members.map(i=>`<option value="${i}" ${i===S.me?'selected':''}>${esc(MEM[i])}</option>`).join('')}</select>
+  <select class="in" id="tk-tab" style="flex:1;min-height:42px;min-width:110px;width:auto" aria-label="Linked tab">${ws.tabs.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></div>
+  <div class="row" style="gap:8px"><input class="in" id="tk-due" type="date" value="${TODAY}" style="flex:1;min-height:42px;min-width:140px;width:auto" aria-label="Due date"><button class="btn sm" type="submit">Add task</button></div>
+  <span class="err" id="tkErr" style="color:var(--danger);font-size:13px;font-weight:600"></span></form>`}
+ <p class="mini" style="margin:10px 0 0">The Tasks part of the grade counts each member's tasks done by the deadline.</p></div>
+ <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Version history</h2>${lock?'':'<button class="btn sec sm" data-savever>Save version</button>'}</div>
+ ${ws.versions.length?ws.versions.slice(0,6).map(v=>`<div class="lrow">${avatar(v.by)}<div style="min-width:0"><strong>${esc(v.label)}</strong><div class="mini">${esc(v.at)}</div></div>${lock?'<span></span>':`<button class="btn sec sm" data-restorev="${v.id}">Restore</button>`}</div>`).join(''):'<p class="mini" style="margin:0">A version is saved every 40 edits, or when someone saves one.</p>'}</div>
+ <div class="card"><h2>Paste log</h2>${ws.pastes.length?ws.pastes.slice(0,4).map(p=>`<div class="lrow">${avatar(p.ini)}<div style="min-width:0"><div style="overflow-wrap:anywhere">“${esc(p.text.slice(0,90))}${p.text.length>90?'…':''}”</div><div class="mini">${p.chars} characters · ${esc(p.at)}</div></div><span></span></div>`).join(''):'<p class="mini" style="margin:0">No pastes yet.</p>'}
+ <p class="mini" style="margin:10px 0 0">Pasted text is shown to your lecturer after you submit. Add the source in References.</p></div>`}
+function drawSide(){const el=document.getElementById('wsSide');const ws=curWs();if(!el||!ws)return;
+ const a=document.activeElement;if(a&&el.contains(a)&&a.matches('input,select,textarea'))return;el.innerHTML=sideHTML(ws,wsLock(ws));updateLive()}
+let lastInput=0,TICK=0;
+function updateLive(){const ws=curWs();if(!ws)return;ws.members.forEach(i=>{const s=stat(ws,i);const a=document.getElementById('act-'+i);if(a)a.textContent=fmtT(s.active);
+  const c=document.getElementById('cs-'+i);if(c)c.textContent=`${s.edits} edits · ${s.pastes} pastes · ${wordsOf(ws,i)} words`});
+ const l=document.getElementById('liveState');if(l){const on=Date.now()-lastInput<30000&&!wsLock(ws);l.className='live'+(on?'':' idle');l.lastElementChild.textContent=on?'Writing · timer running':'Paused (idle)'}}
+
+V['st-work']=()=>{const ws=curWs();
+ if(!ws)return `<div class="card empty"><h3>No workspace open</h3><div style="margin-top:10px"><button class="btn" data-go="st-courses">Go to My Courses</button></div></div>`;
+ const {c,p}=projOf(ws);if(!ws.members.includes(S.me))S.me=ws.members[0];const lock=wsLock(ws),tab=curTab(ws),due=ws.extDue||p.due;
+ const lockB={submitted:`<div class="banner b-ok"><div class="t"><strong>${ws.auto?'Submitted automatically at the deadline':'Submitted'} · ${esc(ws.submittedAt||'')}</strong><span>The workspace is read-only now. Your lecturer can see it and will grade each member separately.</span></div></div>`,
+  readonly:`<div class="banner b-info"><div class="t"><strong>Your lecturer's subscription has ended.</strong><span>You can read and export, but editing is paused until they renew.</span></div></div>`,
+  consent:`<div class="banner b-warn"><div class="t"><strong>Read the privacy notice to start writing.</strong><span>It explains what Peerlytics tracks in this workspace and what it never records.</span></div><button class="btn sm" data-act="modal" data-m="privacy">Read notice</button></div>`}[lock]||'';
+ return `${lockB}
+ <div class="ph"><div><div class="crumb"><button data-go="st-courses">My Courses</button> / <button data-course="${c.id}" data-cr="st">${c.code}</button> / ${esc(ws.project)}</div><h1>${esc(ws.project)}</h1><p>${c.code} · ${esc(ws.group)} · due <span class="num">${DT(due)}</span>${ws.extDue?' (extended)':''}</p></div>
+  <div class="row"><div class="pres" id="presence" aria-live="polite"></div>${lock?'':`<button class="btn sec" data-bot>${BOT.on?'Stop teammate':'Simulate a teammate'}</button><button class="btn" data-act="modal" data-m="submit">Submit for grading</button>`}</div></div>
+ ${lock?'':`<div class="tip">${I('users',18)}<span style="flex:1;min-width:220px">Live co-editing test: open this page in a second tab, pick a different member there, and type in both at once.</span><label class="row" style="gap:8px">Type as <select class="in" id="wsMe">${ws.members.map(i=>`<option value="${i}" ${i===S.me?'selected':''}>${esc(MEM[i])}</option>`).join('')}</select></label></div>`}
+ <div class="wsgrid"><div class="card" style="padding-top:10px">
+  <div class="tabs" role="tablist" aria-label="Document tabs">${ws.tabs.map(t=>`<button role="tab" aria-selected="${t.id===tab.id}" data-wtab="${t.id}">${esc(t.name)}<span class="c num">${t.blocks.filter(b=>b.text.trim()).length}</span></button>`).join('')}${lock?'':'<button data-newtab>+ Tab</button>'}</div>
+  ${lock?'<div style="height:14px"></div>':`<div class="tb" role="toolbar" aria-label="Paragraph style"><button data-btype="p">Paragraph</button><button data-btype="h2">Heading</button><button data-btype="li">Bullet</button><span class="mini" style="margin-left:auto;align-self:center">Enter starts a new paragraph · pastes are logged</span></div>`}
+  <div class="doc" id="doc"></div></div>
+  <div id="wsSide" style="display:flex;flex-direction:column;gap:18px;min-width:0">${sideHTML(ws,lock)}</div></div>`};
+
+/* ---------- lecturer: groups, AI report, analysis, grading ---------- */
+const subList=()=>Object.values(S.ws).filter(w=>w.status==='submitted');
+const curLecWs=()=>{const l=subList();return l.find(w=>w.key===S.lecKey)||l[0]||null};
+function lecHead(title,desc,ws){const l=subList();
+ return `${lecBanner()}<div class="ph"><div><h1>${title}</h1><p>${desc}</p></div>${l.length?`<label class="row" style="gap:8px;font-size:14px;font-weight:600">Submission <select class="in" id="lecPick" style="width:auto;min-height:42px">${l.map(w=>{const {c}=projOf(w);return `<option value="${esc(w.key)}" ${ws&&w.key===ws.key?'selected':''}>${c.code} · ${esc(w.project)} · ${esc(w.group)}</option>`}).join('')}</select></label>`:''}</div>`}
+const noSub=()=>`<div class="card empty"><h3>No submitted work yet</h3><div>Group workspaces open to you only after the group submits. Switch to Student, open CTE412 → Group report and submit it to try this.</div></div>`;
+
+V['lec-groups']=()=>{const c=course();const p=c.projects[S.lgProj]||c.projects[0];if(!p)return noSub();const key=c.id+'|'+p.name;const ws=S.ws[key];const myN=+((c.myGroup.match(/\d+/)||[0])[0]);
+ let others=p.submitted-(ws&&ws.status==='submitted'?1:0);
+ const rows=Array.from({length:p.groups},(_,k)=>{const g=k+1;
+  if(g===myN&&ws){const sub=ws.status==='submitted';return `<tr><td><strong>${esc(ws.group)}</strong><span class="s">Live workspace</span></td><td><div class="stack">${ws.members.map(i=>avatar(i)).join('')}</div></td><td>${sub?'<span class="pill p-info">Submitted</span>':'<span class="pill p-ok">Writing</span>'}${ws.extDue?'<span class="s">Extended to '+DT(ws.extDue)+'</span>':''}</td>
+   <td class="r"><div class="acts">${sub?`<button class="btn sec sm" data-lk="${esc(key)}" data-to="lec-ai">AI Report</button><button class="btn sec sm" data-lk="${esc(key)}" data-to="lec-analysis">Analysis</button><button class="btn sm" data-lk="${esc(key)}" data-to="lec-grading">Grade</button>`:`<span class="mini" style="align-self:center">Hidden until submitted</span><button class="btn sec sm" data-ext2="${esc(key)}">Extend 2 days</button>`}</div></td></tr>`}
+  const sub=others-->0;return `<tr><td>Group ${g}<span class="s">Example row</span></td><td class="mini">${p.size} students</td><td>${sub?'<span class="pill p-info">Submitted</span>':'<span class="pill p-mute">Writing</span>'}</td><td class="r mini">—</td></tr>`}).join('');
+ return `${lecBanner()}<div class="ph"><div><div class="crumb"><button data-go="lec-courses">Courses</button> / <button data-course="${c.id}" data-cr="lec">${c.code}</button> / ${esc(p.name)}</div><h1>${esc(p.name)}</h1><p>Group workspaces for ${c.code}. You see a workspace only after its group submits. Due ${DT(p.due)}.</p></div></div>
+ <div class="card"><div class="tw"><table><thead><tr><th>Group</th><th>Members</th><th>Status</th><th class="r">Actions</th></tr></thead><tbody>${rows}</tbody></table></div></div>`};
+
+function repBlock(b){const cls=b.ai?'hl-ai':b.pasted?'hl-paste':'';
+ return `<div class="brow t-${b.type} ${cls}" style="--c:${colOf(b.author)}"><span class="ga" title="${esc(MEM[b.author])}">${esc(b.author)}</span><div class="blk">${esc(b.text)}</div>${b.ai?`<span class="flag ai">AI ${aiPct(b)}%</span>`:b.pasted?`<span class="flag">pasted · ${esc(b.pasteBy||b.author)}</span>`:'<span></span>'}</div>`}
+V['lec-ai']=()=>{const ws=curLecWs();const h=lecHead('AI Report','Red marks text that looks AI-written, yellow marks pasted text. Each paragraph shows who wrote it.',ws);if(!ws)return h+noSub();const rows=gradeRows(ws);
+ return h+`<div class="banner b-info"><div class="t"><strong>A signal, not proof.</strong><span>Use flags to start a conversation with the student. Deductions only apply to the member who wrote the flagged text, and your override is final.</span></div></div>
+ <div class="wsgrid"><div class="card"><div class="legend" style="margin-bottom:6px"><span><i style="background:var(--danger-soft);box-shadow:inset 3px 0 0 var(--danger)"></i>Likely AI</span><span><i style="background:var(--warn-soft);box-shadow:inset 3px 0 0 var(--warn)"></i>Pasted</span><span>Initials = author</span></div>
+  ${ws.tabs.map(t=>`<h3 style="margin:16px 0 8px">${esc(t.name)}</h3><div class="doc rep">${t.blocks.filter(b=>b.text.trim()).map(repBlock).join('')||'<p class="mini">Empty tab.</p>'}</div>`).join('')}</div>
+ <div style="display:flex;flex-direction:column;gap:18px;min-width:0"><div class="card"><h2>By member</h2>${rows.map(r=>`<div class="lrow">${avatar(r.ini)}<div style="min-width:0"><strong>${esc(MEM[r.ini])}</strong><div class="mini">${r.aiN} AI-flagged · ${r.pN} pasted · ${r.words} words</div></div><span class="pill ${r.aiN?'p-bad':r.pN?'p-warn':'p-ok'}">${r.aiN?'Talk to student':r.pN?'Check sources':'Clear'}</span></div>`).join('')}</div>
+ <div class="card"><h2>Paste log</h2>${ws.pastes.length?ws.pastes.map(p=>`<div class="lrow">${avatar(p.ini)}<div style="min-width:0"><div style="overflow-wrap:anywhere">“${esc(p.text.slice(0,140))}${p.text.length>140?'…':''}”</div><div class="mini">${p.chars} characters · ${esc(p.at)} · ${esc(tabName(ws,p.tab))}</div></div><span></span></div>`).join(''):'<p class="mini" style="margin:0">No pastes recorded.</p>'}</div>
+ <button class="btn sec" data-act="toast" data-msg="In the app this exports the report as XML/XSLT-styled HTML and PDF">Export report</button></div></div>`};
+
+function hbars(items,fmt){const mx=Math.max(1,...items.map(x=>x.v));return `<div class="bars">${items.map(x=>`<div class="hb"><span style="display:flex;gap:8px;align-items:center;min-width:0">${avatar(x.ini,'sm')}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(MEM[x.ini].split(' ')[0])}</span></span><div class="meter"><i style="width:${x.v/mx*100}%;background:${colOf(x.ini)}"></i></div><span class="num" style="text-align:right">${fmt(x.v)}</span></div>`).join('')}</div>`}
+function donut(parts){const tot=parts.reduce((a,p)=>a+p.v,0);const cx=90,cy=90,R=72,r=46;if(!tot)return '<p class="mini">No text yet.</p>';let a0=-Math.PI/2;
+ const P=(rad,a)=>`${(cx+rad*Math.cos(a)).toFixed(2)} ${(cy+rad*Math.sin(a)).toFixed(2)}`;
+ const segs=parts.filter(p=>p.v>0).map(p=>{if(p.v===tot)return `<circle cx="${cx}" cy="${cy}" r="${(R+r)/2}" fill="none" stroke="${colOf(p.ini)}" stroke-width="${R-r}"/>`;const a1=a0+p.v/tot*Math.PI*2,lg=a1-a0>Math.PI?1:0;
+  const d=`M${P(R,a0)} A${R} ${R} 0 ${lg} 1 ${P(R,a1)} L${P(r,a1)} A${r} ${r} 0 ${lg} 0 ${P(r,a0)}Z`;a0=a1;return `<path d="${d}" fill="${colOf(p.ini)}" stroke="var(--surface)" stroke-width="2"><title>${esc(MEM[p.ini])}: ${Math.round(p.v/tot*100)}%</title></path>`}).join('');
+ return `<div class="row" style="gap:20px;align-items:center"><svg viewBox="0 0 180 180" width="170" height="170" role="img" aria-label="Share of words written">${segs}<text x="90" y="88" text-anchor="middle" style="fill:var(--fg);font-size:22px;font-weight:800">${tot}</text><text x="90" y="108" text-anchor="middle">words</text></svg>
+  <div style="display:flex;flex-direction:column;gap:8px;font-size:14px">${parts.map(p=>`<span class="row" style="gap:8px"><i style="width:12px;height:12px;border-radius:3px;background:${colOf(p.ini)};display:inline-block"></i>${esc(MEM[p.ini])} <strong class="num">${Math.round(p.v/tot*100)}%</strong></span>`).join('')}</div></div>`}
+function timeline(ws){const days=Object.keys(ws.days).sort();if(!days.length)return '<p class="mini">No edits yet.</p>';const W=640,H=230,l=44,b=30,t=12;
+ const tot=d=>ws.members.reduce((a,i)=>a+(ws.days[d][i]||0),0);const max=Math.max(10,...days.map(tot));const nice=Math.ceil(max/50)*50;const cw=(W-l-10)/days.length;const y=v=>H-b-(v/nice)*(H-b-t);
+ const grid=[0,.5,1].map(f=>`<line x1="${l}" x2="${W-6}" y1="${y(nice*f)}" y2="${y(nice*f)}" stroke="var(--line)"/><text x="${l-8}" y="${y(nice*f)+4}" text-anchor="end">${Math.round(nice*f)}</text>`).join('');
+ const bars=days.map((d,k)=>{let acc=0;const x=l+k*cw+cw*.2,w=cw*.6;const segs=ws.members.map(i=>{const v=ws.days[d][i]||0;if(!v)return '';const y1=y(acc+v),y0=y(acc);acc+=v;return `<rect x="${x}" y="${y1}" width="${w}" height="${Math.max(0,y0-y1)}" fill="${colOf(i)}"><title>${esc(MEM[i])}: ${v} edits on ${D(d)}</title></rect>`}).join('');
+  const dt=new Date(d+'T00:00:00');return segs+`<text x="${x+w/2}" y="${H-10}" text-anchor="middle">${dt.getDate()} ${MON[dt.getMonth()]}</text>`}).join('');
+ return `<div style="overflow-x:auto"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Edits per day by member">${grid}${bars}</svg></div><div class="legend" style="margin-top:8px">${ws.members.map(i=>`<span><i style="background:${colOf(i)}"></i>${esc(MEM[i])}</span>`).join('')}</div>`}
+V['lec-analysis']=()=>{const ws=curLecWs();const h=lecHead('Analysis','How each member contributed: active writing time, edits, words and tasks.',ws);if(!ws)return h+noSub();const rows=gradeRows(ws);
+ const sum=k=>rows.reduce((a,r)=>a+r[k],0);
+ return h+`<div class="grid4"><div class="card kpi"><span class="k">Active writing time</span><span class="v num">${fmtT(sum('active'))}</span><span class="d">all members</span></div><div class="card kpi"><span class="k">Edits</span><span class="v num">${sum('ed').toLocaleString('en-IN')}</span><span class="d">counted, never keystroke content</span></div><div class="card kpi"><span class="k">Pastes</span><span class="v num">${ws.pastes.length}</span><span class="d">see AI Report</span></div><div class="card kpi"><span class="k">Words</span><span class="v num">${sum('words')}</span><span class="d">${ws.tabs.length} tab${ws.tabs.length>1?'s':''}</span></div></div>
+ <div class="grid2"><div class="card"><h2>Active writing time</h2>${hbars(rows.map(r=>({ini:r.ini,v:r.active})),v=>fmtT(v).replace(/ \d+s$/,''))}</div><div class="card"><h2>Share of the text</h2>${donut(rows.map(r=>({ini:r.ini,v:r.words})))}</div></div>
+ <div class="card chart"><h2>Edits per day</h2>${timeline(ws)}</div>
+ <div class="grid2"><div class="card"><h2>Edits</h2>${hbars(rows.map(r=>({ini:r.ini,v:r.ed})),v=>v)}</div><div class="card"><h2>Tasks done</h2>${hbars(rows.map(r=>({ini:r.ini,v:r.doneTasks})),v=>v)}<p class="mini" style="margin:12px 0 0">${rows.map(r=>`${esc(MEM[r.ini].split(' ')[0])} ${r.doneTasks}/${r.myTasks}`).join(' · ')}</p></div></div>`};
+
+V['lec-grading']=()=>{const ws=curLecWs();const h=lecHead('Grading','Suggested grades per student from Time, Edits, Writing and Tasks. Your override is final and logged.',ws);if(!ws)return h+noSub();const rows=gradeRows(ws),w=ws.grade.w;
+ return h+`<form id="rubricForm" class="card" novalidate><div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="margin:0">Rubric weights</h2><span class="mini">Saved per assignment. They are scaled to add up to 1.</span></div>
+  <div class="wform">${[['time','Time'],['edits','Edits'],['writing','Writing'],['tasks','Tasks']].map(([k,l])=>`<div class="field"><label for="w-${k}">${l}</label><input class="in num" id="w-${k}" type="number" min="0" max="1" step="0.05" value="${+w[k].toFixed(2)}"></div>`).join('')}<button class="btn" type="submit">Save weights</button></div><span class="err" id="wErr" style="color:var(--danger);font-size:13px;font-weight:600"></span></form>
+ <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">${esc(ws.project)} · ${esc(ws.group)}</h2><div class="row"><button class="btn sec sm" data-csv>Export CSV</button>${ws.grade.released?'<span class="pill p-ok">Released to students</span>':'<button class="btn sm" data-release>Release grades</button>'}</div></div>
+ <div class="tw"><table class="gt"><thead><tr><th>Student</th><th class="r">Time</th><th class="r">Edits</th><th class="r">Writing</th><th class="r">Tasks</th><th class="r">Suggested</th><th class="r">Deductions</th><th class="r">Final</th><th class="r"></th></tr></thead><tbody>
+ ${rows.map(r=>`<tr><td><span class="row" style="gap:8px;flex-wrap:nowrap">${avatar(r.ini,'sm')}${esc(MEM[r.ini])}</span></td><td class="r num">${r.time.toFixed(1)}</td><td class="r num">${r.edits.toFixed(1)}</td><td class="r num">${r.writing.toFixed(1)}</td><td class="r num">${r.tasks==null?'—':r.tasks.toFixed(1)}</td><td class="r num">${r.sug.toFixed(1)}</td>
+  <td class="r num">${r.ded?`<span style="color:var(--danger)">−${r.ded.toFixed(2)}</span>`:'0'}</td><td class="r"><span class="fin num">${r.fin.toFixed(1)}</span>${r.ov?'<span class="s">overridden</span>':''}</td>
+  <td class="r"><div class="acts" style="flex-wrap:nowrap"><button class="btn sec sm" data-why="${r.ini}">Why?</button><button class="btn sec sm" data-ov="${r.ini}">Override</button></div></td></tr>`).join('')}</tbody></table></div>
+ <p class="mini" style="margin:12px 0 0">Each part is scored 0–10. Time and Edits compare each member with the most active member in the group. Writing uses the writing-quality check (OpenAI in the app). Deductions: 0.5 per AI-flagged paragraph and 0.25 per pasted paragraph, at most 2, and only for the member who wrote it.</p></div>`};
+
+/* ---------- shared: submitted work + calendar ---------- */
+V['sub-work']=()=>{if(S.role==='student'){const rows=S.courses.filter(c=>c.enrolled).flatMap(c=>c.projects.map(p=>({c,p,w:S.ws[c.id+'|'+p.name]})));
+  return `<div class="ph"><div><h1>Submitted Work</h1><p>Every project in your courses and whether your group has submitted it.</p></div></div>
+  <div class="card"><div class="tw"><table><thead><tr><th>Project</th><th>Course</th><th>Due</th><th>Status</th><th class="r"></th></tr></thead><tbody>${rows.map(({c,p,w})=>{const sub=w?.status==='submitted'||p.mine==='Submitted';
+   return `<tr><td><strong>${esc(p.name)}</strong><span class="s">${c.myGroup}</span></td><td>${c.code}</td><td class="num">${DT(w?.extDue||p.due)}</td><td>${sub?'<span class="pill p-info">Submitted</span>':'<span class="pill p-ok">Open</span>'}${w?.grade.released?'<span class="s">Grade released</span>':''}</td><td class="r"><button class="btn sec sm" data-openws="${c.id}|${esc(p.name)}">${sub?'View':'Open'}</button></td></tr>`}).join('')}</tbody></table></div></div>`}
+ const l=subList();return `${lecBanner()}<div class="ph"><div><h1>Submitted Work</h1><p>Group workspaces that have been submitted. Open one to see its AI Report, Analysis and Grading.</p></div></div>
+ <div class="card">${l.length?`<div class="tw"><table><thead><tr><th>Project</th><th>Group</th><th>Submitted</th><th>Grades</th><th class="r"></th></tr></thead><tbody>${l.map(w=>{const {c}=projOf(w);return `<tr><td><strong>${esc(w.project)}</strong><span class="s">${c.code}</span></td><td>${esc(w.group)}<span class="s">${w.members.join(', ')}</span></td><td class="num">${esc(w.submittedAt||'')}${w.auto?'<span class="s">at deadline</span>':''}</td><td>${w.grade.released?'<span class="pill p-ok">Released</span>':'<span class="pill p-mute">Draft</span>'}</td>
+  <td class="r"><div class="acts"><button class="btn sec sm" data-lk="${esc(w.key)}" data-to="lec-ai">AI Report</button><button class="btn sm" data-lk="${esc(w.key)}" data-to="lec-grading">Grade</button></div></td></tr>`}).join('')}</tbody></table></div>`:noSub()}</div>`};
+
+V['cal']=()=>{const [y,mo]=(S.calM||TODAY.slice(0,7)).split('-').map(Number);const first=new Date(y,mo-1,1),start=(first.getDay()+6)%7,days=new Date(y,mo,0).getDate();const pad=n=>String(n).padStart(2,'0');
+ const ev={};const put=(d,t,w)=>{(ev[d]=ev[d]||[]).push({t,w})};
+ (S.role==='student'?S.courses.filter(c=>c.enrolled):S.courses).forEach(c=>c.projects.forEach(p=>{const w=S.ws[c.id+'|'+p.name];const d=(w?.extDue||p.due).slice(0,10);put(d,c.code+' · '+p.name,d>=TODAY&&d<=add(TODAY,3))}));
+ if(S.role==='lecturer')put(endDate(),'Subscription ends',true);
+ const cells=Array.from({length:start},()=>'<div class="d o"></div>').join('')+Array.from({length:days},(_,k)=>{const ds=`${y}-${pad(mo)}-${pad(k+1)}`;return `<div class="d${ds===TODAY?' today':''}"><b class="num">${k+1}</b>${(ev[ds]||[]).map(e=>`<span class="ev${e.w?' w':''}" title="${esc(e.t)}">${esc(e.t)}</span>`).join('')}</div>`}).join('');
+ const up=Object.keys(ev).filter(d=>d>=TODAY).sort().slice(0,6);
+ return `${S.role==='lecturer'?lecBanner():''}<div class="ph"><div><h1>Calendar</h1><p>Project deadlines${S.role==='lecturer'?' for every course you teach':' for your courses'}. Deadline reminders are emailed 48 and 24 hours before.</p></div>
+ <div class="row"><button class="btn sec sm" data-calm="-1" aria-label="Previous month">‹</button><strong style="min-width:130px;text-align:center">${MON[mo-1]} ${y}</strong><button class="btn sec sm" data-calm="1" aria-label="Next month">›</button></div></div>
+ <div class="card"><div class="cal">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=>`<div class="h">${d}</div>`).join('')}${cells}</div></div>
+ <div class="card"><h2>Coming up</h2>${up.length?up.map(d=>ev[d].map(e=>`<div class="lrow"><span class="ic" style="width:34px;height:34px;border-radius:10px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center">${I('cal',18)}</span><div><strong>${esc(e.t)}</strong><div class="mini">${D(d)}</div></div>${e.w?'<span class="pill p-warn">Soon</span>':'<span></span>'}</div>`).join('')).join(''):'<p class="mini" style="margin:0">Nothing due.</p>'}</div>`};
+
+/* ---------- extra modals ---------- */
+function modal2(m){
+ if(m.m==='privacy')return `<h2>What Peerlytics tracks</h2><ul class="how"><li>When you edit, and how long you actively write. The timer pauses after 30 seconds without typing.</li><li>How many edits you make and which paragraphs you wrote.</li><li>Text you paste, with the time. Your lecturer sees it after you submit.</li><li>Group tasks and whether you finished them.</li></ul>
+  <p style="margin:0"><strong>Never recorded:</strong> which keys you press, other apps or tabs, your camera or microphone.</p><p style="margin:0;color:var(--muted);font-size:14px">AI checks are a signal, not proof. Your lecturer makes the final decision and can talk with you first.</p>
+  <div class="foot"><button class="btn sec" data-act="close">Not now</button><button class="btn" data-consent>I understand</button></div>`;
+ if(m.m==='submit'){const ws=curWs();if(!ws)return '';const open=ws.tasks.filter(t=>!t.done);
+  return `<h2>Submit ${esc(ws.project)}?</h2><p style="margin:0;color:var(--muted)">One member submits for the whole of ${esc(ws.group)}. After that the workspace is read-only and your lecturer can see it.</p>
+  ${open.length?`<div class="banner b-warn"><div class="t"><strong>${open.length} task${open.length>1?'s are':' is'} not done.</strong><span>${open.map(t=>esc(t.title)+' ('+esc(MEM[t.owner])+')').join(', ')}. Unfinished tasks lower that member's Tasks score.</span></div></div>`:''}
+  <div class="foot"><button class="btn sec" data-act="close">Cancel</button><button class="btn" data-submitws>Submit for the group</button></div>`}
+ if(m.m==='newtab')return `<h2>New tab</h2><div class="field"><label for="nt-name">Tab name</label><input class="in" id="nt-name" placeholder="e.g. Appendix"><span class="err" id="ntErr"></span></div><div class="foot"><button class="btn sec" data-act="close">Cancel</button><button class="btn" data-addtab>Add tab</button></div>`;
+ if(m.m==='override'){const ws=curLecWs();const r=gradeRows(ws).find(x=>x.ini===m.ini);
+  return `<h2>Override grade for ${esc(MEM[m.ini])}</h2><p style="margin:0;color:var(--muted)">Suggested ${r.sug.toFixed(1)}, deductions −${r.ded.toFixed(2)}. Your grade replaces both and is logged with your reason.</p>
+  <div class="grid2"><div class="field"><label for="ov-grade">Final grade (0–10)</label><input class="in num" id="ov-grade" type="number" min="0" max="10" step="0.1" value="${r.fin.toFixed(1)}"></div></div>
+  <div class="field"><label for="ov-why">Reason (required)</label><textarea class="in" id="ov-why" placeholder="e.g. Talked with the student; the flagged paragraph was their own draft.">${esc(r.ov?.reason||'')}</textarea><span class="err" id="ovErr"></span></div>
+  <div class="foot">${r.ov?`<button class="btn ghost-d" data-ovclear="${m.ini}">Remove override</button>`:''}<button class="btn sec" data-act="close">Cancel</button><button class="btn" data-ovsave="${m.ini}">Save grade</button></div>`}
+ if(m.m==='why'){const ws=curLecWs();const r=gradeRows(ws).find(x=>x.ini===m.ini);const w=ws.grade.w;const L={time:'Time',edits:'Edits',writing:'Writing',tasks:'Tasks'};
+  return `<h2>How ${esc(MEM[m.ini])}'s grade is worked out</h2><div class="shot">${r.parts.map(([k,v])=>`<span class="num">${L[k]}: ${v.toFixed(1)} × weight ${(w[k]/r.wsum).toFixed(2)} = ${(v*w[k]/r.wsum).toFixed(2)}</span>`).join('')}
+  ${r.tasks==null?'<span class="mini">No tasks were assigned, so Tasks is left out and the other weights are scaled up.</span>':''}<strong class="num">Suggested: ${r.sug.toFixed(2)}</strong>
+  ${r.ded?`<span class="num" style="color:var(--danger)">Deductions: −${r.ded.toFixed(2)} (${r.aiN} AI-flagged × 0.5, ${r.pN} pasted × 0.25)</span>`:'<span>No deductions.</span>'}
+  <span class="big num">${r.fin.toFixed(1)} / 10</span>${r.ov?`<span>Overridden by ${esc(r.ov.by)} on ${esc(r.ov.at)}: ${esc(r.ov.reason)}</span>`:''}</div>
+  <p class="mini" style="margin:0">Time: ${fmtT(r.active)} active. Edits: ${r.ed}. Tasks: ${r.doneTasks} of ${r.myTasks} done.</p><div class="foot"><button class="btn sec" data-act="close">Close</button></div>`}
+ if(m.m==='csv'){const ws=curLecWs();return `<h2>Grades CSV</h2><p style="margin:0;color:var(--muted)">Ready for the VLE gradebook. Download it, or copy the text below.</p><textarea class="in mono" id="csvText" readonly style="min-height:180px;font-size:12.5px">${esc(gradesCSV(ws))}</textarea><div class="foot"><button class="btn sec" data-act="close">Close</button><button class="btn" data-dlcsv>Download .csv</button></div>`}
+ return '';
+}
+function gradesCSV(ws){const {c}=projOf(ws);const q=v=>`"${String(v).replace(/"/g,'""')}"`;
+ return ['Course,Project,Group,Student,Initials,Time,Edits,Writing,Tasks,Suggested,Deductions,Final,Override reason'].concat(gradeRows(ws).map(r=>[c.code,ws.project,ws.group,MEM[r.ini],r.ini,r.time.toFixed(1),r.edits.toFixed(1),r.writing.toFixed(1),r.tasks==null?'':r.tasks.toFixed(1),r.sug.toFixed(2),r.ded.toFixed(2),r.fin.toFixed(1),r.ov?r.ov.reason:''].map(q).join(','))).join('\n')}
+
+/* ---------- modals ---------- */
+function modal(){
+ const m=S.modal;if(!m)return '';let h='';
+ const q=m.id!=null?S.queue.find(x=>x.id==m.id):null;
+ if(m.m==='approve'){const mine=q.id===S.myPending;const start=mine&&(S.sub==='active'||S.sub==='expiring')?endDate():TODAY;const days=(S.plans.find(p=>p.name===q.plan)||{days:150}).days;
+  h=`<h2>Approve payment</h2><p style="margin:0;color:var(--muted)">Find this payment in your mBoB statement before you approve.</p>
+  <div class="shot"><span class="big num">${nu(q.amount)}</span><span>Journal <span class="mono">${esc(q.journal)}</span> · paid ${D(q.paid)}</span><span>Method: <strong>${esc(q.method||'—')}</strong>${q.method&&!/mBoB|BoB/.test(q.method)?' · interbank, may show in your statement a day later':''}</span><span>Remarks should say <span class="mono">${q.ref}</span></span><span>${esc(q.payer)} · ${esc(q.plan)}</span></div>
+  <div class="banner b-ok"><div class="t"><strong>New period: ${D(start)} – ${D(add(start,days))}</strong><span>${start===TODAY?'Starts today.':'Added to the end of the current plan, so no days are lost.'}</span></div></div>
+  <div class="foot"><button class="btn sec" data-act="close">Cancel</button><button class="btn" data-approve="${q.id}">Approve and start plan</button></div>`}
+ if(m.m==='reject')h=`<h2>Reject payment</h2><p style="margin:0;color:var(--muted)">${esc(q.payer)} · ${esc(q.journal)} · ${nu(q.amount)}. They see your reason and can try again.</p>
+  <div class="chips">${['Journal number not found in mBoB statement.','Amount in statement does not match.','Reference missing from remarks; please contact support.','Duplicate of an earlier payment.'].map(r=>`<button class="chipb" data-reason="${esc(r)}">${esc(r)}</button>`).join('')}</div>
+  <div class="field"><label for="rj">Reason (required)</label><textarea class="in" id="rj"></textarea><span class="err" id="rjErr"></span></div>
+  <div class="foot"><button class="btn sec" data-act="close">Cancel</button><button class="btn danger" data-reject="${q.id}">Reject payment</button></div>`;
+ if(m.m==='shot')h=`<h2>Payment screenshot</h2><div class="shot" style="align-items:center;text-align:center;padding:30px"><div style="color:var(--accent);font-weight:700">mBoB · Transfer successful</div><span class="big num">${nu(q.amount)}</span><span>Journal No. <span class="mono">${esc(q.journal)}</span></span><span>${esc(q.method||'')}</span><span>Remarks: <span class="mono">${q.ref}</span></span><span style="color:var(--muted)">${D(q.paid)}</span></div><p style="margin:0;font-size:13px;color:var(--muted)">Example image. Real screenshots open with a short-lived private link and are deleted 90 days after review.</p><div class="foot"><button class="btn sec" data-act="close">Close</button></div>`;
+ if(m.m==='grant')h=`<h2>Manual grant</h2><div class="field"><label for="g-who">Lecturer or college email</label><input class="in" id="g-who" placeholder="name@college.edu.bt"></div>
+  <div class="grid2"><div class="field"><label for="g-plan">Plan</label><select class="in" id="g-plan">${S.plans.map(p=>`<option>${p.name}</option>`).join('')}</select></div><div class="field"><label for="g-days">Days</label><input class="in num" id="g-days" type="number" value="14" min="1"></div></div>
+  <div class="field"><label for="g-why">Reason (required)</label><textarea class="in" id="g-why" placeholder="e.g. Pilot for a new college"></textarea><span class="err" id="gErr"></span></div>
+  <div class="foot"><button class="btn sec" data-act="close">Cancel</button><button class="btn" data-grant>Grant</button></div>`;
+ if(m.m==='revoke'){const s=S.subs[m.id];h=`<h2>Revoke subscription</h2><p style="margin:0;color:var(--muted)">${s.owner} · ${s.plan}. Their courses become read-only straight away. No data is deleted.</p>
+  <div class="field"><label for="rv">Reason (required)</label><textarea class="in" id="rv"></textarea><span class="err" id="rvErr"></span></div><div class="foot"><button class="btn sec" data-act="close">Cancel</button><button class="btn danger" data-revoke="${m.id}">Revoke</button></div>`}
+ if(m.m==='plan'){const p=m.id!=null?S.plans[m.id]:{name:'',price:'',days:150,courses:5,ai:200,kind:'lecturer'};h=`<h2>${m.id!=null?'Edit plan':'New plan'}</h2>
+  <div class="grid2"><div class="field"><label for="pl-name">Name</label><input class="in" id="pl-name" value="${esc(p.name)}"></div><div class="field"><label for="pl-kind">For</label><select class="in" id="pl-kind"><option value="lecturer" ${p.kind==='lecturer'?'selected':''}>Lecturers</option><option value="college" ${p.kind==='college'?'selected':''}>Colleges</option></select></div>
+  <div class="field"><label for="pl-price">Price (Nu.)</label><input class="in num" id="pl-price" type="number" min="0" value="${p.price}"></div><div class="field"><label for="pl-days">Length (days)</label><input class="in num" id="pl-days" type="number" min="1" value="${p.days}"></div>
+  <div class="field"><label for="pl-courses">Max courses</label><input class="in num" id="pl-courses" type="number" min="1" value="${p.courses}"></div><div class="field"><label for="pl-ai">AI analyses a month</label><input class="in num" id="pl-ai" type="number" min="0" value="${p.ai}"></div></div>
+  <p style="margin:0;font-size:13px;color:var(--muted)">A price change applies to new payments only.</p><span class="err" id="plErr" style="color:var(--danger);font-size:13px;font-weight:600"></span>
+  <div class="foot"><button class="btn sec" data-act="close">Cancel</button><button class="btn" data-saveplan="${m.id??''}">Save plan</button></div>`}
+ if(m.m==='college')h=`<h2>Add college</h2><div class="field"><label for="c-name">College name</label><input class="in" id="c-name"></div><div class="field"><label for="c-dom">Email domain</label><input class="in mono" id="c-dom" placeholder="college.edu.bt"></div><span class="err" id="cErr" style="color:var(--danger);font-size:13px;font-weight:600"></span><div class="foot"><button class="btn sec" data-act="close">Cancel</button><button class="btn" data-addcol>Add college</button></div>`;
+ if(m.m==='receipt')h=`<h2>Receipt ${m.r}</h2><div class="shot"><span style="color:var(--muted)">Peerlytics · College of Science and Technology</span><span class="big num">${nu(1500)}</span><span>Semester plan · 150 days</span><span>Karma Dorji · journal <span class="mono">JN83920144</span></span></div><p style="margin:0;font-size:13px;color:var(--muted)">In the app this downloads as a PDF.</p><div class="foot"><button class="btn sec" data-act="close">Close</button></div>`;
+ if(m.m==='join')h=`<h2>Join a course</h2><p style="margin:0;color:var(--muted)">Your lecturer shares the code in class or by email. Try <span class="mono">A9F-4TQ</span> in this prototype.</p><div class="field"><label for="jc">Join code</label><input class="in mono" id="jc" placeholder="ABC-1234" autocomplete="off"><span class="err" id="jcErr"></span></div><div class="foot"><button class="btn sec" data-act="close">Cancel</button><button class="btn" data-join>Join course</button></div>`;
+ if(m.m==='newcourse')h=`<h2>New course</h2><div class="grid2"><div class="field"><label for="nc-code">Course code</label><input class="in mono" id="nc-code" placeholder="CTE401"></div><div class="field"><label for="nc-name">Course name</label><input class="in" id="nc-name" placeholder="Software Project Management"></div></div><p style="margin:0;font-size:13.5px;color:var(--muted)">You get a join code to share. Projects are added inside the course.</p><span class="err" id="ncErr" style="color:var(--danger);font-size:13px;font-weight:600"></span><div class="foot"><button class="btn sec" data-act="close">Cancel</button><button class="btn" data-addcourse>Create course</button></div>`;
+ h=h||modal2(m);if(!h)return '';
+ return `<div class="scrim" data-scrim><div class="modal" role="dialog" aria-modal="true">${h}</div></div>`;
+}
+
+/* ---------- render ---------- */
+function render(fromRemote){
+ const fn=V[S.view]||(S.view.startsWith('stub')?V.stub:null);
+ const hadModal=!!document.querySelector('#layer .modal');
+ document.getElementById('app').innerHTML=shell(fn?fn():'');
+ document.getElementById('layer').innerHTML=modal();
+ document.querySelectorAll('#roleSeg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.r===S.role));
+ document.getElementById('subSel').value=S.sub;
+ drawQR();
+ if(S.view==='st-work'){drawDoc();drawPresence();updateLive()}
+ if(!hadModal){const f=document.querySelector('.modal input:not([readonly]),.modal textarea:not([readonly]),.modal .btn:last-child');if(f)f.focus()}
+ if(!fromRemote)queueSync(120);
+}
+function go(v){const r=SHARED.includes(v)||v.startsWith('stub')?S.role:roleOf(v);if(!r)return;S.role=r;S.view=v;S.bell=false;try{history.replaceState(null,'','#'+v)}catch(e){location.hash=v}render();window.scrollTo(0,0)}
+
+/* ---------- persistence + live sync between tabs ---------- */
+const KEY='peerlytics-proto-v2';const TABID=Math.random().toString(36).slice(2);
+const LOCAL=['role','view','modal','bell','courseId','cTab','qtab','q','subf','wsKey','wsTab','me','lecKey','lgProj','calM','projErr','theme','flow','caflow'];
+let bc=null;try{bc=new BroadcastChannel('peerlytics-proto')}catch(e){}
+let syncT=null,PENDING=false,LOPS=[];const PEERS={};
+function persist(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function shared(){const o={};for(const k in S)if(!LOCAL.includes(k))o[k]=S[k];return clone(o)}
+function queueSync(ms){clearTimeout(syncT);syncT=setTimeout(()=>{persist();try{bc&&bc.postMessage({type:'state',from:TABID,data:shared()})}catch(e){}},ms)}
+let wsT=null;
+function queueWs(ms){clearTimeout(wsT);wsT=setTimeout(()=>{persist();const w=curWs();if(!w)return;try{bc&&bc.postMessage({type:'ws',from:TABID,key:w.key,ws:clone(w)})}catch(e){}},ms)}
+function lop(kind,tab,id,after){LOPS.push({kind,tab,id,after,t:Date.now()})}
+function mergeWs(a,b,fid){if(!a)return b;const r=b;
+ for(const i in a.stats){const x=r.stats[i]||(r.stats[i]={active:0,edits:0,pastes:0});for(const f of ['active','edits','pastes'])x[f]=Math.max(x[f]||0,a.stats[i][f]||0)}
+ for(const d in a.days){r.days[d]=r.days[d]||{};for(const i in a.days[d])r.days[d][i]=Math.max(r.days[d][i]||0,a.days[d][i])}
+ if(a.status==='submitted'&&r.status!=='submitted'){r.status='submitted';r.submittedAt=a.submittedAt;r.auto=a.auto}
+ if(a.extDue&&(!r.extDue||a.extDue>r.extDue))r.extDue=a.extDue;
+ for(const t of a.tabs)if(!r.tabs.some(x=>x.id===t.id))r.tabs.push(clone(t));
+ for(const t of a.tasks){const x=r.tasks.find(y=>y.id===t.id);if(!x)r.tasks.push(clone(t));else if((t.ts||0)>(x.ts||0))Object.assign(x,t)}
+ const vs=new Map();[...r.versions,...a.versions].forEach(v=>vs.set(v.id,v));r.versions=[...vs.values()].sort((p,q)=>p.id<q.id?1:-1).slice(0,15);
+ const pk=p=>p.ini+'|'+p.at+'|'+p.text;const have=new Set(r.pastes.map(pk));r.pastes=[...a.pastes.filter(p=>!have.has(pk(p))),...r.pastes];
+ if((a.grade.ts||0)>(r.grade.ts||0))r.grade=clone(a.grade);r.grade.released=!!(r.grade.released||a.grade.released);
+ r.editCount=Math.max(r.editCount||0,a.editCount||0);
+ const now=Date.now();LOPS=LOPS.filter(o=>now-o.t<3000);
+ for(const o of LOPS){if(a.key!==r.key)continue;const rt=r.tabs.find(t=>t.id===o.tab),at=a.tabs.find(t=>t.id===o.tab);if(!rt||!at)continue;
+  if(o.kind==='ins'&&!rt.blocks.some(x=>x.id===o.id)){const lb=at.blocks.find(x=>x.id===o.id);if(lb){const k=rt.blocks.findIndex(x=>x.id===o.after);rt.blocks.splice(k<0?rt.blocks.length:k+1,0,clone(lb))}}
+  if(o.kind==='del')rt.blocks=rt.blocks.filter(x=>x.id!==o.id)}
+ if(fid)for(const t of r.tabs){const x=t.blocks.find(y=>y.id===fid);const lt=a.tabs.find(y=>y.id===t.id);const lb=lt&&lt.blocks.find(y=>y.id===fid);if(x&&lb){x.text=lb.text;x.ai=lb.ai;x.pasted=lb.pasted;x.pasteBy=lb.pasteBy;x.type=lb.type}}
+ return r}
+function applyRemote(d){const act=document.activeElement;const fid=act&&act.classList&&act.classList.contains('blk')?act.dataset.bid:null;const old=S.ws;
+ for(const k in d)if(k!=='ws')S[k]=d[k];
+ const out={};for(const k in d.ws)out[k]=mergeWs(old[k],d.ws[k],fid);for(const k in old)if(!out[k])out[k]=old[k];S.ws=out}
+if(bc)bc.onmessage=e=>{const m=e.data;if(!m||m.from===TABID)return;
+ if(m.type==='hello'){PEERS[m.from]={...m,t:Date.now()};drawPresence();return}
+ if(m.type==='bye'){delete PEERS[m.from];drawPresence();return}
+ if(m.type!=='state'&&m.type!=='ws')return;
+ const w0=curWs();const lk0=wsLock(w0),tabs0=w0&&w0.tabs.map(t=>t.id+t.name).join();
+ if(m.type==='state')applyRemote(m.data);
+ else{const act=document.activeElement;const fid=act&&act.classList&&act.classList.contains('blk')?act.dataset.bid:null;S.ws[m.key]=mergeWs(S.ws[m.key],m.ws,fid)}
+ persist();
+ const w=curWs();
+ if(S.view==='st-work'&&w&&wsLock(w)!==lk0){if(wsLock(w)==='submitted'){BOT.on=false;if(S.modal&&S.modal.m==='submit')S.modal=null}PENDING=false;render(true);if(wsLock(w)==='submitted')toast('Your group submitted this work. It is read-only now.');return}
+ if(S.view==='st-work'&&w&&!S.modal&&wsLock(w)===lk0&&w.tabs.map(t=>t.id+t.name).join()===tabs0){drawDoc();drawSide();drawPresence();return}
+ const a=document.activeElement;if(a&&a.matches&&a.matches('input,textarea,select,.blk')){PENDING=true;return}
+ render(true)};
+function drawPresence(){const el=document.getElementById('presence');const ws=curWs();if(!el||!ws)return;const now=Date.now();
+ const ppl=[{ini:S.me,you:true}];for(const k in PEERS){const p=PEERS[k];if(now-p.t<6000&&p.view==='st-work'&&p.key===S.wsKey)ppl.push({ini:p.me})}
+ if(BOT.on)ppl.push({ini:ws.members.find(i=>i!==S.me),bot:true});
+ el.innerHTML=ppl.map(p=>avatar(p.ini)).join('')+`<small>${ppl.length===1?'Only you here':ppl.length+' editing now'}</small>`}
+setInterval(()=>{try{bc&&bc.postMessage({type:'hello',from:TABID,me:S.me,key:S.wsKey,view:S.view})}catch(e){}},2000);
+addEventListener('pagehide',()=>{try{bc&&bc.postMessage({type:'bye',from:TABID})}catch(e){}});
+document.addEventListener('focusout',()=>{if(!PENDING)return;setTimeout(()=>{const a=document.activeElement;if(!(a&&a.matches&&a.matches('input,textarea,select,.blk'))){PENDING=false;render(true)}},0)});
+
+/* ---------- simulated teammate + active-time tracking ---------- */
+const BOTLINES=['We tested the editor with four people typing at once and no text was lost.','Each change is stored as a Yjs update, so two edits to the same paragraph merge instead of overwriting each other.','The lecturer only sees our workspace after we submit it.','Next we will load-test the collaboration server with thirty students.'];
+const BOT={on:false,bid:null,line:0,pos:0,wait:0,last:0};
+setInterval(()=>{if(!BOT.on||S.view!=='st-work')return;const ws=curWs();if(!ws||wsLock(ws)){BOT.on=false;return}
+ const ini=ws.members.find(i=>i!==S.me);const tab=curTab(ws);if(BOT.wait>0){BOT.wait--;return}
+ let b=tab.blocks.find(x=>x.id===BOT.bid);
+ if(!b){const prev=tab.blocks[tab.blocks.length-1];b=blk(ini,'');tab.blocks.push(b);BOT.bid=b.id;BOT.pos=0;lop('ins',tab.id,b.id,prev&&prev.id)}
+ const line=BOTLINES[BOT.line%BOTLINES.length];
+ if(BOT.pos<line.length){b.text+=line[BOT.pos++];if(line[BOT.pos-1]===' ')bump(ws,ini);BOT.last=Date.now()}
+ else{bump(ws,ini);BOT.line++;BOT.bid=null;BOT.wait=30}
+ drawDoc();queueWs(300)},85);
+setInterval(()=>{if(S.view!=='st-work'||document.hidden)return;const ws=curWs();if(!ws||wsLock(ws))return;const now=Date.now();let ch=false;
+ if(now-lastInput<30000){stat(ws,S.me).active++;ch=true}
+ if(BOT.on&&now-BOT.last<30000){stat(ws,ws.members.find(i=>i!==S.me)).active++;ch=true}
+ updateLive();drawPresence();if(ch&&++TICK%5===0)queueWs(0)},1000);
+
+/* ---------- editor input ---------- */
+function blkCtx(el){const ws=curWs();if(!ws||wsLock(ws))return null;const tab=curTab(ws);const i=tab.blocks.findIndex(b=>b.id===el.dataset.bid);if(i<0)return null;return {ws,tab,i,b:tab.blocks[i]}}
+function edited(ws,n=1){bump(ws,S.me,n);lastInput=Date.now();ws.editCount=(ws.editCount||0)+1;if(ws.editCount%40===0)saveVer(ws,'Auto-saved version');updateLive();queueWs(200)}
+function splitAt(el){const x=blkCtx(el);if(!x)return;const s=getSelection();if(!s.isCollapsed)s.deleteFromDocument();const off=caretOff(el),txt=el.textContent;
+ x.b.text=txt.slice(0,off);x.b.ai=AIRX.test(x.b.text);const nb=blk(S.me,txt.slice(off),x.b.type==='li'?'li':'p');x.tab.blocks.splice(x.i+1,0,nb);lop('ins',x.tab.id,nb.id,x.b.id);edited(x.ws);drawDoc(nb.id,0)}
+let LASTB=null;
+document.addEventListener('focusin',e=>{if(e.target.classList&&e.target.classList.contains('blk'))LASTB=e.target.dataset.bid});
+document.addEventListener('input',e=>{const el=e.target;if(!(el.classList&&el.classList.contains('blk')))return;const x=blkCtx(el);if(!x)return;
+ x.b.text=el.textContent;x.b.ai=AIRX.test(x.b.text);if(x.b.author!==S.me)x.b.editedBy=S.me;edited(x.ws);
+ const r=el.closest('.brow');if(r)r.dataset.sig=sig(x.b,false,x.i)});
+document.addEventListener('beforeinput',e=>{const el=e.target.closest&&e.target.closest('.blk');if(!el||!el.isContentEditable)return;
+ if(e.inputType==='insertParagraph'||e.inputType==='insertLineBreak'){e.preventDefault();splitAt(el)}
+ else if(/^format/.test(e.inputType)||e.inputType==='insertFromDrop')e.preventDefault()});
+document.addEventListener('keydown',e=>{const el=e.target.closest&&e.target.closest('.blk');if(!el||!el.isContentEditable)return;const x=blkCtx(el);if(!x)return;const s=getSelection();
+ if(e.key==='Enter'){e.preventDefault();splitAt(el);return}
+ if(e.key==='Backspace'&&s.isCollapsed&&caretOff(el)===0){
+  if(x.b.type!=='p'){e.preventDefault();x.b.type='p';edited(x.ws);drawDoc(x.b.id,0);return}
+  if(x.i>0){e.preventDefault();const p=x.tab.blocks[x.i-1];const o=p.text.length;p.text+=el.textContent;p.ai=AIRX.test(p.text);x.tab.blocks.splice(x.i,1);lop('del',x.tab.id,x.b.id);edited(x.ws);drawDoc(p.id,o)}return}
+ if(e.key==='ArrowUp'&&x.i>0&&caretOff(el)===0){e.preventDefault();const p=x.tab.blocks[x.i-1];drawDoc(p.id,p.text.length)}
+ if(e.key==='ArrowDown'&&x.i<x.tab.blocks.length-1&&caretOff(el)===el.textContent.length){e.preventDefault();drawDoc(x.tab.blocks[x.i+1].id,0)}});
+document.addEventListener('paste',e=>{const el=e.target.closest&&e.target.closest('.blk');if(!el)return;e.preventDefault();const x=blkCtx(el);if(!x)return;
+ const raw=(e.clipboardData||window.clipboardData).getData('text/plain')||'';const lines=raw.replace(/\r/g,'').split('\n').map(l=>l.trim()).filter(Boolean);if(!lines.length)return;
+ const s=getSelection();if(!s.isCollapsed)s.deleteFromDocument();const off=caretOff(el),txt=el.textContent,before=txt.slice(0,off),after=txt.slice(off);
+ x.b.text=before+lines[0]+(lines.length===1?after:'');x.b.pasted=true;x.b.pasteBy=S.me;x.b.ai=AIRX.test(x.b.text);let last=x.b,lastOff=(before+lines[0]).length;
+ lines.slice(1).forEach((l,k)=>{const nb=blk(S.me,l+(k===lines.length-2?after:''),'p',{pasted:true,pasteBy:S.me});x.tab.blocks.splice(x.tab.blocks.indexOf(last)+1,0,nb);lop('ins',x.tab.id,nb.id,last.id);last=nb;lastOff=l.length});
+ x.ws.pastes.unshift({ini:S.me,text:raw.trim().slice(0,400),chars:raw.trim().length,at:'6 Nov, '+nowT(),tab:x.tab.id});stat(x.ws,S.me).pastes++;
+ edited(x.ws);drawDoc(last.id,lastOff);drawSide();toast('Paste logged. Add the source in References.')});
+document.addEventListener('drop',e=>{if(e.target.closest&&e.target.closest('.blk'))e.preventDefault()});
+document.addEventListener('mousedown',e=>{if(e.target.closest&&e.target.closest('.tb button'))e.preventDefault()});
+let tt;function toast(t){clearTimeout(tt);let el=document.querySelector('.toast');if(!el){el=document.createElement('div');el.className='toast';el.setAttribute('role','status');document.body.appendChild(el)}el.textContent=t;tt=setTimeout(()=>el.remove(),2600)}
+function note(role,t,d){S.notes[role].unshift({t,d,w:'Just now'});S.unread[role]++}
+function log(act,t,r){S.audit.unshift({w:'6 Nov, '+new Date().toTimeString().slice(0,5),a:'Sangay',act,t,r})}
+
+/* ---------- prototype bar ---------- */
+document.getElementById('roleSeg').innerHTML=[['student','Student'],['lecturer','Lecturer'],['collegeAdmin','collegeAdmin'],['superAdmin','superAdmin']].map(([k,l])=>`<button type="button" data-r="${k}">${l}</button>`).join('');
+document.getElementById('roleSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(HOME[b.dataset.r])});
+document.getElementById('subSel').addEventListener('change',e=>{S.sub=e.target.value;S.endOverride=null;render()});
+document.getElementById('resetBtn').addEventListener('click',()=>{try{localStorage.removeItem(KEY)}catch(e){}BOT.on=false;S=fresh();go('lec-billing');toast('Demo reset in every open tab')});
+
+/* ---------- new screens: clicks ---------- */
+document.addEventListener('click',e=>{
+ const t=e.target.closest('[data-openws],[data-wtab],[data-newtab],[data-addtab],[data-btype],[data-savever],[data-restorev],[data-submitws],[data-consent],[data-bot],[data-lg],[data-lk],[data-ext2],[data-ov],[data-ovsave],[data-ovclear],[data-why],[data-csv],[data-dlcsv],[data-release],[data-calm]');
+ if(!t)return;const d=t.dataset;
+ if(d.openws){const [cid,...rest]=d.openws.split('|');const ws=ensureWs(cid,rest.join('|'));S.wsKey=ws.key;S.wsTab=ws.tabs[0].id;S.courseId=cid;if(!ws.members.includes(S.me))S.me=ws.members.includes('PW')?'PW':ws.members[0];BOT.on=false;
+  go('st-work');if(!S.consent&&ws.status!=='submitted'&&!readOnly()){S.modal={m:'privacy'};render()}return}
+ if(d.wtab){S.wsTab=d.wtab;BOT.bid=null;render();return}
+ if(d.newtab!==undefined){S.modal={m:'newtab'};render();return}
+ if(d.addtab!==undefined){const ws=curWs();const n=document.getElementById('nt-name').value.trim();if(!n){document.getElementById('ntErr').textContent='Give the tab a name.';return}
+  if(ws.tabs.some(x=>x.name.toLowerCase()===n.toLowerCase())){document.getElementById('ntErr').textContent='A tab with that name already exists.';return}
+  const tb={id:'t'+Date.now().toString(36),name:n,blocks:[blk(S.me,'')]};ws.tabs.push(tb);S.wsTab=tb.id;S.modal=null;render();toast('Tab added for the whole group');return}
+ if(d.btype){const ws=curWs();if(!ws||wsLock(ws))return;const tab=curTab(ws);const id=(document.activeElement&&document.activeElement.dataset&&document.activeElement.dataset.bid)||LASTB;const b=tab.blocks.find(x=>x.id===id);
+  if(!b){toast('Click into a paragraph first');return}const el=document.querySelector(`.blk[data-bid="${b.id}"]`);const off=el?caretOff(el):0;b.type=b.type===d.btype?'p':d.btype;edited(ws);drawDoc(b.id,off);return}
+ if(d.savever!==undefined){const ws=curWs();saveVer(ws,'Saved by '+MEM[S.me]);render();toast('Version saved');return}
+ if(d.restorev){const ws=curWs();const v=ws.versions.find(x=>x.id===d.restorev);if(!v)return;saveVer(ws,'Before restoring');ws.tabs=clone(v.tabs);if(!ws.tabs.some(x=>x.id===S.wsTab))S.wsTab=ws.tabs[0].id;BOT.bid=null;render();toast('Version restored. The previous text was saved as a version.');return}
+ if(d.consent!==undefined){S.consent=true;S.modal=null;render();toast('Thanks. You can start writing.');const f=document.querySelector('#doc .blk');if(f)setCaret(f,f.textContent.length);return}
+ if(d.bot!==undefined){BOT.on=!BOT.on;BOT.bid=null;BOT.wait=0;render();toast(BOT.on?MEM[curWs().members.find(i=>i!==S.me)]+' is typing at the end of this tab':'Teammate stopped');return}
+ if(d.submitws!==undefined){const ws=curWs();const {c,p}=projOf(ws);ws.status='submitted';ws.submittedAt='6 Nov 2026, '+nowT();BOT.on=false;saveVer(ws,'Submitted version');
+  p.mine='Submitted';p.submitted=Math.min(p.groups,p.submitted+1);S.lecKey=ws.key;note('lecturer','Group submitted',`${c.code} ${ws.group} submitted ${ws.project}. Its AI Report and Analysis are ready.`);
+  S.modal=null;render();toast('Submitted. Your lecturer has been notified.');return}
+ if(d.lg){S.lgProj=+d.lg;go('lec-groups');return}
+ if(d.lk){S.lecKey=d.lk;go(d.to);return}
+ if(d.ext2){const ws=S.ws[d.ext2];const {c,p}=projOf(ws);const base=ws.extDue||p.due;ws.extDue=add(base.slice(0,10),2)+base.slice(10);
+  S.audit.unshift({w:'6 Nov, '+nowT(),a:'Karma Dorji',act:'Deadline extended',t:`${c.code} ${ws.group} · ${ws.project}`,r:'New deadline '+DT(ws.extDue)});note('student','Deadline extended',`${ws.project} for ${ws.group} is now due ${DT(ws.extDue)}.`);render();toast('Extended to '+DT(ws.extDue));return}
+ if(d.ov){S.modal={m:'override',ini:d.ov};render();return}
+ if(d.why){S.modal={m:'why',ini:d.why};render();return}
+ if(d.ovsave){const ws=curLecWs();const g=parseFloat(document.getElementById('ov-grade').value),why=document.getElementById('ov-why').value.trim();const er=document.getElementById('ovErr');
+  if(isNaN(g)||g<0||g>10){er.textContent='Enter a grade from 0 to 10.';return}if(!why){er.textContent='Write a reason. It is shown to the student and kept in the audit log.';return}
+  ws.grade.ts=Date.now();ws.grade.ov[d.ovsave]={grade:Math.round(g*10)/10,reason:why,by:'Karma Dorji',at:'6 Nov, '+nowT()};S.audit.unshift({w:'6 Nov, '+nowT(),a:'Karma Dorji',act:'Grade override',t:`${MEM[d.ovsave]} · ${ws.project}`,r:why});S.modal=null;render();toast('Grade saved');return}
+ if(d.ovclear){const ws=curLecWs();delete ws.grade.ov[d.ovclear];ws.grade.ts=Date.now();S.audit.unshift({w:'6 Nov, '+nowT(),a:'Karma Dorji',act:'Override removed',t:`${MEM[d.ovclear]} · ${ws.project}`,r:'Back to suggested grade'});S.modal=null;render();toast('Override removed');return}
+ if(d.csv!==undefined){S.modal={m:'csv'};render();return}
+ if(d.dlcsv!==undefined){const ws=curLecWs();try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([gradesCSV(ws)],{type:'text/csv'}));a.download=`grades-${ws.course}-${ws.project.replace(/\W+/g,'-').toLowerCase()}.csv`;document.body.appendChild(a);a.click();a.remove();toast('CSV downloaded')}catch(x){const ta=document.getElementById('csvText');ta.select();toast('Download blocked here. Text selected, press Ctrl+C')}return}
+ if(d.release!==undefined){const ws=curLecWs();ws.grade.released=true;ws.grade.ts=Date.now();S.audit.unshift({w:'6 Nov, '+nowT(),a:'Karma Dorji',act:'Grades released',t:ws.project+' · '+ws.group,r:'—'});note('student','Grades released',`Your grade for ${ws.project} is ready in the course Grades tab.`);render();toast('Released. Students have been notified.');return}
+ if(d.calm){const [y,mo]=(S.calM||TODAY.slice(0,7)).split('-').map(Number);const nd=new Date(y,mo-1+(+d.calm),1);S.calM=nd.getFullYear()+'-'+String(nd.getMonth()+1).padStart(2,'0');render();return}
+});
+document.addEventListener('change',e=>{const t=e.target;
+ if(t.dataset&&t.dataset.task){const ws=curWs();const k=ws&&ws.tasks.find(x=>x.id===t.dataset.task);if(!k||wsLock(ws))return;k.done=t.checked;k.ts=Date.now();lastInput=Date.now();drawSide();queueWs(0);toast(k.done?'Task done':'Task reopened');return}
+ if(t.id==='wsMe'){S.me=t.value;BOT.bid=null;render();toast('Now typing as '+MEM[S.me]);return}
+ if(t.id==='lecPick'){S.lecKey=t.value;render();return}});
+document.addEventListener('submit',e=>{const f=e.target;
+ if(f.id==='taskForm'){e.preventDefault();const ws=curWs();const ti=document.getElementById('tk-title').value.trim(),due=document.getElementById('tk-due').value;const er=document.getElementById('tkErr');
+  if(!ti){er.textContent='Write what the task is.';return}if(!due){er.textContent='Pick a due date.';return}
+  ws.tasks.push({id:'k'+Date.now().toString(36),title:ti,owner:document.getElementById('tk-owner').value,tab:document.getElementById('tk-tab').value,due,done:false,ts:Date.now()});drawSide();queueWs(0);toast('Task added');return}
+ if(f.id==='rubricForm'){e.preventDefault();const ws=curLecWs();const ks=['time','edits','writing','tasks'];const v=ks.map(k=>Math.max(0,parseFloat(document.getElementById('w-'+k).value)||0));const s=v.reduce((a,b)=>a+b,0);
+  if(!s){document.getElementById('wErr').textContent='At least one weight must be above 0.';return}
+  ks.forEach((k,i)=>ws.grade.w[k]=v[i]/s);ws.grade.ts=Date.now();S.audit.unshift({w:'6 Nov, '+nowT(),a:'Karma Dorji',act:'Rubric weights changed',t:ws.project,r:ks.map((k,i)=>k+' '+(v[i]/s).toFixed(2)).join(', ')});render();toast('Weights saved');return}
+},true);
+
+/* ---------- events ---------- */
+document.addEventListener('click',e=>{
+ const t=e.target.closest('[data-go],[data-act],[data-plan],[data-next],[data-prev],[data-restart],[data-ct],[data-course],[data-addcourse],[data-join],[data-qt],[data-sf],[data-approve],[data-reject],[data-reason],[data-seat],[data-ext],[data-revoke],[data-grant],[data-hide],[data-saveplan],[data-addcol],[data-sus]');
+ if(S.bell&&!e.target.closest('.bellwrap')){S.bell=false;render();if(!t)return}
+ if(e.target.matches('[data-scrim]')){S.modal=null;render();return}
+ if(!t)return;const d=t.dataset;
+ if(d.go){go(d.go);return}
+ if(d.act==='toast'){toast(d.msg);if(d.close){S.modal=null;render()}return}
+ if(d.act==='theme'){document.documentElement.dataset.theme=isDark()?'light':'dark';render();return}
+ if(d.act==='lang'){toast('Switches the interface to Dzongkha');return}
+ if(d.act==='bell'){S.bell=!S.bell;S.unread[S.role]=0;render();return}
+ if(d.act==='modal'){S.modal={m:d.m,id:d.id,r:d.r};render();return}
+ if(d.act==='close'){S.modal=null;render();return}
+ if(d.act==='copy'){const v=d.v;try{navigator.clipboard.writeText(v).then(()=>toast('Reference copied'),()=>sel())}catch(x){sel()}
+   function sel(){const r=document.createRange();r.selectNodeContents(document.getElementById('refcode'));const s=getSelection();s.removeAllRanges();s.addRange(r);toast('Selected, press Ctrl+C to copy')}return}
+ if(d.plan){const F=d.k==='college'?S.caflow:S.flow;F.plan=d.plan;render();return}
+ if(d.next){const F=d.next==='college'?S.caflow:S.flow;F.step++;render();window.scrollTo(0,0);return}
+ if(d.prev){const F=d.prev==='college'?S.caflow:S.flow;F.step--;render();return}
+ if(d.restart){const F=d.restart==='college'?S.caflow:S.flow;F.step=1;F.err={};F.vals={};F.ref='PL-'+Math.random().toString(36).slice(2,6).toUpperCase().replace(/[O0I1]/g,'X');render();return}
+ if(d.ct){S.cTab=d.ct;S.projErr=null;render();return}
+ if(d.course){S.courseId=d.course;S.cTab='projects';S.projErr=null;go(d.cr==='st'?'st-course':'lec-course');return}
+ if(d.join!==undefined){const v=document.getElementById('jc').value.trim().toUpperCase();const er=document.getElementById('jcErr');const c=S.courses.find(x=>x.join===v);
+  if(!c){er.textContent="That code doesn't match a course. Check it with your lecturer.";return}
+  if(c.enrolled){er.textContent='You are already in '+c.code+'.';return}
+  c.enrolled=true;S.modal=null;S.courseId=c.id;S.cTab='projects';go('st-course');toast('Joined '+c.code+'. Its projects are now visible.');return}
+ if(d.addcourse!==undefined){const n=document.getElementById('nc-name').value.trim(),cd=document.getElementById('nc-code').value.trim().toUpperCase();if(!n||!cd){document.getElementById('ncErr').textContent='Add a course code and a name.';return}
+  if(S.courses.length>=lecPlan().courses){document.getElementById('ncErr').textContent='Your plan allows '+lecPlan().courses+' courses.';return}
+  const j=Math.random().toString(36).slice(2,5).toUpperCase()+'-'+Math.random().toString(36).slice(2,6).toUpperCase();
+  const c={id:'c'+Date.now(),code:cd,name:n,join:j,term:'Autumn 2026',students:0,enrolled:false,myGroup:'Group 1',mates:['PW'],desc:'Course description.',projects:[]};
+  S.courses.push(c);S.modal=null;S.courseId=c.id;S.cTab='projects';go('lec-course');toast(cd+' created. Share the join code '+j);return}
+ if(d.qt){S.qtab=d.qt;render();return}
+ if(d.sf){S.subf=d.sf;render();return}
+ if(d.reason){document.getElementById('rj').value=d.reason;return}
+ if(d.approve){const q=S.queue.find(x=>x.id==d.approve);q.status='approved';q.by='Sangay';log('Payment approved',q.payer+' · '+q.journal,'Matched in statement');
+  if(q.id===S.myPending){const days=(S.plans.find(p=>p.name===q.plan)||{days:150}).days;const start=(S.sub==='active'||S.sub==='expiring')?endDate():TODAY;const end=add(start,days);
+   S.sub='active';S.endOverride=end;const h=S.history.find(x=>x.ref===q.ref);if(h){h.status='approved';h.receipt='PL-2026-00'+(40+q.id)}
+   note('lecturer','Payment approved',`${q.plan} plan active until ${D(end)}.`);S.subs[0].ends=end;S.subs[0].status='active';}
+  if(q.id===13)note('collegeAdmin','College plan renewed','Payment JN84111520 approved.');
+  S.modal=null;render();toast('Approved. The payer has been notified.');return}
+ if(d.reject){const r=document.getElementById('rj').value.trim();if(!r){document.getElementById('rjErr').textContent='Write a reason so the payer knows what to fix.';return}
+  const q=S.queue.find(x=>x.id==d.reject);q.status='rejected';q.reason=r;q.by='Sangay';log('Payment rejected',q.payer+' · '+q.journal,r);
+  if(q.id===S.myPending){const h=S.history.find(x=>x.ref===q.ref);if(h){h.status='rejected';h.reason=r}note('lecturer','Payment not approved',r)}
+  S.modal=null;render();toast('Rejected. The payer can resubmit.');return}
+ if(d.seat!=null){const l=S.lecturers[d.seat];if(l.seat){l.seat=false;l.own='None';S.seatsUsed--;toast('Seat removed from '+l.name)}else{if(S.seatsUsed>=20)return;l.seat=true;l.own='College seat';S.seatsUsed++;toast('Seat assigned to '+l.name)}render();return}
+ if(d.ext!=null){const s=S.subs[d.ext];s.ends=add(s.ends<TODAY?TODAY:s.ends,30);s.status='active';log('Extended 30 days',s.owner,'Manual extension');render();toast('Extended to '+D(s.ends));return}
+ if(d.revoke!=null){const r=document.getElementById('rv').value.trim();if(!r){document.getElementById('rvErr').textContent='A reason is required.';return}const s=S.subs[d.revoke];s.status='revoked';log('Subscription revoked',s.owner,r);S.modal=null;render();toast('Revoked');return}
+ if(d.grant!==undefined){const w=document.getElementById('g-who').value.trim(),why=document.getElementById('g-why').value.trim(),pl=document.getElementById('g-plan').value,dy=+document.getElementById('g-days').value||14;
+  if(!w||!why){document.getElementById('gErr').textContent='Add an email and a reason.';return}
+  S.subs.unshift({owner:w,type:'Lecturer',college:'—',plan:pl,ends:add(TODAY,dy),status:'active',grant:'Manual'});log('Manual grant',w+' · '+pl+' '+dy+' days',why);S.modal=null;render();toast('Granted');return}
+ if(d.hide!=null){const p=S.plans[d.hide];p.active=!p.active;log(p.active?'Plan shown':'Plan hidden',p.name,'—');render();return}
+ if(d.saveplan!==undefined){const n=document.getElementById('pl-name').value.trim();const pr=+document.getElementById('pl-price').value;if(!n||isNaN(pr)){document.getElementById('plErr').textContent='Add a name and a price.';return}
+  const o={name:n,kind:document.getElementById('pl-kind').value,price:pr,days:+document.getElementById('pl-days').value||30,courses:+document.getElementById('pl-courses').value||1,ai:+document.getElementById('pl-ai').value||0,active:true};
+  if(d.saveplan!==''){Object.assign(S.plans[+d.saveplan],o);log('Plan edited',n,'Saved from Plans')}else{o.id='p'+Date.now();if(o.kind==='college')o.seats=10;S.plans.push(o);log('Plan created',n,'—')}
+  S.modal=null;render();toast('Plan saved');return}
+ if(d.addcol!==undefined){const n=document.getElementById('c-name').value.trim(),dm=document.getElementById('c-dom').value.trim().replace(/^@/,'');if(!n||!/^[\w-]+(\.[\w-]+)+$/.test(dm)){document.getElementById('cErr').textContent='Add a name and a domain like college.edu.bt.';return}
+  S.colleges.push({name:n,short:n.split(' ').map(w=>w[0]).join('').toUpperCase(),domain:dm,admins:'—',lect:0,seats:'—'});log('College added',n,'@'+dm);S.modal=null;render();toast('College added');return}
+ if(d.sus!=null){const u=S.users[d.sus];u.on=!u.on;log(u.on?'User reactivated':'User suspended',u.email,'—');render();toast(u.on?'Reactivated':'Suspended');return}
+});
+document.addEventListener('input',e=>{if(e.target.id==='qSearch'){S.q=e.target.value;document.getElementById('qtable').innerHTML=qTable()}});
+document.addEventListener('change',e=>{if(e.target.dataset.role!=null){const u=S.users[e.target.dataset.role];log('Role changed',u.email,u.role+' → '+e.target.value);u.role=e.target.value;toast('Role updated')}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&(S.modal||S.bell)){S.modal=null;S.bell=false;render()}});
+document.addEventListener('submit',e=>{
+ e.preventDefault();const f=e.target;
+ if(f.id==='payForm'){const kind=f.dataset.k;const F=kind==='college'?S.caflow:S.flow;const plan=S.plans.find(p=>p.id===F.plan);
+  const j=document.getElementById('f-journal').value.trim().toUpperCase().replace(/\s+/g,''),a=document.getElementById('f-amount').value.replace(/[^\d.]/g,''),dt=document.getElementById('f-date').value,ok=document.getElementById('f-ok').checked,me=document.getElementById('f-method').value;
+  F.vals={journal:j,amount:a,date:dt,ok,method:me};F.err={};
+  if(!me)F.err.method='Choose the payment method you used.';
+  if(!j)F.err.journal='Enter the journal number from mBoB.';
+  else if(!/^[A-Z0-9]{6,20}$/.test(j))F.err.journal='Use letters and numbers only, 6 to 20 characters.';
+  else if(S.queue.some(q=>q.journal===j)||S.history.some(h=>h.journal===j))F.err.journal='This journal number has already been submitted.';
+  if(!a)F.err.amount='Enter the amount you paid.';else if(+a!==plan.price)F.err.amount=`Amount must be ${nu(plan.price)} for the ${plan.name} plan.`;
+  if(!dt)F.err.date='Pick the date you paid.';else if(dt>TODAY)F.err.date="The date can't be in the future.";
+  if(!ok)F.err.ok='Please confirm the details are correct.';
+  if(Object.keys(F.err).length){render();return}
+  const id=Date.now();const who=kind==='college'?['Dorji Lhamo (collegeAdmin)','dorji.l@cst.edu.bt']:['Karma Dorji','karma.d@cst.edu.bt'];
+  S.queue.push({id,payer:who[0],email:who[1],college:'College of Science and Technology',plan:plan.name,amount:plan.price,journal:j,method:me,ref:F.ref,paid:dt,at:'6 Nov, '+new Date().toTimeString().slice(0,5),status:'pending'});
+  if(kind==='lecturer'){S.myPending=id;S.history.unshift({date:dt,plan:plan.name,amount:plan.price,journal:j,method:me,ref:F.ref,status:'pending'})}
+  note('superAdmin','New payment to verify',`${who[0]} · ${plan.name} · ${nu(plan.price)}`);
+  F.step=4;render();window.scrollTo(0,0);toast('Submitted for verification');return}
+ if(f.id==='projForm'){const c=course();const n=document.getElementById('pj-name').value.trim(),du=document.getElementById('pj-due').value,sz=+document.getElementById('pj-size').value;S.projErr={};
+  if(!n)S.projErr.name='Give the project a name.';else if(c.projects.some(p=>p.name.toLowerCase()===n.toLowerCase()))S.projErr.name='This course already has a project with that name.';
+  if(!du)S.projErr.due='Pick a deadline.';else if(du.slice(0,10)<TODAY)S.projErr.due='The deadline must be in the future.';
+  if(Object.keys(S.projErr).length){render();return}
+  S.projErr=null;const g=Math.max(1,Math.ceil(c.students/sz));c.projects.push({name:n,due:du,size:sz,groups:g,submitted:0,mine:'Not started'});
+  render();toast(n+' created with '+g+' group workspaces');return}
+ if(f.id==='inviteForm'){const v=document.getElementById('invEmail').value.trim().toLowerCase();const er=document.getElementById('invErr');
+  if(!/^[^@\s]+@cst\.edu\.bt$/.test(v)){er.textContent='Use a @cst.edu.bt address. Lecturers sign in with their college email.';return}
+  er.textContent='';S.lecturers.push({name:v.split('@')[0].replace(/[._]/g,' ').replace(/\b\w/g,c=>c.toUpperCase()),email:v,seat:false,own:'None',courses:0});render();toast('Invite sent to '+v);return}
+ if(f.id==='paysetForm'){const g=k=>document.getElementById(k).value.trim();Object.assign(S.payset,{acct:g('ps-acct'),num:g('ps-num'),bank:g('ps-bank'),verify:g('ps-verify'),refund:g('ps-refund'),grace:Math.max(0,+g('ps-grace')||0)});log('Payment settings changed','Payment settings','Saved');toast('Settings saved');return}
+});
+addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(v&&v!==S.view&&validView(v))go(v)});
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',()=>render(true));
+
+try{const saved=localStorage.getItem(KEY);if(saved){const o=JSON.parse(saved);S=Object.assign(fresh(),o);S.modal=null;S.bell=false}}catch(e){}
+const start=location.hash.slice(1);
+if(start&&validView(start)){if(roleOf(start))S.role=roleOf(start);S.view=start}
+if(S.view==='st-work'&&!curWs())S.view='st-courses';
+render(true);
+})();
+</script>

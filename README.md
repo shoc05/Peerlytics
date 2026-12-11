@@ -12,7 +12,7 @@ Academic collaboration platform with Firebase auth, Firestore and PostgreSQL dat
 - **Lecturer gating** — lecturers only see projects after student submission
 - **Protected routes** — `/dashboard` requires login; unauthenticated users go to `/login`
 - **Workspace** — Google Docs–style TipTap editor with autosave, version history, paste detection
-- **Check & Submit** — backend analysis with Hugging Face and Virtual Writing Tutor, plus paste events (`POST /api/check`). If a provider is unavailable, the submission still goes through. AI detection is a signal, not proof
+- **Check & Submit** — backend analysis (AI likelihood, writing quality, grammar; see `docs/analysis.md`), plus paste events (`POST /api/check`). If a provider is unavailable, the submission still goes through. AI detection is a signal, not proof
 - **Lecturer tools** — analytics, submission reports, grade overrides (existing UI preserved)
 
 ## Setup
@@ -29,6 +29,17 @@ cd backend
 npm install
 cd ..
 ```
+docker run -d --name peerlytics-web --network peerlytics_default -p 127.0.0.1:3000:3000 -e API_PROXY_TARGET=http://backend:5000 -e CHOKIDAR_USEPOLLING=true -v "C:\Users\sanga\Peerlytics:/app" -v peerlytics_web_modules:/app/node_modules -w /app node:22-alpine sh -c "npm ci --ignore-scripts && npm run dev -- --host 0.0.0.0"
+
+
+docker :
+docker compose up -d
+docker restart peerlytics-web
+or 
+
+docker compose up -d
+docker start peerlytics-web
+
 
 The live-editing server in `collab/` is a third package and is only needed with the `yjs_enabled` flag on; see `collab/README.md`.
 
@@ -66,7 +77,8 @@ Then fill in:
 | `VITE_FIREBASE_*` | The web app config from step 2 |
 | `FIREBASE_SERVICE_ACCOUNT` | `./serviceAccountKey.json` (the path is relative to `backend/`) |
 | `CORS_ORIGIN` | `http://localhost:3000` |
-| `HF_API_KEY`, `VWT_API_KEY` | Hugging Face and Virtual Writing Tutor keys. Without them, analysis shows "unavailable" and submissions still work |
+| `FLAG_AI_PROVIDER`, `PANGRAM_API_KEY`, `OPENAI_API_KEY`, `LANGUAGETOOL_URL` | Pangram, OpenAI and LanguageTool (`docs/analysis.md`) |
+| `HF_API_KEY`, `VWT_API_KEY` | Hugging Face and Virtual Writing Tutor keys, the backup services. Without them, analysis shows "unavailable" and submissions still work |
 | `SMTP_USER`, `SMTP_PASS` | Optional, for reminder emails. With Gmail, `SMTP_PASS` is an **App Password**, not your normal password |
 | `POSTGRES_PASSWORD`, `DATABASE_URL`, `TEST_DATABASE_URL` | See step 4 |
 
@@ -211,7 +223,7 @@ Licensing is not finished. What exists is the `licences` table in PostgreSQL (pl
 
 ## Deployment
 
-Staging and production both run on one PC, not a cloud VM, and a Tailscale Funnel tunnel can give the production API a public address: WSL2 Ubuntu with Docker Desktop and a GitHub self-hosted runner (`DEPLOY_MODE=local`). Full steps are in `docs/deploy.md`.
+Staging and production both run on one PC, not a cloud VM: WSL2 Ubuntu with Docker Desktop and a GitHub self-hosted runner (`DEPLOY_MODE=local`). Full steps are in `docs/deploy.md`.
 
 | | Trigger | Website | API |
 |---|---|---|---|
@@ -220,7 +232,7 @@ Staging and production both run on one PC, not a cloud VM, and a Tailscale Funne
 
 Limits of this setup:
 
-- Without the tunnel, the API addresses only exist on that PC. With it, the production API is public, but only while the PC is on. See `docs/deploy.md`.
+- The API addresses only exist on that PC, so features that need the backend only work there, and only while it is on.
 - A deploy waits until the PC, Docker Desktop and the runner (`cd ~/actions-runner && ./run.sh` in Ubuntu) are all running.
 - On a free GitHub plan, the repository must be public for the staging website and the production approval step to work.
 - There is one machine and no high availability. Production's blue/green switch and `infra/scripts/rollback.sh prod` cover a bad release, not the PC going down.

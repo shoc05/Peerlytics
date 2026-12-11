@@ -8,6 +8,10 @@ import ProtectedRoute from './components/ProtectedRoute';
 import GuestRoute from './components/GuestRoute';
 import Login from './components/Login';
 import Signup from './components/Signup';
+import ForgotPassword from './components/ForgotPassword';
+import EmailAction from './components/EmailAction';
+import JoinLink from './components/JoinLink';
+import PrivacyNotice from './components/PrivacyNotice';
 import PeerlyticsDashboard from './components/peerlytics-app';
 import VersionFooter from './components/VersionFooter';
 
@@ -22,6 +26,11 @@ export default function App() {
           <Routes>
             <Route path="/login" element={<GuestRoute><Login /></GuestRoute>} />
             <Route path="/signup" element={<GuestRoute><Signup /></GuestRoute>} />
+            <Route path="/forgot-password" element={<GuestRoute><ForgotPassword /></GuestRoute>} />
+            {/* Not behind GuestRoute: email links (reset, verify) must work even when signed in. */}
+            <Route path="/reset-password" element={<EmailAction />} />
+            <Route path="/join/:code" element={<JoinLink />} />
+            <Route path="/privacy" element={<PrivacyNotice />} />
             <Route
               path="/dashboard"
               element={

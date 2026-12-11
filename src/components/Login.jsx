@@ -25,7 +25,9 @@ export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [success, setSuccess] = useState(() =>
+    new URLSearchParams(window.location.search).get('reset') === 'done' ? 'Your password was changed. Sign in with the new one.' : ''
+  );
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
@@ -65,7 +67,12 @@ export default function Login() {
             style={authInputStyle(darkMode)}
           />
 
-          <label style={{ ...authLabelStyle(darkMode), marginTop: 16 }}>Password</label>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 16 }}>
+            <label style={authLabelStyle(darkMode)}>Password</label>
+            <Link to="/forgot-password" style={{ ...authLinkStyle, fontSize: 12.5 }}>
+              Forgot password?
+            </Link>
+          </div>
           <input
             type="password"
             value={password}

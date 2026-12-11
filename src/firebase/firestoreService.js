@@ -40,6 +40,17 @@ export async function createUserProfile({ uid, email, name, groupId, classSectio
   });
 }
 
+/**
+ * The college for an email domain ({ collegeId, name }) or null. collegeDomains/{domain} is
+ * readable by anyone, one doc at a time (firestore.rules), so the sign-up page can show it.
+ */
+export async function getCollegeByDomain(domain) {
+  const key = String(domain || '').trim().toLowerCase();
+  if (!key || key.includes('/')) return null;
+  const snap = await getDoc(doc(db(), 'collegeDomains', key));
+  return snap.exists() ? snap.data() : null;
+}
+
 export async function getUserProfile(uid) {
   const snap = await getDoc(doc(db(), 'users', uid));
   if (!snap.exists()) return null;
@@ -1125,3 +1136,56 @@ export async function deleteSubmission(submissionId) {
   if (!submissionId) return;
   await deleteDoc(doc(db(), 'submissions', submissionId));
 }
+
+// ——— College and super admin screens (src/admin) ———
+// Read-only here: every change goes through the backend billing routes (src/api), which write
+// with the Admin SDK and add the audit log entry. firestore.rules allow these reads only to
+// super admins, and to a college admin for their own college.
+
+function listen(ref, callback, label) {
+  return onSnapshot(
+    ref,
+    (snap) => callback(snap.docs ? snap.docs.map((d) => ({ id: d.id, ...d.data() })) : snap.exists() ? { id: snap.id, ...snap.data() } : null),
+    (err) => {
+      logger.error(`[${label}]`, err.code, err.message);
+      callback(snap0(ref), err);
+    }
+  );
+}
+
+// An empty value of the right shape when a listener fails, so screens show their empty state.
+function snap0(ref) {
+  return ref.type === 'document' ? null : [];
+}
+
+export const subscribeColleges = (callback) => listen(collection(db(), 'colleges'), callback, 'subscribeColleges');
+export const subscribeCollege = (collegeId, callback) => listen(doc(db(), 'colleges', collegeId), callback, 'subscribeCollege');
+export const subscribeCollegeSeats = (collegeId, callback) =>
+  listen(collection(db(), 'colleges', collegeId, 'seats'), callback, 'subscribeCollegeSeats');
+
+/** All plans for a super admin; only the ones on sale for a college admin (rules need the filter). */
+export function subscribePlans(callback, { onSale = false } = {}) {
+  const ref = onSale ? query(collection(db(), 'plans'), where('hidden', '==', false)) : collection(db(), 'plans');
+  return listen(ref, callback, 'subscribePlans');
+}
+
+export const subscribeSubscriptions = (callback) => listen(collection(db(), 'subscriptions'), callback, 'subscribeSubscriptions');
+export const subscribeSubscription = (collegeId, callback) =>
+  listen(doc(db(), 'subscriptions', collegeId), callback, 'subscribeSubscription');
+
+/** Every payment (super admin), newest first. */
+export const subscribePayments = (callback) =>
+  listen(query(collection(db(), 'payments'), orderBy('submittedAt', 'desc'), limit(1000)), callback, 'subscribePayments');
+
+/** One college's payments (college admin); sorted by the caller. */
+export const subscribeCollegePayments = (collegeId, callback) =>
+  listen(query(collection(db(), 'payments'), where('collegeId', '==', collegeId)), callback, 'subscribeCollegePayments');
+
+export const subscribePaymentSettings = (callback) =>
+  listen(doc(db(), 'paymentSettings', 'current'), callback, 'subscribePaymentSettings');
+
+/** The audit log, newest first (super admin). */
+export const subscribeAuditLog = (callback, max = 500) =>
+  listen(query(collection(db(), 'auditLog'), orderBy('at', 'desc'), limit(max)), callback, 'subscribeAuditLog');
+
+export const subscribeAllUsers = (callback) => listen(collection(db(), 'users'), callback, 'subscribeAllUsers');

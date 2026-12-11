@@ -28,6 +28,9 @@ export function buildSessionUser({ fbUser, claims, profile }) {
     collegeId: resolveCollegeId(claims),
     groupId: profile?.groupId ?? null,
     classSection: profile?.classSection || '',
+    // Email/password accounts verify their address before using the app (signupLogic.js).
+    emailVerified: Boolean(fbUser.emailVerified),
+    hasPassword: (fbUser.providerData || []).some((p) => p?.providerId === 'password'),
   };
 }
 

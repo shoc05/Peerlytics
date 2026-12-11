@@ -14,9 +14,6 @@ describe('loadConfig', () => {
   });
 
   test('RUN_JOBS=false turns the background jobs off; other values are rejected', () => {
-    assert.equal(loadConfig({}).trustProxyHops, 1);
-    assert.equal(loadConfig({ TRUST_PROXY_HOPS: '2' }).trustProxyHops, 2);
-    assert.throws(() => loadConfig({ TRUST_PROXY_HOPS: 'many' }), /TRUST_PROXY_HOPS/);
     assert.equal(loadConfig({ RUN_JOBS: 'false' }).runJobs, false);
     assert.equal(loadConfig({ RUN_JOBS: 'true' }).runJobs, true);
     assert.equal(loadConfig({ RUN_JOBS: '' }).runJobs, true);
@@ -68,4 +65,9 @@ describe('missingProviderKeys', () => {
   test('is empty when both keys are set', () => {
     assert.deepEqual(missingProviderKeys({ HF_API_KEY: 'a', VWT_API_KEY: 'b' }), []);
   });
+});
+
+test('with FLAG_AI_PROVIDER=openai the new services are the ones needed', () => {
+  const missing = missingProviderKeys({ FLAG_AI_PROVIDER: 'openai', PANGRAM_API_KEY: 'a', HF_API_KEY: '' });
+  assert.deepEqual(missing.map(([k]) => k), ['OPENAI_API_KEY', 'LANGUAGETOOL_URL']);
 });

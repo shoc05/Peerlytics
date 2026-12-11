@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import Logo from './Logo';
 import AuthAlert from './AuthAlert';
-import ClassSectionPicker from './ClassSectionPicker';
+import { CollegeHint, RoleCards } from './AuthFields';
+import './auth-signup.css';
 import { pickRole, logOut } from '../firebase/authService';
 import { useAuth } from '../context/AuthContext';
 import { mapAuthError } from '../utils/authErrors';
@@ -11,30 +12,24 @@ import {
   authCardStyle,
   authBtnStyle,
   authSubtitleStyle,
-  authLabelStyle,
   authLinkStyle,
 } from './authStyles';
 
 // Shown once to a signed-in user without a role (new Google users, or an email sign-up whose
 // role call failed). The choice is final; only a super admin can change it later.
 export default function RolePicker() {
-  const { applyProfile } = useAuth();
+  const { user, applyProfile } = useAuth();
   const { darkMode } = useThemePreference();
   const [role, setRole] = useState('student');
-  const [classSection, setClassSection] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (role === 'student' && !classSection.trim()) {
-      setError('Please select your class/year (and section/department).');
-      return;
-    }
     setError('');
     setLoading(true);
     try {
-      applyProfile(await pickRole({ role, classSection }));
+      applyProfile(await pickRole({ role }));
     } catch (err) {
       setError(mapAuthError(err));
     } finally {
@@ -51,26 +46,11 @@ export default function RolePicker() {
         </div>
 
         <form onSubmit={handleSubmit}>
-          <div style={{ margin: '0 0 8px' }}>
-            {['student', 'lecturer'].map((value) => (
-              <label
-                key={value}
-                style={{ ...authLabelStyle(darkMode), display: 'inline-flex', alignItems: 'center', marginRight: 20, cursor: 'pointer' }}
-              >
-                <input type="radio" checked={role === value} onChange={() => setRole(value)} style={{ marginRight: 8 }} />
-                {value === 'student' ? 'Student' : 'Lecturer'}
-              </label>
-            ))}
-          </div>
-          <p style={{ ...authSubtitleStyle(darkMode), fontSize: 12, marginBottom: 16 }}>
+          <RoleCards value={role} onChange={setRole} darkMode={darkMode} disabled={loading} />
+          <CollegeHint email={user?.email || ''} role={role} darkMode={darkMode} />
+          <p style={{ ...authSubtitleStyle(darkMode), fontSize: 12, margin: '8px 0 0' }}>
             You can choose only once. To change it later, ask an administrator.
           </p>
-
-          {role === 'student' && (
-            <div style={{ marginBottom: 4 }}>
-              <ClassSectionPicker value={classSection} onChange={setClassSection} darkMode={darkMode} />
-            </div>
-          )}
 
           <AuthAlert type="error" message={error} />
 

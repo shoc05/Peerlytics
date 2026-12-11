@@ -1,0 +1,242 @@
+// The billing store against the Firebase Auth and Firestore emulators. Run from the repo root:
+// npm run test:billing (firebase emulators:exec sets the *_EMULATOR_HOST variables).
+import assert from 'node:assert/strict';
+import { before, beforeEach, describe, test } from 'node:test';
+import { DAY_MS, toMillis } from '../../../src/utils/billing.js';
+import { getAdmin } from '../auth/firebaseAdmin.js';
+import { createBillingStore } from './store.js';
+import { recordAnalysis } from './usage.js';
+
+if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_HOST) {
+  throw new Error('Run this through `npm run test:billing` so the emulators are up.');
+}
+const projectId = process.env.GCLOUD_PROJECT || 'demo-peerlytics';
+const NOW = Date.UTC(2026, 10, 15, 12);
+
+let db;
+let auth;
+let mails;
+let store;
+const actor = { uid: 'super-1', email: 'super@x.test', name: 'Super One' };
+
+async function clearFirestore() {
+  const host = process.env.FIRESTORE_EMULATOR_HOST;
+  await fetch(`http://${host}/emulator/v1/projects/${projectId}/databases/(default)/documents`, { method: 'DELETE' });
+}
+
+async function clearAuth() {
+  const host = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+  await fetch(`http://${host}/emulator/v1/projects/${projectId}/accounts`, { method: 'DELETE' });
+}
+
+async function auditActions() {
+  const snap = await db.collection('auditLog').get();
+  return snap.docs.map((d) => d.data()).sort((a, b) => toMillis(a.at) - toMillis(b.at)).map((e) => e.action);
+}
+
+async function setUp() {
+  await Promise.all([clearFirestore(), clearAuth()]);
+  mails = [];
+  store = createBillingStore({ db, auth, now: () => NOW, mailer: { send: async (to, subject) => mails.push({ to, subject }) } });
+  await db.doc('colleges/cst').set({ name: 'College of Science and Technology', emailDomain: 'cst.edu.bt', adminUids: ['ca-1'] });
+  await db.doc('plans/college20').set({ name: 'College · 20 seats', price: 25000, days: 365, seats: 2, aiPerMonth: 4000, hidden: false });
+  await db.doc('users/ca-1').set({ name: 'College Admin', email: 'ca@cst.edu.bt', role: 'collegeAdmin', collegeId: 'cst' });
+}
+
+async function pendingPayment(overrides = {}) {
+  const { id } = await store.submitPayment(
+    'cst',
+    { uid: 'ca-1', name: 'College Admin', email: 'ca@cst.edu.bt' },
+    { planId: 'college20', reference: 'PL-7KQD', journalNo: 'JN84111520', amount: 25000, method: 'mBoB QR scan', paidOn: '2026-11-05', screenshotPath: 'payments/ca-1/shot.png', ...overrides }
+  );
+  return id;
+}
+
+before(() => {
+  const admin = getAdmin();
+  assert.ok(admin, 'Admin SDK should start against the emulator');
+  ({ db, auth } = admin);
+});
+
+describe('payments', () => {
+  beforeEach(setUp);
+
+  test('submit, approve: the subscription starts now and the audit log records both', async () => {
+    const id = await pendingPayment();
+    const out = await store.approvePayment(id, actor);
+    assert.equal(out.startsAt, NOW);
+    assert.equal(out.endsAt, NOW + 365 * DAY_MS);
+    const sub = (await db.doc('subscriptions/cst').get()).data();
+    assert.equal(sub.status, 'active');
+    assert.equal(sub.seats, 2);
+    assert.equal(toMillis(sub.endsAt), NOW + 365 * DAY_MS);
+    const pay = (await db.doc(`payments/${id}`).get()).data();
+    assert.equal(pay.status, 'approved');
+    assert.equal(pay.reviewedBy, 'super-1');
+    assert.deepEqual(await auditActions(), ['Payment sent for checking', 'Payment approved']);
+    const notes = await db.collection('users/ca-1/notifications').get();
+    assert.equal(notes.size, 1);
+  });
+
+  test('a renewal is added to the end of the running period', async () => {
+    await db.doc('subscriptions/cst').set({ collegeId: 'cst', collegeName: 'CST', planName: 'x', status: 'active', startsAt: new Date(NOW - DAY_MS), endsAt: new Date(NOW + 10 * DAY_MS), seats: 2 });
+    const out = await store.approvePayment(await pendingPayment(), actor);
+    assert.equal(out.startsAt, NOW + 10 * DAY_MS);
+  });
+
+  test('the payment keeps the price it was sent with, even if the plan changes', async () => {
+    const id = await pendingPayment();
+    await store.updatePlan('college20', { name: 'College · 20 seats', price: 30000, days: 365, seats: 2, aiPerMonth: 4000, hidden: false }, actor);
+    assert.equal((await db.doc(`payments/${id}`).get()).get('plan').price, 25000);
+    assert.equal(await store.approvePayment(id, actor).then((o) => o.endsAt), NOW + 365 * DAY_MS);
+  });
+
+  test('reject needs a pending payment and records the reason', async () => {
+    const id = await pendingPayment();
+    await store.rejectPayment(id, 'Amount in statement does not match.', actor);
+    const pay = (await db.doc(`payments/${id}`).get()).data();
+    assert.equal(pay.status, 'rejected');
+    assert.equal(pay.reason, 'Amount in statement does not match.');
+    await assert.rejects(store.approvePayment(id, actor), { code: 'ALREADY_REVIEWED' });
+    assert.equal((await db.doc('subscriptions/cst').get()).exists, false);
+  });
+
+  test('submit refuses a wrong amount, a second pending payment, a reused journal and a foreign screenshot', async () => {
+    await assert.rejects(pendingPayment({ amount: 100 }), { code: 'AMOUNT_MISMATCH' });
+    await assert.rejects(pendingPayment({ screenshotPath: 'payments/someone-else/x.png' }), { code: 'BAD_SCREENSHOT' });
+    await assert.rejects(pendingPayment({ paidOn: '2027-01-01' }), { code: 'DATE_IN_FUTURE' });
+    const id = await pendingPayment();
+    await assert.rejects(pendingPayment({ journalNo: 'JN99999999' }), { code: 'PAYMENT_PENDING' });
+    await store.rejectPayment(id, 'Duplicate of an earlier payment.', actor);
+    await assert.rejects(pendingPayment(), { code: 'DUPLICATE_JOURNAL' });
+  });
+
+  test('a hidden plan cannot be bought', async () => {
+    await db.doc('plans/college20').update({ hidden: true });
+    await assert.rejects(pendingPayment(), { code: 'PLAN_NOT_FOUND' });
+  });
+});
+
+describe('subscriptions', () => {
+  beforeEach(setUp);
+
+  test('grant, extend and revoke, each with an audit entry', async () => {
+    const granted = await store.grant({ collegeId: 'cst', planId: 'college20', days: 14, reason: 'Pilot' }, actor);
+    assert.equal(granted.endsAt, NOW + 14 * DAY_MS);
+    const extended = await store.extend('cst', undefined, actor);
+    assert.equal(extended.endsAt, NOW + 44 * DAY_MS);
+    await store.revoke('cst', 'Refunded', actor);
+    assert.equal((await db.doc('subscriptions/cst').get()).get('status'), 'revoked');
+    await assert.rejects(store.extend('cst', undefined, actor), { code: 'REVOKED' });
+    assert.deepEqual(await auditActions(), ['Manual grant', 'Extended 30 days', 'Subscription revoked']);
+  });
+});
+
+describe('college admin', () => {
+  beforeEach(setUp);
+
+  async function lecturer(uid, email, extra = {}) {
+    await db.doc(`users/${uid}`).set({ name: uid, email, role: 'lecturer', ...extra });
+    await auth.createUser({ uid, email });
+  }
+
+  test('lecturers at the college domain are listed; others are not', async () => {
+    await lecturer('le-1', 'one@cst.edu.bt');
+    await lecturer('le-2', 'two@other.edu.bt');
+    await lecturer('le-3', 'three@evilcst.edu.bt');
+    await db.doc('users/st-1').set({ name: 'S', email: 's@cst.edu.bt', role: 'student' });
+    const { lecturers } = await store.lecturers('cst');
+    assert.deepEqual(lecturers.map((l) => l.uid), ['le-1']);
+  });
+
+  test('seats need an active plan and stop at the plan limit', async () => {
+    await lecturer('le-1', 'one@cst.edu.bt');
+    await lecturer('le-2', 'two@cst.edu.bt');
+    await lecturer('le-3', 'three@cst.edu.bt');
+    await assert.rejects(store.assignSeat('cst', 'le-1', actor), { code: 'NO_ACTIVE_PLAN' });
+    await store.grant({ collegeId: 'cst', planId: 'college20', days: 30, reason: 'Pilot' }, actor);
+    await store.assignSeat('cst', 'le-1', actor);
+    await store.assignSeat('cst', 'le-2', actor);
+    await assert.rejects(store.assignSeat('cst', 'le-3', actor), { code: 'NO_FREE_SEATS' });
+    assert.equal((await db.doc('users/le-1').get()).get('collegeId'), 'cst');
+    assert.equal((await auth.getUser('le-1')).customClaims.collegeId, 'cst');
+    assert.equal((await auth.getUser('le-1')).customClaims.role, 'lecturer');
+    await store.removeSeat('cst', 'le-1', actor);
+    await store.assignSeat('cst', 'le-3', actor);
+  });
+
+  test('a lecturer from another college cannot get a seat', async () => {
+    await store.grant({ collegeId: 'cst', planId: 'college20', days: 30, reason: 'Pilot' }, actor);
+    await lecturer('le-9', 'nine@other.edu.bt');
+    await assert.rejects(store.assignSeat('cst', 'le-9', actor), { code: 'NOT_AT_COLLEGE' });
+  });
+
+  test('invites only go to the college domain', async () => {
+    await assert.rejects(store.invite('cst', 'x@gmail.com', actor), { code: 'WRONG_DOMAIN' });
+    const out = await store.invite('cst', 'new@cst.edu.bt', actor);
+    assert.equal(out.emailed, true);
+    assert.deepEqual(mails.map((m) => m.to), ['new@cst.edu.bt']);
+    const { invites } = await store.lecturers('cst');
+    assert.deepEqual(invites.map((i) => i.email), ['new@cst.edu.bt']);
+  });
+
+  test('courses show names and counts only, never document text or grades', async () => {
+    await lecturer('le-1', 'one@cst.edu.bt');
+    await db.doc('groups/g1').set({ name: 'CTE412 project', lecturerIds: ['le-1'], memberIds: ['a', 'b'], deadline: '2027-01-01T10:00' });
+    await db.doc('groups/g2').set({ name: 'Elsewhere', lecturerIds: ['someone'], memberIds: ['c'] });
+    const courses = await store.courses('cst');
+    assert.deepEqual(courses, [{ id: 'g1', name: 'CTE412 project', lecturers: ['le-1'], students: 2, deadline: '2027-01-01T10:00', covered: false }]);
+  });
+
+  test('usage counts analyses by lecturer for the month', async () => {
+    await lecturer('le-1', 'one@cst.edu.bt', { collegeId: 'cst' });
+    await db.doc('groups/g1').set({ name: 'P', lecturerIds: ['le-1'], memberIds: ['a'] });
+    assert.equal(await recordAnalysis({ db, groupId: 'g1', aiUsed: true, now: NOW }), true);
+    assert.equal(await recordAnalysis({ db, groupId: 'g1', aiUsed: false, now: NOW }), true);
+    assert.equal(await recordAnalysis({ db, groupId: 'missing', aiUsed: true, now: NOW }), false);
+    const use = await store.usage('cst', '2026-11');
+    assert.equal(use.total, 2);
+    assert.equal(use.aiAnalyses, 1);
+    assert.equal(use.backupAnalyses, 1);
+    assert.deepEqual(use.byLecturer, [{ uid: 'le-1', name: 'le-1', count: 2 }]);
+  });
+});
+
+describe('users', () => {
+  beforeEach(setUp);
+
+  test('appoint a collegeAdmin and suspend a user; a superAdmin is locked', async () => {
+    await auth.createUser({ uid: 'u-1', email: 'head@cst.edu.bt' });
+    await store.appointCollegeAdmin('cst', { email: 'head@cst.edu.bt', reason: 'Head of IT' }, actor);
+    assert.deepEqual((await auth.getUser('u-1')).customClaims, { role: 'collegeAdmin', collegeId: 'cst' });
+    assert.ok((await db.doc('colleges/cst').get()).get('adminUids').includes('u-1'));
+
+    await store.setSuspended('u-1', { suspended: true, reason: 'Left' }, actor);
+    assert.equal((await auth.getUser('u-1')).disabled, true);
+    await store.setSuspended('u-1', { suspended: false, reason: 'Back' }, actor);
+    assert.equal((await auth.getUser('u-1')).disabled, false);
+
+    await auth.createUser({ uid: 'sa-2', email: 'sa2@x.test' });
+    await auth.setCustomUserClaims('sa-2', { role: 'superAdmin', collegeId: null });
+    await assert.rejects(store.setSuspended('sa-2', { suspended: true, reason: 'x' }, actor), { code: 'SUPERADMIN_LOCKED' });
+    await assert.rejects(store.appointCollegeAdmin('cst', { email: 'sa2@x.test', reason: 'x' }, actor), { code: 'SUPERADMIN_LOCKED' });
+    assert.deepEqual(await auditActions(), ['collegeAdmin appointed', 'Account suspended', 'Account reactivated']);
+  });
+
+  test('a second college cannot reuse a domain', async () => {
+    await assert.rejects(store.createCollege({ name: 'Copy', emailDomain: 'cst.edu.bt' }, actor), { code: 'DOMAIN_TAKEN' });
+    const { id } = await store.createCollege({ name: 'Sherubtse College', emailDomain: 'sherubtse.edu.bt' }, actor);
+    assert.ok(id);
+    // The public lookup by domain used by sign-up and the lecturer college link.
+    const lookup = await db.collection('collegeDomains').doc('sherubtse.edu.bt').get();
+    assert.deepEqual(lookup.data(), { collegeId: id, name: 'Sherubtse College' });
+  });
+
+  test('settings save and record which fields changed', async () => {
+    const settings = { accountName: 'Peerlytics', accountNumber: '200123456', bank: 'Bank of Bhutan', qrPath: null, verificationMessage: 'Within 1 working day', graceDays: 7, refundPolicy: 'Within 7 days.' };
+    const first = await store.saveSettings(settings, actor);
+    assert.equal(first.changed.length, 7);
+    const second = await store.saveSettings({ ...settings, graceDays: 3, reason: 'Shorter grace' }, actor);
+    assert.deepEqual(second.changed, ['graceDays']);
+  });
+});

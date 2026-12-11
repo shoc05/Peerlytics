@@ -1,0 +1,118 @@
+// Super admin: create and edit plans. Plans are hidden, never deleted; a price change applies to
+// new payments only (each payment keeps a copy of the plan it was for).
+import React, { useState } from 'react';
+import { billingApi } from '../../api';
+import { subscribePlans } from '../../firebase/firestoreService';
+import { formatNu } from '../../utils/billing.js';
+import { planFormErrors, planPayload } from '../adminLogic';
+import Icon from '../icons';
+import { Banner, Button, Card, Empty, ErrorNote, Field, Loading, Modal, Page, Pill, useAction, useLive } from '../ui';
+
+const BLANK = { name: '', price: '', days: '365', seats: '', aiPerMonth: '', hidden: false };
+
+export default function Plans() {
+  const plans = useLive((cb) => subscribePlans(cb), []);
+  const { busy, run } = useAction();
+  const [editing, setEditing] = useState(null); // { id?, form }
+  const [errors, setErrors] = useState({});
+
+  if (plans.loading) return <Loading />;
+  const rows = [...(plans.data || [])].sort((a, b) => Number(a.hidden) - Number(b.hidden) || a.price - b.price);
+
+  const open = (plan = null) => {
+    setErrors({});
+    setEditing({
+      id: plan?.id || null,
+      original: plan,
+      form: plan ? { name: plan.name, price: String(plan.price), days: String(plan.days), seats: String(plan.seats), aiPerMonth: String(plan.aiPerMonth), hidden: Boolean(plan.hidden) } : BLANK,
+    });
+  };
+  const set = (key) => (e) => {
+    const value = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    setEditing((ed) => ({ ...ed, form: { ...ed.form, [key]: value } }));
+    setErrors((er) => ({ ...er, [key]: undefined }));
+  };
+
+  const save = async () => {
+    const e = planFormErrors(editing.form);
+    setErrors(e);
+    if (Object.keys(e).length) return;
+    const body = planPayload(editing.form);
+    const r = await run(
+      () => (editing.id ? billingApi.updatePlan(editing.id, body) : billingApi.createPlan(body)),
+      editing.id ? 'Plan saved.' : 'Plan created.'
+    );
+    if (r.ok) setEditing(null);
+  };
+
+  const toggleHidden = (p) =>
+    run(
+      () => billingApi.updatePlan(p.id, { name: p.name, price: p.price, days: p.days, seats: p.seats, aiPerMonth: p.aiPerMonth, hidden: !p.hidden }),
+      p.hidden ? `${p.name} is on sale again.` : `${p.name} is hidden from colleges.`
+    );
+
+  const priceChanged = editing?.original && String(editing.original.price) !== String(editing.form.price);
+
+  return (
+    <Page
+      title="Plans"
+      intro="What colleges can buy. Hide a plan to stop selling it; colleges that already have it keep it."
+      actions={<Button onClick={() => open()}><Icon name="plus" size={18} /> New plan</Button>}
+    >
+      <div className="stack" style={{ gap: 18 }}>
+        <ErrorNote error={plans.error} />
+        {rows.length === 0 ? (
+          <Card><Empty title="No plans yet">Create a plan so colleges can pay for seats.</Empty></Card>
+        ) : (
+          <div className="grid3">
+            {rows.map((p) => (
+              <Card key={p.id}>
+                <div className="stack">
+                  <div className="row between">
+                    <h3>{p.name}</h3>
+                    {p.hidden ? <Pill tone="mute">Hidden</Pill> : <Pill tone="ok">On sale</Pill>}
+                  </div>
+                  <div className="price num">{formatNu(p.price)} <small>/ {p.days} days</small></div>
+                  <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--muted)', fontSize: 14 }}>
+                    <li>{p.seats} lecturer seats</li>
+                    <li className="num">{Number(p.aiPerMonth).toLocaleString('en-IN')} AI analyses a month</li>
+                  </ul>
+                  <div className="row">
+                    <Button size="sm" variant="secondary" onClick={() => open(p)}>Edit</Button>
+                    <Button size="sm" variant="secondary" onClick={() => toggleHidden(p)} disabled={busy}>{p.hidden ? 'Show' : 'Hide'}</Button>
+                  </div>
+                </div>
+              </Card>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {editing && (
+        <Modal
+          title={editing.id ? `Edit ${editing.original.name}` : 'New plan'}
+          onClose={() => setEditing(null)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setEditing(null)}>Cancel</Button>
+              <Button onClick={save} disabled={busy}>{editing.id ? 'Save plan' : 'Create plan'}</Button>
+            </>
+          }
+        >
+          <Field label="Name" error={errors.name}><input value={editing.form.name} onChange={set('name')} /></Field>
+          <div className="grid2">
+            <Field label="Price (Nu.)" error={errors.price}><input className="in num" inputMode="numeric" value={editing.form.price} onChange={set('price')} /></Field>
+            <Field label="Length (days)" error={errors.days}><input className="in num" inputMode="numeric" value={editing.form.days} onChange={set('days')} /></Field>
+            <Field label="Lecturer seats" error={errors.seats}><input className="in num" inputMode="numeric" value={editing.form.seats} onChange={set('seats')} /></Field>
+            <Field label="AI analyses a month" error={errors.aiPerMonth}><input className="in num" inputMode="numeric" value={editing.form.aiPerMonth} onChange={set('aiPerMonth')} /></Field>
+          </div>
+          <label className="check">
+            <input type="checkbox" checked={editing.form.hidden} onChange={set('hidden')} />
+            <span>Hidden (colleges can't choose it)</span>
+          </label>
+          {priceChanged && <Banner tone="info" title="The new price applies to new payments only.">Payments already sent keep the price they were sent with.</Banner>}
+        </Modal>
+      )}
+    </Page>
+  );
+}

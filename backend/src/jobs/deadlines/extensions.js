@@ -24,7 +24,10 @@ export const extensionBody = z
 const groupIdParam = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const wrap = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 
-export function createExtensionRouter({ getClients = getAdmin, now = Date.now, timeZone = process.env.DEADLINE_TIMEZONE } = {}) {
+const nameOf = async (db, uid) => (await db.collection('users').doc(uid).get()).data()?.name;
+
+/** `recordExtension` (courses/store.js) keeps PostgreSQL, where module groups have their deadline, in step. */
+export function createExtensionRouter({ getClients = getAdmin, recordExtension = null, now = Date.now, timeZone = process.env.DEADLINE_TIMEZONE } = {}) {
   const router = express.Router();
   const requireAuth = createRequireAuth(() => getClients()?.auth ?? null);
 
@@ -85,6 +88,15 @@ export function createExtensionRouter({ getClients = getAdmin, now = Date.now, t
       });
 
       if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
+      if (recordExtension) {
+        await recordExtension({
+          workspaceId: groupId.data,
+          deadline: to,
+          previous: outcome.from,
+          reason: body.data.reason,
+          user: { uid, email: req.user.email, role: req.user.role, name: await nameOf(db, uid) },
+        });
+      }
       return res.json({ groupId: groupId.data, deadline: to, previous: outcome.from, reason: body.data.reason });
     })
   );

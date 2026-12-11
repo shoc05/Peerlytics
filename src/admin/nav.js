@@ -1,0 +1,41 @@
+// Sidebar and home screen for each admin role (docs/design/peerlytics-prototype.html, NAV).
+// Pure data so it runs under node --test.
+
+export const ADMIN_NAV = {
+  collegeAdmin: [
+    { id: 'ca-overview', label: 'Overview', icon: 'grid' },
+    { id: 'ca-lecturers', label: 'Lecturers', icon: 'users' },
+    { id: 'ca-plan', label: 'College plan', icon: 'card' },
+    { id: 'ca-courses', label: 'Courses', icon: 'book' },
+    { id: 'ca-usage', label: 'Usage', icon: 'chart' },
+  ],
+  superAdmin: [
+    { section: 'Payments' },
+    { id: 'sa-queue', label: 'Verify payments', icon: 'inbox', badge: 'pending' },
+    { id: 'sa-subs', label: 'Subscriptions', icon: 'card' },
+    { id: 'sa-plans', label: 'Plans', icon: 'tag' },
+    { id: 'sa-payment', label: 'Payment settings', icon: 'bank' },
+    { section: 'Platform' },
+    { id: 'sa-colleges', label: 'Colleges', icon: 'building' },
+    { id: 'sa-users', label: 'Users', icon: 'users' },
+    { id: 'sa-reports', label: 'Reports', icon: 'chart' },
+    { id: 'sa-audit', label: 'Audit log', icon: 'list' },
+    { id: 'sa-grading', label: 'Grading oversight', icon: 'shield' },
+  ],
+};
+
+export const ADMIN_HOME = { collegeAdmin: 'ca-overview', superAdmin: 'sa-queue' };
+
+// Screens reached from another screen rather than the sidebar, and the item they highlight.
+export const ADMIN_PARENT = { 'ca-renew': 'ca-plan' };
+
+/** The screen to show: the requested one if this role has it, else the role's home. */
+export function resolveAdminView(role, view) {
+  const items = ADMIN_NAV[role] || [];
+  if (items.some((i) => i.id === view)) return view;
+  if (ADMIN_PARENT[view] && items.some((i) => i.id === ADMIN_PARENT[view])) return view;
+  return ADMIN_HOME[role] ?? null;
+}
+
+/** The sidebar item to highlight for a screen. */
+export const activeNavId = (view) => ADMIN_PARENT[view] || view;

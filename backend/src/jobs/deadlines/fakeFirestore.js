@@ -71,6 +71,15 @@ export function fakeFirestore(seed = {}) {
     store,
     collection: (name) => collectionRef(name),
     doc: (path) => docRef(path),
+    batch() {
+      const writes = [];
+      return {
+        set: (ref, data, opts) => writes.push(() => ref.set(data, opts)),
+        async commit() {
+          for (const w of writes) await w();
+        },
+      };
+    },
     async runTransaction(fn) {
       const writes = [];
       const tx = {

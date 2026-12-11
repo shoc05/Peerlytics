@@ -1,10 +1,12 @@
-// One course: header (code, title, lecturer) and the Projects, Overview, Groups, Members
+// One course: header (code, title, lecturer) and the Overview, Assignments, Groups, Members
 // and Grades tabs. Only rendered when the course API is available (see ./courseApi.js).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { formatDateTime } from '../utils/workspaceHelpers';
 import { COURSE_TABS, parseCourseTab, tabIndexAfterKey } from './tabs';
 import { RUBRIC_CRITERIA } from './rubric';
-import { errorKey, projectIsOpen } from './viewState';
+import { errorText } from './viewState';
+import { bannerStyle } from './courseTheme';
+import { freeStudents, groupOf } from './courseList';
 import { AnnouncementForm, AssignmentForm, GroupForm } from './CourseForms';
 
 const capitalise = (s) => s[0].toUpperCase() + s.slice(1);
@@ -45,148 +47,100 @@ function Overview({ course, t, ui, isLecturer, onPost }) {
   );
 }
 
-function ProjectStatus({ project, t, ui }) {
-  const open = projectIsOpen(project);
+function AssignmentCard({ a, course, t, ui, uid, isLecturer, onCreateGroup, onOpenWorkspace }) {
+  const [forming, setForming] = useState(false);
+  const closed = Date.parse(a.deadline) <= Date.now();
+  const mine = isLecturer ? null : groupOf(course, a.id, uid);
+  const free = freeStudents(course, a.id).filter((s) => s.uid !== uid);
+  const canForm = !closed && !mine && (!isLecturer || free.length > 0);
   return (
-    <span className={`text-[11px] font-semibold rounded-full px-2 py-0.5 ${open ? ui.pill : ui.mutedPill}`}>
-      {open ? t('projectOpen') : t('projectClosed')}
-    </span>
+    <li className={ui.card}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="m-0 text-base font-bold">{a.title}</h2>
+        <span className={`text-xs font-semibold ${closed ? ui.error : ui.sub}`}>
+          {closed ? `${t('closed')} · ` : ''}{t('due', { date: formatDateTime(a.deadline) })}
+        </span>
+      </div>
+      <p className="m-0 mt-2 text-sm whitespace-pre-wrap break-words">{a.brief}</p>
+      <p className={`m-0 mt-2 text-xs ${ui.sub}`}>
+        {RUBRIC_CRITERIA.map((k) => `${t(`criterion${capitalise(k)}`)} ${Math.round((a.rubric[k] ?? 0) * 100)}%`).join(' · ')}
+      </p>
+      {mine && (
+        <div className={`mt-3 pt-3 border-t flex flex-wrap items-center justify-between gap-2 ${ui.divider}`}>
+          <span className="text-sm font-semibold">{t('yourGroup', { name: mine.name })}</span>
+          <button type="button" className={ui.primaryBtn} onClick={() => onOpenWorkspace(mine.id)}>{t('openWorkspace')}</button>
+        </div>
+      )}
+      {canForm && !forming && (
+        <button type="button" className={`${ui.primaryBtn} mt-3`} onClick={() => setForming(true)}>{t(isLecturer ? 'startGroupLecturer' : 'startGroup')}</button>
+      )}
+      {canForm && forming && (
+        <GroupForm
+          t={t}
+          ui={ui}
+          isLecturer={isLecturer}
+          students={free}
+          onCancel={() => setForming(false)}
+          onSubmit={async (body) => { await onCreateGroup(a.id, body); setForming(false); }}
+        />
+      )}
+    </li>
   );
 }
 
-function Projects({ course, t, ui, isLecturer, onCreate, onOpenWorkspace }) {
-  const projects = course.assignments || [];
+function Assignments({ course, t, ui, uid, isLecturer, onCreate, onCreateGroup, onOpenWorkspace }) {
+  const assignments = course.assignments || [];
   return (
     <div className="grid gap-5">
       {isLecturer && <section className={ui.card}><AssignmentForm t={t} ui={ui} onSubmit={onCreate} /></section>}
-      <section className={ui.card} aria-label={t('tabProjects')}>
-        {projects.length === 0
-          ? <Empty ui={ui}>{t('noAssignments')}</Empty>
-          : (
-            <ul className="m-0 p-0 list-none grid gap-3">
-              {projects.map((a) => {
-                const mine = (a.groups || []).find((g) => g.id === a.myWorkspaceId);
-                return (
-                  <li key={a.id} className={`pb-3 border-b last:border-b-0 last:pb-0 ${ui.divider}`}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-bold">{a.title}</span>
-                      <ProjectStatus project={a} t={t} ui={ui} />
-                    </div>
-                    <p className={`m-0 mt-1 text-xs ${ui.sub}`}>
-                      {a.deadline ? t('due', { date: formatDateTime(a.effectiveDeadline ?? a.deadline) }) : t('noDeadline')}
-                      {a.groupSize ? ` · ${t('groupsOf', { size: a.groupSize })}` : ''}
-                    </p>
-                    {isLecturer && (
-                      <>
-                        <p className={`m-0 mt-1 text-xs ${ui.sub}`}>
-                          {t('groupsCount', { count: a.groupCount ?? 0 })} · {t('submittedCount', { done: a.submittedCount ?? 0, total: a.groupCount ?? 0 })}
-                        </p>
-                        {a.rubric && (
-                          <p className={`m-0 mt-1 text-xs ${ui.sub}`}>
-                            {RUBRIC_CRITERIA.map((k) => `${t(`criterion${capitalise(k)}`)} ${Math.round((a.rubric[k] ?? 0) * 100)}%`).join(' · ')}
-                          </p>
-                        )}
-                      </>
-                    )}
-                    {!isLecturer && (a.myWorkspaceId
-                      ? (
-                        <div className="flex flex-wrap items-center gap-3 mt-2">
-                          {mine && <span className={`text-xs ${ui.sub}`}>{t('yourGroup', { name: mine.name })}</span>}
-                          <button type="button" className={ui.ghostBtn} onClick={() => onOpenWorkspace({ id: a.myWorkspaceId, name: mine?.name ?? a.title })}>
-                            {projectIsOpen(a) ? t('openWorkspace') : t('viewWorkspace')}
-                          </button>
-                        </div>
-                      )
-                      : <p className={`m-0 mt-2 text-xs ${ui.sub}`}>{t('noGroupYet')}</p>)}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-      </section>
+      {assignments.length === 0
+        ? <section className={ui.card}><Empty ui={ui}>{t('noAssignments')}</Empty></section>
+        : (
+          <ul className="m-0 p-0 list-none grid gap-4" aria-label={t('tabAssignments')}>
+            {assignments.map((a) => (
+              <AssignmentCard key={a.id} a={a} course={course} t={t} ui={ui} uid={uid} isLecturer={isLecturer} onCreateGroup={onCreateGroup} onOpenWorkspace={onOpenWorkspace} />
+            ))}
+          </ul>
+        )}
     </div>
   );
 }
 
-function Groups({ course, t, ui, isLecturer, onCreateGroup, onOpenWorkspace }) {
-  const projects = course.assignments || [];
-  if (projects.length === 0) {
-    return <section className={ui.card}><Empty ui={ui}>{isLecturer ? t('noProjectsForGroups') : t('noGroups')}</Empty></section>;
-  }
+function Groups({ course, t, ui, uid, onOpenWorkspace }) {
+  const groups = course.groups || [];
+  if (groups.length === 0) return <section className={ui.card}><Empty ui={ui}>{t('noGroups')}</Empty></section>;
   return (
-    <div className="grid gap-5">
-      {projects.map((a) => (
-        <section key={a.id} className={ui.card} aria-label={a.title}>
-          <h3 className="m-0 mb-3 text-sm font-bold">{a.title}</h3>
-          {(a.groups || []).length === 0
-            ? <Empty ui={ui}>{isLecturer ? t('noGroups') : t('noGroupYet')}</Empty>
-            : (
-              <ul className="m-0 p-0 list-none grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {a.groups.map((g) => (
-                  <li key={g.id} className={`border rounded-lg p-3 ${ui.divider}`}>
-                    <div className="text-sm font-bold truncate">{g.name}</div>
-                    <div className={`text-xs mt-1 ${ui.sub}`}>{g.memberNames.join(', ') || t('memberCount', { count: 0 })}</div>
-                    {isLecturer && (
-                      <div className="mt-2 grid gap-1.5 justify-items-start">
-                        <span className={`text-[11px] font-semibold rounded-full px-2 py-0.5 ${g.submitted ? ui.pill : ui.mutedPill}`}>
-                          {g.submitted ? t('groupSubmitted') : t('groupNotSubmitted')}
-                        </span>
-                        {g.submitted
-                          ? <button type="button" className={ui.ghostBtn} onClick={() => onOpenWorkspace({ id: g.id, name: g.name })}>{t('viewWorkspace')}</button>
-                          : <span className={`text-xs ${ui.sub}`}>{t('groupWaitingForSubmission')}</span>}
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          {isLecturer && (
-            <div className={`mt-4 pt-4 border-t ${ui.divider}`}>
-              <GroupForm t={t} ui={ui} students={a.ungroupedStudents} onSubmit={(body) => onCreateGroup(a.id, body)} />
-            </div>
+    <ul className="m-0 p-0 list-none grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {groups.map((g) => (
+        <li key={g.id} className={ui.card}>
+          <div className="text-sm font-bold break-words">{g.name}</div>
+          <div className={`text-xs mt-1 ${ui.sub}`}>{t('groupFor', { title: g.assignmentTitle })}</div>
+          <div className="text-xs mt-2">{g.members.map((m) => m.name).join(', ')}</div>
+          {g.members.some((m) => m.uid === uid) && (
+            <button type="button" className={`${ui.ghostBtn} mt-3`} onClick={() => onOpenWorkspace(g.id)}>{t('openWorkspace')}</button>
           )}
-        </section>
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }
 
-function JoinCodeCard({ code, t, ui, onCopy, onRegenerate }) {
-  return (
-    <section className={ui.card} aria-labelledby="join-code-heading">
-      <h2 id="join-code-heading" className="m-0 mb-2 text-base font-bold">{t('joinCodeLabel')}</h2>
-      <div className="flex flex-wrap items-center gap-3">
-        <strong data-testid="join-code" className="font-mono text-lg tracking-[0.15em]">{code}</strong>
-        <button type="button" className={ui.ghostBtn} onClick={onCopy}>{t('copyJoinCode')}</button>
-        <button type="button" className={ui.ghostBtn} onClick={onRegenerate}>{t('regenerateJoinCode')}</button>
-      </div>
-      <p className={`m-0 mt-2 text-xs ${ui.sub}`}>{t('joinCodeShareHelp')}</p>
-    </section>
-  );
-}
-
-function Members({ course, t, ui, onCopyCode, onRegenerateCode }) {
+function Members({ course, t, ui }) {
   const members = course.members || [];
+  if (members.length === 0) return <section className={ui.card}><Empty ui={ui}>{t('noMembers')}</Empty></section>;
   return (
-    <div className="grid gap-5">
-      {course.joinCode && <JoinCodeCard code={course.joinCode} t={t} ui={ui} onCopy={onCopyCode} onRegenerate={onRegenerateCode} />}
-      <section className={ui.card} aria-label={t('tabMembers')}>
-        {members.length === 0
-          ? <Empty ui={ui}>{t('noMembers')}</Empty>
-          : (
-            <ul className="m-0 p-0 list-none grid gap-2">
-              {members.map((m) => (
-                <li key={m.uid} className="flex items-center justify-between gap-3 text-sm">
-                  <span className="truncate">{m.name}</span>
-                  <span className={`text-[11px] font-semibold rounded-full px-2 py-0.5 ${ui.pill}`}>
-                    {m.role === 'lecturer' ? t('roleLecturer') : t('roleStudent')}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-      </section>
-    </div>
+    <section className={ui.card} aria-label={t('tabMembers')}>
+      <ul className="m-0 p-0 list-none grid gap-2">
+        {members.map((m) => (
+          <li key={m.uid} className="flex items-center justify-between gap-3 text-sm">
+            <span className="truncate">{m.name}</span>
+            <span className={`text-[11px] font-semibold rounded-full px-2 py-0.5 ${ui.pill}`}>
+              {m.role === 'lecturer' ? t('roleLecturer') : t('roleStudent')}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -220,9 +174,9 @@ function Grades({ course, t, ui }) {
   );
 }
 
-const PANELS = { projects: Projects, overview: Overview, groups: Groups, members: Members, grades: Grades };
+const PANELS = { overview: Overview, assignments: Assignments, groups: Groups, members: Members, grades: Grades };
 
-export default function CoursePage({ api, courseId, t, ui, isLecturer, onBack, pushToast, onOpenWorkspace }) {
+export default function CoursePage({ api, courseId, t, ui, uid, isLecturer, onBack, onOpenWorkspace = () => {}, pushToast }) {
   const [course, setCourse] = useState(null);
   const [error, setError] = useState(null);
   const [tab, setTab] = useState(() => parseCourseTab());
@@ -260,29 +214,9 @@ export default function CoursePage({ api, courseId, t, ui, isLecturer, onBack, p
   };
 
   const onCreateGroup = async (assignmentId, body) => {
-    await api.createGroup(assignmentId, body);
-    await load();
+    const group = await api.createGroup(assignmentId, body);
+    setCourse((c) => ({ ...c, groups: [...(c.groups || []), group] }));
     pushToast(t('groupCreated'));
-  };
-
-  const onCopyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(course.joinCode);
-      pushToast(t('joinCodeCopied'));
-    } catch {
-      pushToast(t('joinCodeCopyFailed'));
-    }
-  };
-
-  const onRegenerateCode = async () => {
-    if (!window.confirm(t('regenerateConfirm'))) return;
-    try {
-      const { joinCode } = await api.regenerateJoinCode(courseId);
-      setCourse((c) => ({ ...c, joinCode }));
-      pushToast(t('joinCodeRegenerated'));
-    } catch (err) {
-      pushToast(t(errorKey(err)));
-    }
   };
 
   const backButton = (
@@ -296,7 +230,7 @@ export default function CoursePage({ api, courseId, t, ui, isLecturer, onBack, p
       <div className={`p-4 sm:p-8 overflow-auto ${ui.txt}`}>
         {backButton}
         <div role="alert" className={`${ui.card} grid gap-3`}>
-          <p className={`m-0 text-sm font-medium ${ui.error}`}>{t(errorKey(error))}</p>
+          <p className={`m-0 text-sm font-medium ${ui.error}`}>{errorText(t, error)}</p>
           <div><button type="button" onClick={load} className={ui.ghostBtn}>{t('retry')}</button></div>
         </div>
       </div>
@@ -309,21 +243,16 @@ export default function CoursePage({ api, courseId, t, ui, isLecturer, onBack, p
 
   const Panel = PANELS[tab];
   return (
-    <div data-testid="course-page" className={`p-4 sm:p-8 overflow-auto ${ui.txt}`}>
+    <div className={`p-4 sm:p-8 overflow-auto ${ui.txt}`}>
       {backButton}
-      <header className="mb-5">
-        <span className={`inline-block text-[11px] font-bold uppercase tracking-[0.06em] rounded-full px-2.5 py-0.5 ${ui.pill}`}>
-          {course.code}
+      <header className="mb-5 rounded-xl px-5 py-5 text-white" style={bannerStyle(course.code)}>
+        <span className="inline-block text-[11px] font-bold uppercase tracking-[0.06em] rounded-full px-2.5 py-0.5 bg-black/35">
+          {course.code} · {course.className}
         </span>
         <h1 className="m-0 mt-2 text-[22px] sm:text-[26px] font-bold tracking-tight break-words">{course.title}</h1>
-        <p className={`m-0 mt-1 text-[13px] ${ui.sub}`}>
+        <p className="m-0 mt-1 text-[13px]">
           {t('lecturer')}: {course.lecturerName || t('noLecturer')}
         </p>
-        {course.joinCode && (
-          <p className={`m-0 mt-1 text-[13px] ${ui.sub}`}>
-            {t('joinCodeLabel')}: <strong className="font-mono tracking-[0.1em]">{course.joinCode}</strong>
-          </p>
-        )}
       </header>
 
       <div
@@ -356,18 +285,7 @@ export default function CoursePage({ api, courseId, t, ui, isLecturer, onBack, p
       </div>
 
       <div role="tabpanel" id={`course-panel-${tab}`} aria-labelledby={`course-tab-${tab}`} tabIndex={0} className={`rounded-xl ${ui.focus}`}>
-        <Panel
-          course={course}
-          t={t}
-          ui={ui}
-          isLecturer={isLecturer}
-          onPost={onPost}
-          onCreate={onCreate}
-          onCreateGroup={onCreateGroup}
-          onOpenWorkspace={onOpenWorkspace}
-          onCopyCode={onCopyCode}
-          onRegenerateCode={onRegenerateCode}
-        />
+        <Panel course={course} t={t} ui={ui} uid={uid} isLecturer={isLecturer} onPost={onPost} onCreate={onCreate} onCreateGroup={onCreateGroup} onOpenWorkspace={onOpenWorkspace} />
       </div>
     </div>
   );

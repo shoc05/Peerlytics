@@ -1,0 +1,197 @@
+// Billing and college admin routes with a fake store: roles, validation and error mapping.
+// The Firestore store itself runs against the emulator in billing.emulator.itest.js.
+import assert from 'node:assert/strict';
+import { after, before, beforeEach, describe, test } from 'node:test';
+import express from 'express';
+import { fakeAuth, fakeDb } from '../auth/testFakes.js';
+import { createBillingRouter } from './routes.js';
+import { StoreError } from './store.js';
+
+let clients;
+let calls;
+let failWith = null;
+let server;
+let baseUrl;
+
+const fakeStore = new Proxy(
+  {},
+  {
+    get: (_t, method) => async (...args) => {
+      calls.push({ method, args });
+      if (failWith) throw failWith;
+      return { ok: true, method };
+    },
+  }
+);
+
+before(async () => {
+  const app = express();
+  app.use(express.json());
+  app.use('/api', createBillingRouter({ getClients: () => clients, makeStore: () => fakeStore }));
+  await new Promise((resolve) => {
+    server = app.listen(0, resolve);
+  });
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(() => new Promise((resolve) => server.close(resolve)));
+
+const TOKENS = {
+  super: { uid: 'sa', email: 'sa@x.test', role: 'superAdmin', collegeId: null },
+  college: { uid: 'ca', email: 'ca@cst.edu.bt', role: 'collegeAdmin', collegeId: 'cst' },
+  orphan: { uid: 'ca2', email: 'ca2@x.test', role: 'collegeAdmin', collegeId: null },
+  lecturer: { uid: 'le', email: 'le@cst.edu.bt', role: 'lecturer', collegeId: 'cst' },
+  student: { uid: 'st', email: 'st@x.test', role: 'student', collegeId: null },
+};
+
+beforeEach(() => {
+  calls = [];
+  failWith = null;
+  clients = { auth: fakeAuth({ tokens: TOKENS }), db: fakeDb({ 'users/sa': { name: 'Super' }, 'users/ca': { name: 'College' } }) };
+});
+
+async function call(method, path, { token, body } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${baseUrl}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: res.status, body: await res.json() };
+}
+
+const SUPER_ROUTES = [
+  ['POST', '/api/billing/payments/p1/approve', {}],
+  ['POST', '/api/billing/payments/p1/reject', { reason: 'Journal number not found.' }],
+  ['POST', '/api/billing/subscriptions/grant', { collegeId: 'cst', planId: 'p', days: 14, reason: 'Pilot' }],
+  ['POST', '/api/billing/subscriptions/cst/extend', {}],
+  ['POST', '/api/billing/subscriptions/cst/revoke', { reason: 'Refunded' }],
+  ['POST', '/api/billing/plans', { name: 'College', price: 25000, days: 365, seats: 20, aiPerMonth: 4000 }],
+  ['PUT', '/api/billing/plans/p1', { name: 'College', price: 26000, days: 365, seats: 20, aiPerMonth: 4000, hidden: true }],
+  ['PUT', '/api/billing/settings', { accountName: 'Peerlytics', accountNumber: '200 123 456', bank: 'Bank of Bhutan', qrPath: null, verificationMessage: 'Within 1 working day', graceDays: 7, refundPolicy: 'Within 7 days.' }],
+  ['POST', '/api/billing/colleges', { name: 'College of Science and Technology', emailDomain: 'cst.edu.bt' }],
+  ['POST', '/api/billing/colleges/c1/admins', { email: 'head@cst.edu.bt', reason: 'Head of IT' }],
+  ['POST', '/api/billing/users/u1/suspension', { suspended: true, reason: 'Left the college' }],
+];
+
+const COLLEGE_ROUTES = [
+  ['GET', '/api/college/overview'],
+  ['GET', '/api/college/lecturers'],
+  ['POST', '/api/college/invites', { email: 'new@cst.edu.bt' }],
+  ['PUT', '/api/college/seats/le'],
+  ['DELETE', '/api/college/seats/le'],
+  ['GET', '/api/college/courses'],
+  ['GET', '/api/college/usage'],
+  ['POST', '/api/college/payments', { planId: 'p1', reference: 'PL-7KQD', journalNo: 'JN84111520', amount: 25000, method: 'mBoB QR scan', paidOn: '2026-11-05', screenshotPath: null }],
+];
+
+describe('access', () => {
+  test('every route needs a token', async () => {
+    for (const [method, path, body] of [...SUPER_ROUTES, ...COLLEGE_ROUTES]) {
+      const r = await call(method, path, { body });
+      assert.deepEqual([r.status, r.body.code], [401, 'NO_TOKEN'], path);
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  test('super admin routes refuse every other role', async () => {
+    for (const token of ['college', 'lecturer', 'student']) {
+      for (const [method, path, body] of SUPER_ROUTES) {
+        const r = await call(method, path, { token, body });
+        assert.deepEqual([r.status, r.body.code], [403, 'FORBIDDEN'], `${token} ${path}`);
+      }
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  test('college routes refuse every other role, superAdmin included', async () => {
+    for (const token of ['super', 'lecturer', 'student']) {
+      for (const [method, path, body] of COLLEGE_ROUTES) {
+        const r = await call(method, path, { token, body });
+        assert.deepEqual([r.status, r.body.code], [403, 'FORBIDDEN'], `${token} ${path}`);
+      }
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  test('a collegeAdmin without a college gets 403 NO_COLLEGE', async () => {
+    const r = await call('GET', '/api/college/overview', { token: 'orphan' });
+    assert.deepEqual([r.status, r.body.code], [403, 'NO_COLLEGE']);
+  });
+
+  test('every super admin route reaches the store with the actor', async () => {
+    for (const [method, path, body] of SUPER_ROUTES) {
+      const r = await call(method, path, { token: 'super', body });
+      assert.ok([200, 201].includes(r.status), `${path}: ${JSON.stringify(r.body)}`);
+    }
+    assert.equal(calls.length, SUPER_ROUTES.length);
+    for (const c of calls) assert.deepEqual(c.args.at(-1).uid, 'sa');
+    assert.equal(calls[0].args.at(-1).name, 'Super');
+  });
+
+  test('college routes use the college from the token, never from the request', async () => {
+    for (const [method, path, body] of COLLEGE_ROUTES) {
+      const r = await call(method, path, { token: 'college', body });
+      assert.ok([200, 201].includes(r.status), `${path}: ${JSON.stringify(r.body)}`);
+    }
+    for (const c of calls) assert.equal(c.args[0], 'cst', c.method);
+  });
+});
+
+describe('validation', () => {
+  test('reasons are required for reject, revoke, grant, appoint and suspend', async () => {
+    const cases = [
+      ['POST', '/api/billing/payments/p1/reject', {}],
+      ['POST', '/api/billing/payments/p1/reject', { reason: ' ' }],
+      ['POST', '/api/billing/subscriptions/cst/revoke', {}],
+      ['POST', '/api/billing/subscriptions/grant', { collegeId: 'cst', planId: 'p', days: 14 }],
+      ['POST', '/api/billing/colleges/c1/admins', { email: 'head@cst.edu.bt' }],
+      ['POST', '/api/billing/users/u1/suspension', { suspended: true }],
+    ];
+    for (const [method, path, body] of cases) {
+      const r = await call(method, path, { token: 'super', body });
+      assert.deepEqual([r.status, r.body.code], [400, 'INVALID_BODY'], path);
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  test('bodies are strict and checked', async () => {
+    const cases = [
+      ['POST', '/api/billing/plans', { name: 'X', price: -1, days: 1, seats: 1, aiPerMonth: 0 }],
+      ['POST', '/api/billing/plans', { name: 'College', price: 1, days: 1, seats: 1, aiPerMonth: 0, extra: 1 }],
+      ['PUT', '/api/billing/settings', { accountName: 'A', graceDays: 99 }],
+      ['POST', '/api/billing/colleges', { name: 'CST', emailDomain: 'not a domain' }],
+    ];
+    for (const [method, path, body] of cases) {
+      const r = await call(method, path, { token: 'super', body });
+      assert.deepEqual([r.status, r.body.code], [400, 'INVALID_BODY'], JSON.stringify(body));
+    }
+    const pay = { planId: 'p1', reference: 'PL-7KQD', journalNo: 'JN84111520', amount: 25000, method: 'mBoB QR scan', paidOn: '2026-11-05', screenshotPath: null };
+    for (const bad of [{ reference: 'ABC' }, { journalNo: 'x' }, { method: 'Cash' }, { paidOn: '5 Nov' }, { collegeId: 'other' }]) {
+      const r = await call('POST', '/api/college/payments', { token: 'college', body: { ...pay, ...bad } });
+      assert.deepEqual([r.status, r.body.code], [400, 'INVALID_BODY'], JSON.stringify(bad));
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  test('the college domain is normalized before the store sees it', async () => {
+    await call('POST', '/api/billing/colleges', { token: 'super', body: { name: 'CST', emailDomain: ' @CST.edu.bt' } });
+    assert.equal(calls[0].args[0].emailDomain, 'cst.edu.bt');
+  });
+
+  test('bad ids are 404', async () => {
+    const r = await call('POST', '/api/billing/payments/a%20b/approve', { token: 'super', body: {} });
+    assert.deepEqual([r.status, r.body.code], [404, 'NOT_FOUND']);
+  });
+});
+
+describe('errors', () => {
+  test('store errors keep their status and code', async () => {
+    failWith = new StoreError(409, 'ALREADY_REVIEWED');
+    const r = await call('POST', '/api/billing/payments/p1/approve', { token: 'super', body: {} });
+    assert.deepEqual([r.status, r.body.code], [409, 'ALREADY_REVIEWED']);
+  });
+
+  test('503 when the Admin SDK is not configured', async () => {
+    clients = null;
+    const r = await call('GET', '/api/college/overview', { token: 'college' });
+    assert.deepEqual([r.status, r.body.code], [503, 'AUTH_UNAVAILABLE']);
+  });
+});

@@ -32,6 +32,8 @@ export function buildUnavailableReport({ userId, fileId, groupId, fileName, stud
   };
 }
 
+const seg = encodeURIComponent;
+
 export function createApi(client, { warn = () => {} } = {}) {
   return {
     /** Pick student or lecturer once, right after sign-up. Returns { role, collegeId }. */
@@ -40,19 +42,66 @@ export function createApi(client, { warn = () => {} } = {}) {
     /** The signed-in user as the backend sees them: { uid, email, role, collegeId }. */
     getMe: () => client.request('/api/auth/me'),
 
+    /** Lecturer with a verified email: join the college of the email's domain, if one exists. */
+    linkCollege: () => client.request('/api/auth/college', { method: 'POST', body: {} }),
+
+    // Classes (1IT, 4EE) and modules: backend/src/courses/routes.js.
+    listClasses: async () => (await client.request('/api/classes')).classes,
+    createClass: (body) => client.request('/api/classes', { method: 'POST', body }),
+    joinClass: (code) => client.request('/api/classes/join', { method: 'POST', body: { code } }),
+    updateClass: (id, body) => client.request(`/api/classes/${seg(id)}`, { method: 'PATCH', body }),
+    deleteClass: (id) => client.request(`/api/classes/${seg(id)}`, { method: 'DELETE' }),
+    listClassMembers: async (id) => (await client.request(`/api/classes/${seg(id)}/members`)).members,
+    removeClassMember: (id, uid) => client.request(`/api/classes/${seg(id)}/members/${seg(uid)}`, { method: 'DELETE' }),
+    listMyCourses: async () => (await client.request('/api/courses')).courses,
+    createCourse: (body) => client.request('/api/courses', { method: 'POST', body }),
+    getCourse: (id) => client.request(`/api/courses/${seg(id)}`),
+    postAnnouncement: (id, body) => client.request(`/api/courses/${seg(id)}/announcements`, { method: 'POST', body }),
+    createAssignment: (id, body) => client.request(`/api/courses/${seg(id)}/assignments`, { method: 'POST', body }),
+    createGroup: (assignmentId, body) => client.request(`/api/assignments/${seg(assignmentId)}/groups`, { method: 'POST', body }),
+
     /** Lecturer: give one group a new deadline (step 4.6). deadline is an ISO string. */
     grantExtension: (groupId, { deadline, reason }) =>
       client.request(`/api/groups/${encodeURIComponent(groupId)}/extension`, { method: 'POST', body: { deadline, reason } }),
 
     /**
-     * superAdmin: set someone else's role, and for a collegeAdmin or lecturer their college.
-     * They are signed out and must sign in again.
+     * superAdmin: set someone else's role. They are signed out and must sign in again.
+     * A collegeAdmin needs a collegeId; the reason goes to the audit log.
      */
-    setUserRole: (uid, role, collegeId = null) =>
+    setUserRole: (uid, role, { collegeId, reason } = {}) =>
       client.request(`/api/admin/users/${encodeURIComponent(uid)}/role`, {
         method: 'POST',
-        body: role === 'superAdmin' || !collegeId ? { role } : { role, collegeId },
+        body: { role, ...(collegeId ? { collegeId } : {}), ...(reason ? { reason } : {}) },
       }),
+
+    // ── superAdmin: billing (backend/src/billing/routes.js). Each writes an audit log entry. ──
+    approvePayment: (paymentId) => client.request(`/api/billing/payments/${encodeURIComponent(paymentId)}/approve`, { method: 'POST', body: {} }),
+    rejectPayment: (paymentId, reason) =>
+      client.request(`/api/billing/payments/${encodeURIComponent(paymentId)}/reject`, { method: 'POST', body: { reason } }),
+    grantSubscription: ({ collegeId, planId, days, reason }) =>
+      client.request('/api/billing/subscriptions/grant', { method: 'POST', body: { collegeId, planId, days, reason } }),
+    extendSubscription: (collegeId, reason) =>
+      client.request(`/api/billing/subscriptions/${encodeURIComponent(collegeId)}/extend`, { method: 'POST', body: reason ? { reason } : {} }),
+    revokeSubscription: (collegeId, reason) =>
+      client.request(`/api/billing/subscriptions/${encodeURIComponent(collegeId)}/revoke`, { method: 'POST', body: { reason } }),
+    createPlan: (plan) => client.request('/api/billing/plans', { method: 'POST', body: plan }),
+    updatePlan: (planId, plan) => client.request(`/api/billing/plans/${encodeURIComponent(planId)}`, { method: 'PUT', body: plan }),
+    savePaymentSettings: (settings) => client.request('/api/billing/settings', { method: 'PUT', body: settings }),
+    addCollege: ({ name, emailDomain }) => client.request('/api/billing/colleges', { method: 'POST', body: { name, emailDomain } }),
+    appointCollegeAdmin: (collegeId, { email, reason }) =>
+      client.request(`/api/billing/colleges/${encodeURIComponent(collegeId)}/admins`, { method: 'POST', body: { email, reason } }),
+    setUserSuspended: (uid, { suspended, reason }) =>
+      client.request(`/api/billing/users/${encodeURIComponent(uid)}/suspension`, { method: 'POST', body: { suspended, reason } }),
+
+    // ── collegeAdmin: their own college (the server takes the college from the token) ──
+    getCollegeOverview: () => client.request('/api/college/overview'),
+    getCollegeLecturers: () => client.request('/api/college/lecturers'),
+    inviteLecturer: (email) => client.request('/api/college/invites', { method: 'POST', body: { email } }),
+    assignSeat: (uid) => client.request(`/api/college/seats/${encodeURIComponent(uid)}`, { method: 'PUT' }),
+    removeSeat: (uid) => client.request(`/api/college/seats/${encodeURIComponent(uid)}`, { method: 'DELETE' }),
+    getCollegeCourses: () => client.request('/api/college/courses'),
+    getCollegeUsage: (month) => client.request(`/api/college/usage${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+    submitPayment: (payment) => client.request('/api/college/payments', { method: 'POST', body: payment }),
 
     /** superAdmin, behind licensing_enabled: { colleges } with each one's current licence. */
     listColleges: () => client.request('/api/admin/colleges'),
