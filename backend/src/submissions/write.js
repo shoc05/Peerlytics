@@ -69,7 +69,7 @@ export const aiUsed = (report) => Boolean(report?.aiDetectionAvailable || report
  * @returns {Promise<{ report: object, checks: number, reason?: string }>}
  */
 export async function analyseCounted({ db, group, input, analyze, budget, nowMs, log }) {
-  const { checks, reason } = await reserveChecks({ db, group, text: input.text, budget, now: nowMs });
+  const { checks, period, reason } = await reserveChecks({ db, group, text: input.text, budget, now: nowMs });
   let report = null;
   if (checks) {
     try {
@@ -79,7 +79,7 @@ export async function analyseCounted({ db, group, input, analyze, budget, nowMs,
     }
   }
   report ??= (await analyzeSubmission(input, { useAi: false, reason })).report;
-  await settleChecks({ db, group, checks, aiUsed: aiUsed(report), now: nowMs });
+  await settleChecks({ db, group, checks, period, aiUsed: aiUsed(report), now: nowMs });
   return { report, checks, reason };
 }
 

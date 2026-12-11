@@ -3,7 +3,8 @@
 // backend image copies this file (backend/Dockerfile) and node --test runs it directly.
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
-export const ENDING_SOON_DAYS = 14;
+export const ENDING_SOON_DAYS = 7;
+export const PLAN_MONTH_DAYS = 30; // plans are sold by the month, and AI checks are counted by it
 export const LIMIT_WARNING = 0.8; // warn when this share of a plan's limit is used
 export const MAX_GRACE_DAYS = 30;
 export const EXTEND_DAYS = 30;
@@ -50,7 +51,7 @@ export function nextPeriod({ current = null, days, now = Date.now() }) {
 }
 
 /**
- * Where a subscription stands now: active, ending (within two weeks), grace (ended, still inside
+ * Where a subscription stands now: active, ending (within a week), grace (ended, still inside
  * the grace days), expired, revoked or none. daysLeft counts whole days to the end.
  */
 export function subscriptionState(sub, { graceDays = 0, now = Date.now() } = {}) {
@@ -62,6 +63,26 @@ export function subscriptionState(sub, { graceDays = 0, now = Date.now() } = {})
   if (end > now) return { status: daysLeft <= ENDING_SOON_DAYS ? 'ending' : 'active', daysLeft };
   if (now < end + graceDays * DAY_MS) return { status: 'grace', daysLeft };
   return { status: 'expired', daysLeft };
+}
+
+/** "month" for a 30-day plan, "year" for 365 days, otherwise "90 days": what a price is for. */
+export function planLength(days) {
+  if (days === PLAN_MONTH_DAYS) return 'month';
+  return days === 365 ? 'year' : `${days} days`;
+}
+
+/**
+ * The plan month `now` is in, as { key, endsAt }. It is counted from the day the plan started and not by
+ * the calendar, so a 30-day plan bought mid-month gets its AI checks once. Days left over at the
+ * end, and grace days, belong to the last month.
+ */
+export function planMonth(sub, now = Date.now()) {
+  const start = toMillis(sub.startsAt);
+  const end = toMillis(sub.endsAt);
+  const length = PLAN_MONTH_DAYS * DAY_MS;
+  const last = Math.max(0, Math.floor((end - start) / length) - 1);
+  const n = Math.min(last, Math.max(0, Math.floor((now - start) / length)));
+  return { key: `${start}-${n}`, endsAt: n === last ? end : start + (n + 1) * length };
 }
 
 /** True while the college's lecturers are covered: active, ending soon or in grace. */

@@ -34,6 +34,7 @@ export function fakeFirestore(seed = {}) {
 
   const snapshot = (path) => ({
     id: path.split('/').at(-1),
+    ref: docRef(path),
     exists: store.has(path),
     data: () => (store.has(path) ? structuredClone(store.get(path)) : undefined),
     get: (field) => store.get(path)?.[field],

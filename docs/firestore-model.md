@@ -87,6 +87,7 @@ No client reads these directly. Everything goes through `/api`.
 | `lecturerInvites/{email}` | Used | `collegeId`, `collegeName`, `invitedBy`, `emailed`. One open invitation per address; deleted when accepted | super admin, that college's admin |
 | `plans`, `subscriptions/{collegeId}`, `payments`, `paymentSettings` | Used | plans and manual payments | see `firestore.rules` |
 | `usage/{collegeId}/months/{yyyy-mm}` | Used | AI checks taken (`checks`, `byLecturer`), and work handed in with and without a check (`checked`, `unchecked`). Checks are taken in a transaction before a paid service is called | super admin, that college's admin |
+| `usage/{collegeId}/periods/{start}-{n}` | Used | AI checks taken in one month of the plan, counted from the day it started. This is what the limit is compared with | nobody (backend only) |
 | `usage/{collegeId}/years/{yyyy}` and its `students/{uid}` | Used | how many students the plan covered this calendar year. Each counts once, when they first join an assignment | nobody (backend only) |
 | `auditLog/{id}` | Used | `at`, `actorUid`, `actorName`, `action`, `target`, `reason`, `details`. **Write-once**, backend only | super admin |
 

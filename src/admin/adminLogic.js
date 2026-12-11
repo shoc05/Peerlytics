@@ -179,7 +179,7 @@ export function needsAttention({ state, withoutSeat = [], pendingPayment = null,
   if (!['active', 'ending', 'grace'].includes(state.status)) return items;
   const checks = limitLevel(usage?.checks, usage?.limit);
   const places = limitLevel(usage?.students, usage?.studentLimit);
-  if (checks === 'full') items.push({ tone: 'bad', title: 'All AI checks for this month are used.', text: 'Students can still submit, and lecturers grade by hand until next month.', go: 'ca-usage', action: 'Usage' });
+  if (checks === 'full') items.push({ tone: 'bad', title: 'All AI checks for this month are used.', text: 'Students can still submit, and lecturers grade by hand until the next plan month.', go: 'ca-usage', action: 'Usage' });
   if (checks === 'near') items.push({ tone: 'warn', title: `${usage.checks} of ${usage.limit} AI checks are used this month.`, text: 'When they run out, work is handed in without an AI check.', go: 'ca-usage', action: 'Usage' });
   if (places === 'full') items.push({ tone: 'bad', title: 'All student places are used.', text: 'New students cannot join assignments. Choose a bigger plan.', go: 'ca-plan', action: 'Plan' });
   if (places === 'near') items.push({ tone: 'warn', title: `${usage.students} of ${usage.studentLimit} student places are used.`, text: 'When they run out, new students cannot join assignments.', go: 'ca-plan', action: 'Plan' });

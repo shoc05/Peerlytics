@@ -54,7 +54,7 @@ test('a school registers and sees its plans', async ({ page: head, browser, requ
   const menu = (page, name) => page.locator('.pl-admin nav').getByRole('button', { name }).click();
   await menu(admin, /^Plans/);
   await admin.getByRole('button', { name: 'New plan' }).click();
-  for (const [label, value] of [['Name', 'School small'], ['Price (Nu.)', '36000'], ['Length (days)', '365'], ['Lecturer seats', '40'], ['Students a year', '900'], ['AI checks a month', '40']]) {
+  for (const [label, value] of [['Name', 'School small'], ['Price (Nu.)', '5000'], ['Length (days)', '30'], ['Lecturer seats', '40'], ['Students a year', '900'], ['AI checks a month', '40']]) {
     await admin.getByLabel(label, { exact: true }).fill(value);
   }
   await admin.getByRole('button', { name: 'Create plan' }).click();
@@ -75,5 +75,6 @@ test('a school registers and sees its plans', async ({ page: head, browser, requ
   await shot(head, 'overview');
   await head.getByRole('button', { name: 'Choose a plan' }).first().click();
   await expect(head.getByText('Up to 900 students a year, who join free')).toBeVisible();
+  await expect(head.getByText('/ month')).toBeVisible();
   await shot(head, 'choose-plan');
 });

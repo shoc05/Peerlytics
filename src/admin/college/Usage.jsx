@@ -2,7 +2,7 @@
 import React, { useState } from 'react';
 import { collegeApi } from '../../api';
 import { WORDS_PER_CHECK, monthKey } from '../../utils/billing.js';
-import { Card, Empty, ErrorNote, Field, Kpi, Loading, Meter, Page, useApi } from '../ui';
+import { Card, Empty, ErrorNote, Field, Kpi, Loading, Meter, Page, formatDate, useApi } from '../ui';
 
 const monthName = (key) => {
   const [y, m] = key.split('-').map(Number);
@@ -20,7 +20,6 @@ export default function Usage() {
   const usage = useApi(() => collegeApi.getCollegeUsage(month), [month]);
   const u = usage.data;
   const top = Math.max(1, ...(u?.byLecturer || []).map((l) => l.count));
-  const share = u?.limit ? Math.round((u.checks / u.limit) * 100) : null;
 
   return (
     <Page
@@ -42,14 +41,14 @@ export default function Usage() {
         <div className="stack" style={{ gap: 18 }}>
           <ErrorNote error={usage.error} />
           <div className="grid3">
-            <Kpi label="AI checks" value={(u?.checks ?? 0).toLocaleString('en-IN')} detail={share != null ? `${share}% of limit` : 'None in your plan'} />
+            <Kpi label="AI checks" value={(u?.checks ?? 0).toLocaleString('en-IN')} detail={`In ${monthName(month)}`} />
             <Kpi label="Work checked by AI" value={(u?.checked ?? 0).toLocaleString('en-IN')} />
             <Kpi label="Work handed in without a check" value={(u?.unchecked ?? 0).toLocaleString('en-IN')} />
           </div>
           {u?.limit > 0 && (
             <Card>
-              <div className="mrow"><span>Monthly limit</span><span className="num">{u.checks} of {u.limit}</span></div>
-              <Meter value={u.checks} max={u.limit} label="AI checks this month" />
+              <div className="mrow"><span>This plan month, until {formatDate(u.planMonth.endsAt)}</span><span className="num">{u.planMonth.checks} of {u.limit}</span></div>
+              <Meter value={u.planMonth.checks} max={u.limit} label="AI checks this plan month" />
             </Card>
           )}
           <Card title="By lecturer">

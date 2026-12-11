@@ -20,6 +20,7 @@ import {
   isCovered,
   monthKey,
   nextPeriod,
+  planMonth,
   subscriptionState,
   toMillis,
 } from '../../../src/utils/billing.js';
@@ -537,6 +538,8 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
         col('usage').doc(collegeId).collection('years').doc(month.slice(0, 4)).get(),
       ]);
       const data = snap.exists ? snap.data() : {};
+      const current = subSnap.exists ? planMonth(subSnap.data(), now()) : null;
+      const period = current && (await col('usage').doc(collegeId).collection('periods').doc(current.key).get());
       const names = new Map(profiles.map((p) => [p.uid, p.name || p.email || 'Lecturer']));
       const byLecturer = Object.entries(data.byLecturer || {})
         .filter(([, count]) => count > 0)
@@ -547,6 +550,8 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
         checks: data.checks || 0,
         checked: data.checked || 0,
         unchecked: data.unchecked || 0,
+        // The limit is for the plan's own month, which rarely starts on the 1st.
+        planMonth: { checks: (period?.exists && period.get('checks')) || 0, endsAt: current?.endsAt ?? null },
         limit: subSnap.exists ? Number(subSnap.get('aiPerMonth')) || 0 : 0,
         students: (year.exists && year.get('students')) || 0, // this calendar year
         studentLimit: subSnap.exists ? Number(subSnap.get('students')) || 0 : 0,
@@ -563,7 +568,8 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
         courses: courseList.length,
         students: use.students,
         studentLimit: use.studentLimit,
-        checks: use.checks,
+        checks: use.planMonth.checks,
+        checksUntil: use.planMonth.endsAt,
         limit: use.limit,
       };
     },

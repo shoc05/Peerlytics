@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { collegeApi } from '../../api';
 import { subscribePlans } from '../../firebase/firestoreService';
 import { MAX_SCREENSHOT_BYTES, imageFileError, uploadPaymentScreenshot } from '../../firebase/storageService';
-import { PAYMENT_METHODS, WORDS_PER_CHECK, formatNu, makeReference, toMillis } from '../../utils/billing.js';
+import { PAYMENT_METHODS, WORDS_PER_CHECK, formatNu, makeReference, planLength, toMillis } from '../../utils/billing.js';
 import { paymentFormErrors } from '../adminLogic';
 import Icon from '../icons';
 import StoredImage from '../StoredImage';
@@ -115,7 +115,7 @@ export default function RenewPlan({ go, user }) {
             {onSale.map((p) => (
               <button key={p.id} type="button" className="plan" aria-pressed={planId === p.id} onClick={() => setPlanId(p.id)}>
                 <h3>{p.name}</h3>
-                <div className="price num">{formatNu(p.price)} <small>/ {p.days} days</small></div>
+                <div className="price num">{formatNu(p.price)} <small>/ {planLength(p.days)}</small></div>
                 <ul>
                   <li>{p.seats} lecturer seats</li>
                   <li className="num">Up to {Number(p.students || 0).toLocaleString('en-IN')} students a year, who join free</li>

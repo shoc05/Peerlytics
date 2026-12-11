@@ -3,12 +3,12 @@
 import React, { useState } from 'react';
 import { billingApi } from '../../api';
 import { subscribePlans } from '../../firebase/firestoreService';
-import { WORDS_PER_CHECK, formatNu } from '../../utils/billing.js';
+import { PLAN_MONTH_DAYS, WORDS_PER_CHECK, formatNu, planLength } from '../../utils/billing.js';
 import { planFormErrors, planPayload } from '../adminLogic';
 import Icon from '../icons';
 import { Banner, Button, Card, Empty, ErrorNote, Field, Loading, Modal, Page, Pill, useAction, useLive } from '../ui';
 
-const BLANK = { name: '', price: '', days: '365', seats: '', students: '', aiPerMonth: '', hidden: false };
+const BLANK = { name: '', price: '', days: String(PLAN_MONTH_DAYS), seats: '', students: '', aiPerMonth: '', hidden: false };
 
 export default function Plans() {
   const plans = useLive((cb) => subscribePlans(cb), []);
@@ -72,7 +72,7 @@ export default function Plans() {
                     <h3>{p.name}</h3>
                     {p.hidden ? <Pill tone="mute">Hidden</Pill> : <Pill tone="ok">On sale</Pill>}
                   </div>
-                  <div className="price num">{formatNu(p.price)} <small>/ {p.days} days</small></div>
+                  <div className="price num">{formatNu(p.price)} <small>/ {planLength(p.days)}</small></div>
                   <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--muted)', fontSize: 14 }}>
                     <li>{p.seats} lecturer seats</li>
                     <li className="num">{Number(p.students || 0).toLocaleString('en-IN')} students a year</li>
@@ -103,7 +103,7 @@ export default function Plans() {
           <Field label="Name" error={errors.name}><input value={editing.form.name} onChange={set('name')} /></Field>
           <div className="grid2">
             <Field label="Price (Nu.)" error={errors.price}><input className="in num" inputMode="numeric" value={editing.form.price} onChange={set('price')} /></Field>
-            <Field label="Length (days)" error={errors.days}><input className="in num" inputMode="numeric" value={editing.form.days} onChange={set('days')} /></Field>
+            <Field label="Length (days)" hint="30 is one month." error={errors.days}><input className="in num" inputMode="numeric" value={editing.form.days} onChange={set('days')} /></Field>
             <Field label="Lecturer seats" error={errors.seats}><input className="in num" inputMode="numeric" value={editing.form.seats} onChange={set('seats')} /></Field>
             <Field label="Students a year" error={errors.students}><input className="in num" inputMode="numeric" value={editing.form.students} onChange={set('students')} /></Field>
             <Field label="AI checks a month" error={errors.aiPerMonth}><input className="in num" inputMode="numeric" value={editing.form.aiPerMonth} onChange={set('aiPerMonth')} /></Field>

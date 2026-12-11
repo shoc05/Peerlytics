@@ -236,12 +236,12 @@ describe('college admin', () => {
     test('longer work costs more, and the month stops exactly at the limit', async () => {
       await lecturer('le-1', 'one@cst.edu.bt', { collegeId: 'cst' });
       await plan();
-      assert.deepEqual(await reserve(words(2000)), { checks: 1 });
-      assert.deepEqual(await reserve(words(2001)), { checks: 2 });
+      assert.equal((await reserve(words(2000))).checks, 1);
+      assert.equal((await reserve(words(2001))).checks, 2);
       assert.deepEqual(await reserve(words(2001)), { checks: 0, reason: 'AI_LIMIT' });
-      assert.deepEqual(await reserve(words(10)), { checks: 1 });
+      assert.equal((await reserve(words(10))).checks, 1);
       const use = await store.usage('cst', '2026-11');
-      assert.deepEqual([use.checks, use.limit], [4, 4]);
+      assert.deepEqual([use.checks, use.planMonth.checks, use.limit], [4, 4, 4]);
       assert.deepEqual(use.byLecturer, [{ uid: 'le-1', name: 'le-1', count: 4 }]);
       assert.deepEqual(await reserve(words(10), { now: NOW + 20 * DAY_MS }), { checks: 0, reason: 'PLAN_ENDED' });
     });
@@ -257,7 +257,18 @@ describe('college admin', () => {
       await settleChecks({ db, group, ...(await reserve(words(3000))), aiUsed: false, now: NOW });
       await settleChecks({ db, group, ...(await reserve('a short text')), aiUsed: true, now: NOW });
       const use = await store.usage('cst', '2026-11');
-      assert.deepEqual([use.checks, use.checked, use.unchecked], [1, 1, 1]);
+      assert.deepEqual([use.checks, use.planMonth.checks, use.checked, use.unchecked], [1, 1, 1, 1]);
+    });
+
+    test('a 30-day plan has its checks once, also across two calendar months; renewing gives new ones', async () => {
+      const startsAt = new Date(NOW);
+      await plan({ startsAt, endsAt: new Date(NOW + 30 * DAY_MS), aiPerMonth: 1 });
+      assert.equal((await reserve('a short text')).checks, 1);
+      const later = { now: NOW + 25 * DAY_MS }; // December by then
+      assert.equal((await reserve('a short text', later)).reason, 'AI_LIMIT');
+      await plan({ startsAt, endsAt: new Date(NOW + 60 * DAY_MS), aiPerMonth: 1 });
+      assert.equal((await reserve('a short text', later)).reason, 'AI_LIMIT');
+      assert.equal((await reserve('a short text', { now: NOW + 31 * DAY_MS })).checks, 1);
     });
 
     test('none without a plan, over the budget, or for a free workspace', async () => {

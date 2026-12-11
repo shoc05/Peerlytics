@@ -43,7 +43,7 @@ export default function Overview({ go, user }) {
           <Kpi label="Seats in use" value={seats ? `${seatsUsed} / ${seats}` : seatsUsed} detail={seats ? `${Math.max(0, seats - seatsUsed)} free` : 'No plan yet'} />
           <Kpi label="Lecturers" value={o?.lecturers ?? 0} detail={o?.withoutSeat?.length ? `${o.withoutSeat.length} without a seat` : 'All have seats'} />
           <Kpi label="Courses" value={o?.courses ?? 0} detail={`${o?.students ?? 0}${o?.studentLimit ? ` of ${o.studentLimit.toLocaleString('en-IN')}` : ''} students this year`} />
-          <Kpi label="AI checks this month" value={o?.checks ?? 0} detail={o?.limit ? `of ${o.limit.toLocaleString('en-IN')}` : 'None in your plan'} />
+          <Kpi label="AI checks used" value={o?.checks ?? 0} detail={o?.limit ? `of ${o.limit.toLocaleString('en-IN')}, until ${formatDate(o.checksUntil)}` : 'None in your plan'} />
         </div>
 
         <div className="grid2">
@@ -83,8 +83,8 @@ export default function Overview({ go, user }) {
                 )}
                 {o?.limit > 0 && (
                   <>
-                    <div className="mrow"><span>AI checks this month</span><span className="num">{o.checks} of {o.limit}</span></div>
-                    <Meter value={o.checks} max={o.limit} label="AI checks this month" />
+                    <div className="mrow"><span>AI checks until {formatDate(o.checksUntil)}</span><span className="num">{o.checks} of {o.limit}</span></div>
+                    <Meter value={o.checks} max={o.limit} label="AI checks this plan month" />
                   </>
                 )}
               </div>

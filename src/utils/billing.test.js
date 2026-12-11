@@ -5,6 +5,8 @@ import {
   emailMatchesDomain,
   isCovered,
   limitLevel,
+  planLength,
+  planMonth,
   makeReference,
   lastMonths,
   monthKey,
@@ -41,8 +43,8 @@ test('subscriptionState covers active, ending, grace, expired, revoked and none'
   const at = (days) => ({ status: 'active', endsAt: NOW + days * DAY_MS });
   assert.equal(subscriptionState(null).status, 'none');
   assert.equal(subscriptionState(at(30), { now: NOW }).status, 'active');
-  assert.equal(subscriptionState(at(14), { now: NOW }).status, 'ending');
-  assert.equal(subscriptionState(at(15), { now: NOW }).status, 'active');
+  assert.equal(subscriptionState(at(7), { now: NOW }).status, 'ending');
+  assert.equal(subscriptionState(at(8), { now: NOW }).status, 'active');
   assert.equal(subscriptionState(at(-2), { graceDays: 7, now: NOW }).status, 'grace');
   assert.equal(subscriptionState(at(-2), { graceDays: 0, now: NOW }).status, 'expired');
   assert.equal(subscriptionState({ status: 'revoked', endsAt: NOW + DAY_MS }, { now: NOW }).status, 'revoked');
@@ -97,4 +99,19 @@ test('toCsv quotes commas and quotes and defuses spreadsheet formulas', () => {
 test('limits warn from 80% and at the limit; no limit means no warning', () => {
   assert.deepEqual([79, 80, 99, 100, 120].map((used) => limitLevel(used, 100)), [null, 'near', 'near', 'full', 'full']);
   assert.equal(limitLevel(5, 0), null);
+});
+
+test('a plan month runs from the start of the plan, and extra days do not begin another', () => {
+  const at = (length, day) => planMonth({ startsAt: NOW, endsAt: NOW + length * DAY_MS }, NOW + day * DAY_MS);
+  assert.equal(at(30, 0).key, at(30, 29).key); // crosses into the next calendar month
+  assert.equal(at(30, 0).endsAt, NOW + 30 * DAY_MS);
+  assert.equal(at(30, 35).key, at(30, 0).key, 'grace days give no new checks');
+  assert.notEqual(at(60, 31).key, at(60, 0).key); // renewed for a second month
+  assert.equal(at(60, 0).endsAt, NOW + 30 * DAY_MS);
+  assert.equal(at(365, 364).key, at(365, 330).key, 'a year has 12 months, not 13');
+  assert.equal(at(14, 10).key, at(14, 0).key);
+});
+
+test('what a price is for', () => {
+  assert.deepEqual([30, 365, 14].map(planLength), ['month', 'year', '14 days']);
 });

@@ -1,5 +1,6 @@
 // What a plan limits, counted so the limits really stop:
 //
+//   usage/{collegeId}/periods/{plan month}  { checks }: what the limit is compared with (planMonth)
 //   usage/{collegeId}/months/{yyyy-mm}      { checks, checked, unchecked, byLecturer: { uid: checks } }
 //   usage/{collegeId}/years/{yyyy}          { students }
 //   usage/{collegeId}/years/{yyyy}/students/{uid}   one per student, so nobody is counted twice
@@ -11,10 +12,11 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { CHARS_PER_WORD, limitWords } from '../../services/providerSupport.js';
 import { maxWords } from '../../services/analysisProviders.js';
-import { WORDS_PER_CHECK, monthKey } from '../../../src/utils/billing.js';
+import { WORDS_PER_CHECK, monthKey, planMonth } from '../../../src/utils/billing.js';
 import { graceDays, planRuns } from './coverage.js';
 
 const monthRef = (db, collegeId, now) => db.collection('usage').doc(collegeId).collection('months').doc(monthKey(now));
+const periodRef = (db, collegeId, key) => db.collection('usage').doc(collegeId).collection('periods').doc(key);
 const subscriptionRef = (db, collegeId) => db.collection('subscriptions').doc(collegeId);
 const yearRef = (db, collegeId, now) => db.collection('usage').doc(collegeId).collection('years').doc(monthKey(now).slice(0, 4));
 
@@ -50,7 +52,8 @@ export async function studentPlaces(tx, db, { collegeId, uids, now }) {
 /**
  * Take the checks for one text, if the plan allows it.
  * @param {{ budget?: number }} input budget: how many this submission may still use
- * @returns {Promise<{ checks: number, reason?: string }>} checks 0: don't call the paid services
+ * @returns {Promise<{ checks: number, period?: string, reason?: string }>} checks 0: don't call the
+ *   paid services. period is the plan month they were taken from, for settleChecks.
  */
 export async function reserveChecks({ db, group, text, budget = Infinity, now }) {
   const no = (reason) => ({ checks: 0, reason });
@@ -62,8 +65,10 @@ export async function reserveChecks({ db, group, text, budget = Infinity, now })
     const grace = await graceDays(db);
     const month = monthRef(db, collegeId, now);
     return await db.runTransaction(async (tx) => {
-      const [sub, used] = await Promise.all([tx.get(subscriptionRef(db, collegeId)), tx.get(month)]);
+      const sub = await tx.get(subscriptionRef(db, collegeId));
       if (!planRuns(sub, grace, now)) return no('PLAN_ENDED');
+      const period = planMonth(sub.data(), now).key;
+      const used = await tx.get(periodRef(db, collegeId, period));
       const before = (used.exists && used.data().checks) || 0;
       if (before + checks > (Number(sub.data().aiPerMonth) || 0)) return no('AI_LIMIT');
       // An assignment's students were counted when they joined. In a workspace a lecturer made
@@ -74,8 +79,9 @@ export async function reserveChecks({ db, group, text, budget = Infinity, now })
         if (!take) return no('STUDENT_LIMIT');
         take();
       }
+      tx.set(used.ref, { checks: before + checks }, { merge: true });
       tx.set(month, change(group, checks), { merge: true });
-      return { checks };
+      return { checks, period };
     });
   } catch (err) {
     console.warn('[usage] no AI check, the plan could not be read:', err.message);
@@ -84,12 +90,16 @@ export async function reserveChecks({ db, group, text, budget = Infinity, now })
 }
 
 /** After the analysis: count the submission, and give the checks back if no service answered. */
-export async function settleChecks({ db, group, checks, aiUsed, now }) {
+export async function settleChecks({ db, group, checks, period, aiUsed, now }) {
   if (!group.collegeId) return;
-  const back = checks && !aiUsed ? change(group, -checks) : {};
-  await monthRef(db, group.collegeId, now)
-    .set({ ...back, [aiUsed ? 'checked' : 'unchecked']: FieldValue.increment(1) }, { merge: true })
-    .catch((err) => console.warn('[usage] could not count a submission:', err.message));
+  const back = checks && !aiUsed;
+  await Promise.all([
+    back && periodRef(db, group.collegeId, period).set({ checks: FieldValue.increment(-checks) }, { merge: true }),
+    monthRef(db, group.collegeId, now).set(
+      { ...(back ? change(group, -checks) : {}), [aiUsed ? 'checked' : 'unchecked']: FieldValue.increment(1) },
+      { merge: true }
+    ),
+  ]).catch((err) => console.warn('[usage] could not count a submission:', err.message));
 }
 
 function change(group, checks) {
