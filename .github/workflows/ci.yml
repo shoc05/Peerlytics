@@ -1,4 +1,3 @@
-# cd-staging.yml, deploy-pages.yml and cd-production.yml wait on this workflow by its name; keep "CI".
 name: CI
 
 on:

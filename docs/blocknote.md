@@ -40,7 +40,7 @@ If two students open a TipTap document for the first time in BlockNote at the sa
 ```bash
 VITE_FLAG_YJS_ENABLED=true
 VITE_FLAG_BLOCKNOTE_ENABLED=true
-VITE_COLLAB_URL=ws://localhost:1234   # and run the collab server: docker compose up -d collab
+VITE_COLLAB_URL=ws://localhost:1234   # and run the collab server: cd collab && npm run dev
 ```
 
 The defaults stay `false` in code (`src/flags/flags.js`, `backend/src/flags/index.js`, `remoteconfig.template.json`); `src/flags/flags.test.js` checks that.

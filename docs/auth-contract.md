@@ -1,14 +1,14 @@
 # Auth contract: roles, claims and tokens
 
-Step 1.2 · Owner: Kezang · Status: agreed contract, implementation in progress
+Status: in use. The code is in `backend/src/auth/`.
 
-This is the contract between the frontend, the backend, `collab/`, `notifier/` and `firestore.rules`. Build against it now; the implementation lands in `backend/src/auth/` in the next step 1.2 PR. If anything here has to change, change this file in its own PR first.
+This is the contract between the frontend, the backend, `collab/` and `firestore.rules`. If anything here has to change, change this file in the same PR.
 
 ## 1. Roles
 
 | Role | Who | How they get it |
 |---|---|---|
-| `student` | Writes in group workspaces | Chooses it once at sign-up |
+| `student` | Writes in group workspaces | Given to every new account without a lecturer invitation, once the email is verified |
 | `lecturer` | Runs courses, reads submitted workspaces, grades | Invited by a college admin, by exact email address |
 | `collegeAdmin` | Manages one college's courses and lecturers | Set by a superAdmin |
 | `superAdmin` | Runs the whole platform | Set by a superAdmin (the first one by script, section 6) |
@@ -69,7 +69,7 @@ Middleware in `backend/src/auth/`:
   3. Sets `req.user = { uid, email, role, collegeId }`, where `role` and `collegeId` come from the claims (`null` when absent).
 - `requireRole(...roles)`: runs after `requireAuth` and returns `403` unless `req.user.role` is one of `roles`.
 - Every route uses `requireAuth` except `GET /api/health`. Every route except the two `/api/auth/*` routes below also needs a role.
-- Other services (`collab/`, `notifier/`) verify tokens the same way. `collab/` receives the token in the Hocuspocus `token` field instead of a header.
+- `collab/` verifies tokens the same way. It receives the token in the Hocuspocus `token` field instead of a header.
 
 Errors are JSON with the HTTP status below. `error` is the human-readable message the existing frontend already shows; `code` is for programs to check.
 
@@ -138,8 +138,8 @@ Body: `{ "role": "superAdmin" | "collegeAdmin" | "lecturer" | "student", "colleg
 
 | Variable | Used by | Purpose |
 |---|---|---|
-| `FIREBASE_SERVICE_ACCOUNT` | backend, collab, notifier | Service-account JSON for the Admin SDK (already used by the reminder emails) |
-| `CORS_ORIGIN` | backend | The website origin. No longer defaults to "any origin". |
+| `FIREBASE_SERVICE_ACCOUNT` | backend, collab | Service-account JSON for the Admin SDK (already used by the reminder emails) |
+| `CORS_ORIGIN` | backend | The website origin. Always set it on a deployed backend: when it is empty, any origin is accepted. |
 | `FIREBASE_AUTH_EMULATOR_HOST` | tests only | Points the Admin SDK at the Auth emulator |
 
 ## 8. Out of scope here

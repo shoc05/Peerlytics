@@ -1,5 +1,5 @@
 // Grammar with LanguageTool (https://dev.languagetool.org/public-http-api), running on our own
-// server (the languagetool service in docker-compose.yml), so the text stays with us. Returns
+// server (LANGUAGETOOL_URL), so the text stays with us. Returns
 //   { available, grammarErrors, grammarScore (0-100), feedback[] }
 // or { available: false, reason }; it never throws.
 import axios from 'axios';

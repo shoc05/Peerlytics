@@ -1,4 +1,4 @@
-/* College admin and super admin screens (src/admin), after docs/design/peerlytics-prototype.html.
+/* College admin and super admin screens (src/admin).
  * Every rule is under .pl-admin, the admin layout's root, so nothing here can reach the student
  * or lecturer screens. Light and dark follow the app's dark mode toggle through data-theme.
  * Colour pairs are checked for WCAG AA contrast in src/admin/contrast.test.js. */

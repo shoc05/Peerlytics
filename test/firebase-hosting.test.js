@@ -1,4 +1,4 @@
-// The production website's security headers (docs/release-check.md check 14).
+// The website's security headers on Firebase Hosting.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';

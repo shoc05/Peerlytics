@@ -1,5 +1,5 @@
 // College admin: choose a plan, pay with mBoB, send the payment details, then wait for a super
-// admin to check them (docs/design/peerlytics-prototype.html, flowView).
+// admin to check them.
 import React, { useMemo, useState } from 'react';
 import { collegeApi } from '../../api';
 import { subscribePlans } from '../../firebase/firestoreService';

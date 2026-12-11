@@ -1,6 +1,6 @@
 // Billing rules shared by the website (admin screens) and the backend (billing routes), so the
 // period an approval preview shows is the period the server stores. No Firebase imports: the
-// backend image copies this file (backend/Dockerfile) and node --test runs it directly.
+// backend loads this file and node --test runs it directly.
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const ENDING_SOON_DAYS = 7;

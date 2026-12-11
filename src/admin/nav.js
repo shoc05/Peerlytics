@@ -1,4 +1,4 @@
-// Sidebar and home screen for each admin role (docs/design/peerlytics-prototype.html, NAV).
+// Sidebar and home screen for each admin role.
 // Pure data so it runs under node --test.
 
 export const ADMIN_NAV = {

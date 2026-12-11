@@ -1,8 +1,8 @@
-# Firebase setup
+# Firebase setup and deployment
 
-This page covers everything Peerlytics needs from Firebase: the web config, a service account key, where each value goes, how to deploy the rules, indexes, Storage rules and Remote Config by hand, and how to deploy or take down Hosting.
+How to set up Firebase for Peerlytics, and how to put the app online. Sections 1 to 6 are done once. Section 7 is the deployment.
 
-Nothing here runs in CI. No workflow deploys to Firebase or needs Firebase credentials. CI tests the rules in the local emulators with no secrets.
+Nothing is deployed by GitHub. CI only tests, without secrets.
 
 > **Never put real keys in any file in the repo.** Real values go only in your own `.env`, which git ignores, and in the hosts' environment settings. `.env.example` lists the names with empty values.
 
@@ -12,7 +12,7 @@ Nothing here runs in CI. No workflow deploys to Firebase or needs Firebase crede
 - The Firebase CLI: `npm install -g firebase-tools`, then `firebase login`.
 - **Authentication** with Email/Password turned on (console → Build → Authentication → Sign-in method).
 - **Cloud Firestore** in production mode (console → Build → Firestore Database).
-- **Storage** (console → Build → Storage) for payment screenshots and the payment QR image. New projects need the Blaze (pay-as-you-go) plan for Storage. Without Storage the admin screens still work, but nobody can attach a screenshot or upload a QR image.
+- **Storage** (console → Build → Storage) for payment screenshots and the payment QR image. Storage needs the Blaze (pay-as-you-go) plan. Without Storage the admin screens still work, but nobody can attach a screenshot or upload a QR image.
 - **Remote Config** (console → Run → Remote Config) for the feature flags.
 
 ## 2. The web config (website)
@@ -48,11 +48,11 @@ If a key gets out, delete it on the same Service accounts page (Manage service a
 
 | Value | Local development | Backend host | Collab host | Website build |
 |---|---|---|---|---|
-| `VITE_FIREBASE_*` (six) | `.env` | — | — | the build's environment (GitHub variables for the Pages and release workflows) |
-| `VITE_API_URL`, `VITE_COLLAB_URL` | `.env` (usually empty) | — | — | the build's environment |
-| `FIREBASE_SERVICE_ACCOUNT` | `.env` | the server's env file (`/opt/peerlytics/.env.staging` or `.env.prod`, see [deploy.md](deploy.md)) | the same env file | never |
-| `CORS_ORIGIN`, `PORT`, `PANGRAM_API_KEY`, `OPENAI_API_KEY`, `HF_API_KEY`, `VWT_API_KEY`, `SMTP_*` | `.env` | the server's env file | — | never |
-| `COLLAB_PORT`, `COLLAB_DEBOUNCE_MS` | `.env` | — | the server's env file | never |
+| `VITE_FIREBASE_*` (six) | `.env` | — | — | `.env` on the computer that builds it |
+| `VITE_API_URL`, `VITE_COLLAB_URL` | `.env` (empty) | — | — | `.env` when building; see section 7 |
+| `FIREBASE_SERVICE_ACCOUNT` | `.env` | the host's environment settings, as the JSON itself | the same | never |
+| `CORS_ORIGIN`, `PORT`, `PANGRAM_API_KEY`, `OPENAI_API_KEY`, `HF_API_KEY`, `VWT_API_KEY`, `SMTP_*` | `.env` | the host's environment settings | — | never |
+| `COLLAB_PORT`, `COLLAB_DEBOUNCE_MS` | `.env` | — | the host's environment settings | never |
 
 `.env.example` lists every name with a one-line comment.
 
@@ -60,7 +60,7 @@ If a key gets out, delete it on the same Service accounts page (Manage service a
 
 "Forgot password?" on the sign-in page (`/forgot-password`) sends Firebase's reset email. Two settings in console → Authentication → **Templates** → **Password reset**:
 
-- **Action URL** (pencil icon → *Customize action URL*): set it to `https://<your-site>/reset-password` (on GitHub Pages, include the repo path). The link then opens the app's own page, styled like sign-in. If you leave the default, Firebase's own page resets the password and then returns to `/login`; both work.
+- **Action URL** (pencil icon → *Customize action URL*): set it to `https://<your-site>/reset-password`. The link then opens the app's own page, styled like sign-in. If you leave the default, Firebase's own page resets the password and then returns to `/login`; both work.
 - **Sender name and reply-to**: optional; set them so the email looks like it comes from Peerlytics.
 
 The site's domain must be in Authentication → Settings → **Authorized domains** (`localhost` is there by default). The page never says whether an email address has an account.
@@ -101,19 +101,88 @@ Roles are Firebase custom claims (`superAdmin`, `collegeAdmin`, `lecturer`, `stu
   node backend/src/auth/migrate-roles.js
   ```
 
-## 7. Deploy rules, indexes, Storage rules and Remote Config by hand
+## 7. Deploy
 
-From the repo root, signed in with `firebase login`:
+Four things make up the app, and only the first two are on Firebase Hosting and Firestore:
+
+| Part | Where it runs |
+|---|---|
+| Website (`dist/`) | Firebase Hosting |
+| Rules and indexes | Firestore and Storage |
+| API (`backend/`) | **Not on Firebase Hosting.** It needs a Node 22 host |
+| Live editing (`collab/`) | Optional. Leave `yjs_enabled` off and nothing needs it |
+
+Without the API people can open the website, but they can't finish signing up, make a workspace, join a class, hand in work or pay. So the website, the rules and the API go live together.
+
+### Before you start
+
+1. Merge the version you want into `develop`, with CI green.
+2. Run `npm run test:rules`. It tests `firestore.rules` and `storage.rules` on your computer.
+3. `firebase login:list` shows the account that owns the project, and `firebase use` shows the right project.
+
+### Step 1: the API
+
+Any host that runs Node 22 works. It needs the **whole repo**, not only `backend/`, because the backend also loads a few files from `src/utils`.
+
+| Setting | Value |
+|---|---|
+| Build command | `npm ci --prefix backend` |
+| Start command | `node backend/server.js` |
+| Health check | `/api/health` |
+
+Environment settings on the host:
+
+| Name | Value |
+|---|---|
+| `FIREBASE_SERVICE_ACCOUNT` | the key's JSON on one line |
+| `CORS_ORIGIN` | `https://<project-id>.web.app,https://<project-id>.firebaseapp.com` |
+| `NODE_ENV` | `production` |
+| `DEADLINE_TIMEZONE` | `Asia/Thimphu` |
+| `HF_API_KEY`, `PANGRAM_API_KEY`, `OPENAI_API_KEY`, `SMTP_*` | only the ones you have. A missing one is shown as unavailable |
+
+The host sets `PORT` itself. Open `https://<api-address>/api/health`; it should say `"ok": true`.
+
+**If the host sleeps when nobody uses it** (most free ones do): the first visit after a quiet time is slow, and reminder emails are only sent while it is awake. Deadlines still hold, because `firestore.rules` stops writing at the deadline. Work that was due is handed in when the API wakes up. Some free hosts also block the email ports, so invitations are recorded but not emailed.
+
+### Step 2: rules and indexes
+
+From the repo root:
 
 ```bash
-firebase deploy --only firestore:rules,firestore:indexes   # firestore.rules and firestore.indexes.json
-firebase deploy --only storage                             # storage.rules (needs Storage turned on)
-firebase deploy --only remoteconfig                        # remoteconfig.template.json
+firebase deploy --only firestore:rules,firestore:indexes
+firebase deploy --only storage          # only when Storage is turned on (Blaze plan)
 ```
 
-Before deploying, run `npm run test:rules`; it tests `firestore.rules` and `storage.rules` in the local emulators.
+Wait until Firestore → Indexes says every index is **Enabled**; it can take a few minutes.
 
-**Remote Config.** Deploying `remoteconfig.template.json` **replaces** the live template, so every flag goes back to its default (off). To change one flag, change it in the console instead (Run → Remote Config → edit the parameter → Publish changes). See [feature-flags.md](feature-flags.md) and, for the editor flag, [blocknote.md](blocknote.md).
+### Step 3: the website
+
+Put the API's address in `.env` as `VITE_API_URL`, without `/api`. Then:
+
+```bash
+npm run build
+firebase deploy --only hosting
+```
+
+Make `VITE_API_URL` empty again afterwards, or your local website will use the live API.
+
+### Step 4: check it
+
+1. Open the site, sign in as the super admin, and open Institutions and Plans.
+2. Sign up with a new address, verify it and make a workspace.
+3. Optional: `BASE_URL=https://<project-id>.web.app/ API_URL=https://<api-address> npm run test:e2e:staging`.
+
+### Going back
+
+- **Website:** console → Hosting → release history → **Rollback**.
+- **API:** deploy the earlier commit again on the host.
+- **Rules:** console → Firestore → Rules → history, or deploy the earlier commit's rules.
+
+`firebase hosting:disable` takes the website down. Accounts and data stay.
+
+## 8. Remote Config and Storage CORS
+
+**Remote Config.** Run `firebase deploy --only remoteconfig` once, for a new project. Deploying `remoteconfig.template.json` **replaces** the live template, so every flag goes back to its default (off). To change one flag, change it in the console instead (Run → Remote Config → edit the parameter → Publish changes). See [feature-flags.md](feature-flags.md) and, for the editor flag, [blocknote.md](blocknote.md).
 
 **Storage CORS.** The admin screens read images with `getBlob`, which needs the bucket to allow the website's origin. Once per bucket, with the Google Cloud CLI:
 
@@ -126,29 +195,10 @@ gcloud storage buckets update gs://<VITE_FIREBASE_STORAGE_BUCKET> --cors-file=co
 
 Use your own site address in `origin`, and delete `cors.json` afterwards; it is not part of the repo.
 
-## 8. Hosting (optional)
-
-`firebase.json` keeps a `hosting` block (it serves `dist/` as a single-page app), so you can deploy the website to Firebase Hosting by hand:
-
-```bash
-npm run build                        # with the VITE_* values in .env
-firebase deploy --only hosting
-```
-
-To roll back, use console → Hosting → release history → **Rollback**.
-
-### Take Hosting down
-
-```bash
-firebase hosting:disable
-```
-
-This stops serving the site at `<project-id>.web.app` and `<project-id>.firebaseapp.com`. Nothing else changes: Auth, Firestore, Storage and Remote Config keep working, and the website can be served from elsewhere (GitHub Pages, the deploy server). Deploy again with `firebase deploy --only hosting` to bring it back.
-
 ## 9. Cost
 
 - **Free Spark plan.** Firestore includes 50,000 reads, 20,000 writes and 20,000 deletes a day, and 1 GiB of storage. When a daily limit is reached, Firestore refuses requests until the next day. Check the current numbers on the Firebase pricing page.
-- **File storage needs Blaze.** Payment screenshots and the payment QR image use Cloud Storage, which new projects only get on the pay-as-you-go Blaze plan. Blaze keeps the free daily amounts and charges for what is above them.
+- **File storage needs Blaze.** Payment screenshots and the payment QR image use Cloud Storage, which Firebase only offers on the pay-as-you-go Blaze plan. Blaze keeps the free daily amounts and charges for what is above them.
 - **Move to Blaze before real colleges use it.** A daily limit reached on a deadline day would stop students from saving.
 - **Set a budget alert first:** Google Cloud console → Billing → Budgets & alerts. An alert only sends an email; it does not stop the spending.
 - **What uses the most reads:** open live screens, such as the files and activity of a workspace. The deadline job reads only the groups that are due, at least one read a minute (about 1,440 a day).

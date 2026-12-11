@@ -5,11 +5,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-npm install && (cd backend && npm install)   # two separate packages: root (frontend) and backend/
+npm install && (cd backend && npm install)   # separate packages: root (frontend), backend/ and collab/
 npm run dev            # Vite dev server on :3000, proxies /api to :5000
 npm run dev:server     # Express API on :5000 (or: cd backend && npm run dev for --watch)
 npm run lint           # ESLint checks for the frontend
-npm test               # node:test, runs src/**/*.test.js (no Jest/Vitest)
+npm test               # node:test: src/, test/firebase-hosting and the push guard (no Jest/Vitest)
 npm run test:rules     # Firestore rules tests in the local emulator
 npm run test:stores    # class, module and admin stores in the emulator (also test:auth, test:deadlines, test:billing)
 cd backend && npm test # backend node:test suite
@@ -17,18 +17,18 @@ cd backend && npm run lint
 node --test src/utils/scoring.test.js                                  # one file
 node --test --test-name-pattern="high AI alone" src/utils/scoring.test.js   # one test
 npm run build          # vite build -> dist/
-firebase deploy --only firestore:rules,firestore:indexes   # see DEPLOY-FIREBASE.md
+firebase deploy --only firestore:rules,firestore:indexes   # see docs/firebase-setup.md section 7
 ```
 
-CI (`.github/workflows/ci.yml`) runs frontend and backend lint/tests, builds the frontend, and tests Firestore rules in the emulator. Its job names are required status checks used by `scripts/setup-github.sh`, so renaming a job breaks branch protection. `.github/workflows/jira-check.yml` checks the required PEER key prefix without connecting to Jira or requiring Jira credentials.
+CI (`.github/workflows/ci.yml`) runs frontend, backend and collab lint/tests, builds the frontend, and runs the emulator tests. The repo is CI-only: nothing deploys from GitHub, and there are no Docker or server files (they are in the tag `v1.1.1`). Its job names are required status checks used by `scripts/setup-github.sh`, so renaming a job breaks branch protection. `.github/workflows/jira-check.yml` checks the required PEER key prefix without connecting to Jira or requiring Jira credentials.
 
-Config: a single `.env` at the repo root serves both packages. Vite reads `VITE_*` (Firebase web config, `VITE_API_URL`); `backend/server.js` explicitly loads `../.env` for `HF_API_KEY`, `VWT_API_KEY`, `PORT`, `CORS_ORIGIN`, `FIREBASE_SERVICE_ACCOUNT`, `SMTP_*`. There is no `.env.example` yet.
+Config: a single `.env` at the repo root serves both packages. Vite reads `VITE_*` (Firebase web config, `VITE_API_URL`); `backend/server.js` explicitly loads `../.env` for `HF_API_KEY`, `VWT_API_KEY`, `PORT`, `CORS_ORIGIN`, `FIREBASE_SERVICE_ACCOUNT`, `SMTP_*`. `.env.example` lists every name.
 
 ## Architecture (current code)
 
-**Frontend shell.** `src/App.jsx` has only three routes: `/login`, `/signup`, `/dashboard`. Everything after login lives in one large component, `src/components/peerlytics-app.jsx`, which switches between tabs and lazy-loads the heavy panels (`WorkspacePanel`, `WorkspaceDrive`, `AnalyticsPanel`, `ReportsPanel`, `AdminPanel`, ...). `FirebaseGate` shows a setup screen when the `VITE_FIREBASE_*` vars are missing; `AuthContext` loads the user's Firestore profile and exposes `isLecturer` / `isStudent` / `isAdmin` from `users/{uid}.role`.
+**Frontend shell.** `src/App.jsx` has the public pages (`/login`, `/signup`, `/forgot-password`, `/reset-password`, `/join/:code`, `/register-institution`, `/privacy`) and `/dashboard`. Everything after login lives in one large component, `src/components/peerlytics-app.jsx`, which switches between tabs and lazy-loads the heavy panels (`WorkspacePanel`, `WorkspaceDrive`, `AnalyticsPanel`, `ReportsPanel`, `AdminPanel`, ...). `FirebaseGate` shows a setup screen when the `VITE_FIREBASE_*` vars are missing; `AuthContext` loads the user's Firestore profile and exposes `isLecturer` / `isStudent` / `isAdmin` from `users/{uid}.role`.
 
-**Data access.** All Firestore reads and writes go through `src/firebase/firestoreService.js` (initialised lazily in `src/firebase/config.js`). Components should call its functions rather than the Firestore SDK directly. The workspace/group collection is `groups/{groupId}` (README still says `projects`), with subcollections `folders`, `files`, `versions`, `activity`, `pasteEvents`, `grades`, `notifications`, `presence`. Top-level: `users`, `documents` (bodies), `reports`, `submissions`, `analytics/{groupId}/members`. Access control, including "lecturers see a workspace only after a submission" (`submittedToLecturers`), is enforced in `firestore.rules`, so data-model changes usually need a rules change too.
+**Data access.** All Firestore reads and writes go through `src/firebase/firestoreService.js` (initialised lazily in `src/firebase/config.js`). Components should call its functions rather than the Firestore SDK directly. The workspace/group collection is `groups/{groupId}`, with subcollections `folders`, `files`, `versions`, `activity`, `pasteEvents`, `grades`, `notifications`, `presence`. Top-level: `users`, `documents` (bodies), `reports`, `submissions`, `analytics/{groupId}/members`. Access control, including "lecturers see a workspace only after a submission" (`submittedToLecturers`), is enforced in `firestore.rules`, so data-model changes usually need a rules change too.
 
 **Submission flow.** `WorkspacePanel.jsx` owns the editor session: TipTap editing, paste classification (`utils/pasteDetection.js`) and reminders before the deadline. Submitting saves the text and calls `POST /api/groups/{id}/submission` with only the file or folder id. `backend/src/submissions/store.js` decides (a member, before the deadline, once per group, only in a workspace with a `collegeId`), and `write.js` reads the saved work, analyses it (`analyze.js`, `docs/analysis.md`) and writes the report, the submissions and the lecturers' unlock. The deadline job uses the same `write.js`. Clients can't write any of these (`firestore.rules`). Without a running plan, or when its monthly AI checks or yearly student places are used up (`backend/src/billing/usage.js` takes them in a transaction before any paid call), the work still goes through with no paid call. The suggested grade is worked out in the browser with `utils/behaviorGrade.js`.
 
@@ -42,7 +42,7 @@ Config: a single `.env` at the repo root serves both packages. Vite reads `VITE_
 
 **Accounts.** Nobody chooses a role. `AccountSetup.jsx` calls `POST /api/auth/setup` once the email is verified, and `backend/src/auth/accountSetup.js` decides: lecturer if a college admin invited that exact address (`lecturerInvites/{email}`), otherwise student. An institution registers through `/register-institution` (`backend/src/billing/registrations.js`): a super admin's approval makes it and turns the asker into its college admin. Workspaces are created only by the backend (`backend/src/workspaces/`), which keeps the free limit (`FREE_WORKSPACES`, `FREE_PEOPLE` in `src/utils/billing.js`); rules refuse a client create.
 
-**Admin screens.** College admins and super admins never mount the student/lecturer dashboard: the default export of `peerlytics-app.jsx` sends them to `src/admin/AdminApp.jsx` → `AdminShell.jsx` (own sidebar and home per role, styles scoped under `.pl-admin` in `src/admin/admin.css`). Billing, plans, colleges, seats and the audit log are Firestore collections that clients only read; every change goes through `backend/src/billing/routes.js` (`requireRole`), which writes an `auditLog` entry in the same batch. Payment screenshots and the QR image live in Firebase Storage (`storage.rules`). `AdminArea.jsx` is no longer routed.
+**Admin screens.** College admins and super admins never mount the student/lecturer dashboard: the default export of `peerlytics-app.jsx` sends them to `src/admin/AdminApp.jsx` → `AdminShell.jsx` (own sidebar and home per role, styles scoped under `.pl-admin` in `src/admin/admin.css`). Billing, plans, colleges, seats and the audit log are Firestore collections that clients only read; every change goes through `backend/src/billing/routes.js` (`requireRole`), which writes an `auditLog` entry in the same batch. Payment screenshots and the QR image live in Firebase Storage (`storage.rules`).
 
 **Classes and modules.** Classes (1IT, 4EE) and modules (`courses`) are Firestore collections no client can read: `backend/src/courses/store.js` does the queries, transactions and access checks, `routes.js` the HTTP, `workspaces.js` the live workspace. A student is in one class (`studentClasses/{uid}`), a lecturer in many; students and lecturers join with different codes. An assignment is made with its empty groups (`groups/{id}` workspaces with its deadline) and one student code; students take a place in a group in a transaction, and only the lecturer moves them. Making one needs a running plan and a seat (`backend/src/billing/coverage.js`). The UI is `src/courses/` (the Modules tab); a `/join/<code>` link or the sign-up form stores a pending code for it.
 
@@ -50,13 +50,13 @@ Config: a single `.env` at the repo root serves both packages. Vite reads `VITE_
 
 **BlockNote.** With the `blocknote_enabled` and `yjs_enabled` flags on, editable live documents use `BlockNoteWorkspaceEditor.jsx` on its own Yjs fragments (`bn:*`, `src/collab/blocknote.js`); everything else stays on `WorkspaceEditor`. See `docs/blocknote.md`; Firebase setup is in `docs/firebase-setup.md`.
 
-**Not part of the app.** `scripts/` holds only `setup-github.sh` and `github-setup.md`. The old prototype in `archive/` and the one-off codemods in `scripts/` were deleted; git history has them.
+**Deployment.** The website goes to Firebase Hosting and the API needs its own Node 22 host, started from the repo root because the backend imports `src/utils`. Steps are in `docs/firebase-setup.md` section 7.
 
-See `docs/audit.md` for what is done, partly done and missing against the rules below.
+**Not part of the app.** `scripts/` holds only `setup-github.sh` and `github-setup.md`. `docs/report-evidence.md` is a record for the course report; don't update it.
 
 ## Peerlytics rules
 
-The rules below describe the target system for the team project. Parts of it (for example `notifier/` and the task share of the grade) do not exist in the code yet.
+The rules below describe the target system for the team project. Parts of it (for example push notifications and the task share of the grade) do not exist in the code yet.
 
 Peerlytics is a working prototype: students co-write in a TipTap editor,
 the app tracks each student's typing, edits and pastes, and on submission
@@ -69,8 +69,7 @@ Structure
 - Repo root: frontend (React + Vite + Tailwind, TipTap, Recharts)
 - backend/: Node + Express API (courses, analysis, grading, reports)
 - collab/: Hocuspocus + Yjs server for real-time co-editing
-- notifier/: deadline emails, in-app and push notifications
-- infra/: ansible/, k8s/, scripts/   - docs/: audit, diagrams
+- docs/: how things work, setup and deployment
 - Firebase: Auth, Firestore (documents, presence, notifications),
   firestore.rules, Hosting, Remote Config (feature flags)
 - Firestore is the only database: colleges, courses, assignments, groups,

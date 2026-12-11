@@ -1,25 +1,22 @@
-// Staging smoke tests (step 5.8). Read-only and safe after every deploy: they open pages, call
+// Smoke tests for a deployed site. Read-only and safe after every deploy: they open pages, call
 // GET /api/health and open (then close) one WebSocket. They never sign up, sign in or write data.
 import { test, expect } from '@playwright/test';
 import { API_URL, BASE_PATH, BASE_URL, COLLAB_URL, E2E_TOKEN, HEALTH_URL } from './env.js';
 
 /**
- * Collects console errors and uncaught page errors while a test runs. A direct visit to an app route
- * gets 404.html with status 404 from GitHub Pages, and the browser logs that; pass the route as
- * `documentUrl` to ignore that one line. A 404 for any other file is still an error.
+ * Collects console errors and uncaught page errors while a test runs.
  */
-function watchErrors(page, documentUrl) {
+function watchErrors(page) {
   const errors = [];
   page.on('console', (msg) => {
     if (msg.type() !== 'error') return;
-    if (msg.location().url === documentUrl && msg.text().includes('status of 404')) return;
     errors.push(`console: ${msg.text()}`);
   });
   page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
   return errors;
 }
 
-test.describe('website under its sub-path', () => {
+test.describe('website', () => {
   test('home page loads and shows the version line, with no console errors', async ({ page }) => {
     const errors = watchErrors(page);
     const response = await page.goto(BASE_URL);
@@ -32,7 +29,7 @@ test.describe('website under its sub-path', () => {
   });
 
   test('sign-in page loads, with no console errors', async ({ page }) => {
-    const errors = watchErrors(page, `${BASE_URL}login`);
+    const errors = watchErrors(page);
     await page.goto(`${BASE_URL}login`);
     await expect(page.locator('input[type="password"]')).toBeVisible();
     await expect(page).toHaveURL(`${BASE_URL}login`);
@@ -40,8 +37,7 @@ test.describe('website under its sub-path', () => {
     expect(errors).toEqual([]);
   });
 
-  test('a deep link opens the app through 404.html', async ({ page }) => {
-    // GitHub Pages answers /<repo>/courses with 404.html and status 404; the app must still boot.
+  test('a deep link opens the app', async ({ page }) => {
     await page.goto(`${BASE_URL}courses`);
     await expect(page.getByTestId('app-version')).toBeVisible();
     await expect(page).toHaveTitle(/Peerlytics/);

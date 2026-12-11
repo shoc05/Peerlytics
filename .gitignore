@@ -35,5 +35,5 @@ Thumbs.db
 .secrets.env
 secrets/
 
-# Local Alertmanager e-mail settings for infra/k8s/monitoring (see its README)
-infra/k8s/monitoring/values-local.yaml
+# Claude Code settings of one person
+.claude/settings.local.json

@@ -77,7 +77,7 @@ paths:
     get:
       tags: [Health]
       operationId: getHealth
-      summary: Liveness and readiness for Docker and Kubernetes probes
+      summary: Whether the API is up, for the host's health check
       security: []
       x-roles: [public]
       x-owner: Sonam

@@ -53,7 +53,7 @@ server.on('error', (err) => {
   throw err;
 });
 
-// docker stop / Kubernetes send SIGTERM: finish open requests, then exit.
+// Hosts send SIGTERM before stopping the process: finish open requests, then exit.
 for (const signal of ['SIGTERM', 'SIGINT']) {
   process.once(signal, () => {
     server.close(() => process.exit(0));

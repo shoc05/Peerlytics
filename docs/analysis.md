@@ -31,7 +31,7 @@ A plan has a number of **AI checks a month**, counted from the day the plan star
 
 ## Turn it on
 
-Set `PANGRAM_API_KEY` and `OPENAI_API_KEY` in the server's environment (never with a `VITE_` prefix) and run LanguageTool (`docker compose up -d languagetool`, or `LANGUAGETOOL_URL` elsewhere). Then set `FLAG_AI_PROVIDER=openai` on that server, or `ai_provider` to `openai` in Remote Config. Restart the backend after changing `.env`: `docker compose up -d backend`.
+Set `PANGRAM_API_KEY` and `OPENAI_API_KEY` in the server's environment (never with a `VITE_` prefix) and point `LANGUAGETOOL_URL` at a LanguageTool server. Then set `FLAG_AI_PROVIDER=openai` on that server, or `ai_provider` to `openai` in Remote Config. Restart the backend after changing its environment.
 
 To go back, set it to `legacy`. Reports that already exist don't change.
 

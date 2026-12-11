@@ -1,7 +1,7 @@
-// Playwright (step 5.8). `npm run test:e2e:staging` runs the read-only smoke tests in
-// e2e/staging/ against a deployed site; cd-staging.yml runs it after every staging deploy.
-//   BASE_URL  the website, e.g. https://<owner>.github.io/<repo>/ (required)
-//   API_URL   the backend server without /api, e.g. https://<STAGING_DOMAIN> (required)
+// Playwright. `npm run test:e2e:staging` runs the read-only smoke tests in e2e/staging/ against a
+// deployed site. Run it by hand after a deploy (docs/firebase-setup.md).
+//   BASE_URL  the website, e.g. https://<project-id>.web.app/ (required)
+//   API_URL   the backend server without /api (required)
 //   COLLAB_URL optional; default wss://<API_URL host>/collab
 //   E2E_TOKEN  optional Firebase ID token; without it the signed-in tests are skipped
 // There is no local web server: to try it locally, run `npx vite preview` and point BASE_URL at it.

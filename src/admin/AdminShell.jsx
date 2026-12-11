@@ -1,4 +1,4 @@
-// The layout for college admins and super admins (docs/design/peerlytics-prototype.html):
+// The layout for college admins and super admins:
 // white header with the app logo, a 300px sidebar and the mint canvas. Each role has its own
 // sidebar and home screen; access is enforced by firestore.rules and the backend, the sidebar
 // only shows what the role can use.
