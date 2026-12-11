@@ -1,14 +1,12 @@
 // Handing work in, decided here and not in the browser:
 //   - only a student member, before the deadline, in a workspace made under a plan (`collegeId`);
 //   - a workspace hands in once: one file, or one folder with several;
-//   - the paid analysis runs only while the college's plan does. Without it the work still goes
-//     through and the lecturer grades by hand.
+//   - the paid analysis runs only while the college's plan does, and only as often as it allows.
+//     Without it the work still goes through and the lecturer grades by hand.
 // A lecturer can have a submission checked again once, for example after the AI was unavailable.
 import { toMillis } from '../../../src/utils/billing.js';
-import { collegeCovered } from '../billing/coverage.js';
-import { recordAnalysis } from '../billing/usage.js';
 import { analyzeSubmission } from './analyze.js';
-import { aiReportOf, storedReport, submitItem } from './write.js';
+import { aiReportOf, aiUsed, analyseCounted, storedReport, submitItem } from './write.js';
 
 // Longer than any analysis takes: after this a run is treated as crashed and can start again.
 export const LEASE_MS = 5 * 60_000;
@@ -26,18 +24,9 @@ const fail = (status, code) => {
 
 export const isRunning = (job, nowMs) => job?.status === 'running' && nowMs - job.startedAtMs < LEASE_MS;
 export const isDone = (job) => job?.status === 'done';
-export const aiUsed = (report) => Boolean(report?.aiDetectionAvailable || report?.writingAnalysisAvailable);
 
-/** May this workspace use the paid services now? If that can't be found out, no. */
-export async function mayUseAi(db, group, nowMs) {
-  if (!group.collegeId) return false;
-  try {
-    return await collegeCovered(db, group.collegeId, nowMs);
-  } catch (err) {
-    console.warn('[submissions] plan not checked:', err.message);
-    return false;
-  }
-}
+// Why a lecturer's re-check can't run (billing/usage.js) -> the answer they get.
+const NO_CHECKS = { PLAN_ENDED: 403, AI_LIMIT: 409, STUDENT_LIMIT: 409 };
 
 /** The stored file, or the folder with its files. */
 async function findItem(groupRef, { type, id }) {
@@ -80,10 +69,7 @@ export function createSubmissionStore(db, { now = Date.now, analyze = analyzeSub
 
       try {
         const item = await findItem(groupRef, { type, id });
-        const result = await submitItem({
-          db, groupId, group, item, by: user, tabs, analyze, log, nowMs: startedAtMs,
-          useAi: await mayUseAi(db, group, startedAtMs),
-        });
+        const result = await submitItem({ db, groupId, group, item, by: user, tabs, analyze, log, nowMs: startedAtMs });
         if (result.skipped) fail(400, 'NOTHING_TO_SUBMIT');
         await db.runTransaction(async (tx) => {
           const g = (await tx.get(groupRef)).data();
@@ -96,7 +82,6 @@ export function createSubmissionStore(db, { now = Date.now, analyze = analyzeSub
             submittedToLecturers: [...new Set([...(g.submittedToLecturers || []), ...(g.lecturerIds || [])])],
           });
         });
-        await recordAnalysis({ db, group, aiUsed: aiUsed(result.report), now: startedAtMs });
         return { report: result.report };
       } catch (err) {
         await groupRef.update({ submission: null }).catch(() => {});
@@ -120,25 +105,23 @@ export function createSubmissionStore(db, { now = Date.now, analyze = analyzeSub
       });
 
       try {
-        if (!(await mayUseAi(db, group, startedAtMs))) fail(403, 'PLAN_ENDED');
         const snap = await db.collection('reports').doc(reportId).get();
         if (!snap.exists || snap.get('groupId') !== groupId) fail(404, 'REPORT_NOT_FOUND');
         const old = snap.data();
-        const { report } = await analyze(
-          {
-            ...old.documentContent,
-            userId: old.userId,
-            studentName: old.studentName,
-            fileId: old.fileId,
-            fileName: old.meta?.fileName,
-            groupId,
-            difficulty: old.meta?.difficulty,
-            versions: old.versionHistory || [],
-            pasteEvents: old.pasteEvents || [],
-            tabs: old.tabs,
-          },
-          { useAi: true }
-        );
+        const input = {
+          ...old.documentContent,
+          userId: old.userId,
+          studentName: old.studentName,
+          fileId: old.fileId,
+          fileName: old.meta?.fileName,
+          groupId,
+          difficulty: old.meta?.difficulty,
+          versions: old.versionHistory || [],
+          pasteEvents: old.pasteEvents || [],
+          tabs: old.tabs,
+        };
+        const { report, reason } = await analyseCounted({ db, group, input, analyze, nowMs: startedAtMs, log });
+        if (NO_CHECKS[reason]) fail(NO_CHECKS[reason], reason);
         // Nothing came back, so the one re-check isn't used up.
         if (!aiUsed(report)) fail(503, 'ANALYSIS_UNAVAILABLE');
 
@@ -163,7 +146,6 @@ export function createSubmissionStore(db, { now = Date.now, analyze = analyzeSub
         const subs = await db.collection('submissions').where('reportId', '==', reportId).get();
         await Promise.all(subs.docs.map((d) => db.collection('submissions').doc(d.id).update({ reportId: newId, aiReport })));
         await groupRef.update({ recheck: { status: 'done', at, by: user.uid, reportId: newId } });
-        await recordAnalysis({ db, group, aiUsed: true, now: startedAtMs });
         return { report: fresh };
       } catch (err) {
         await groupRef.update({ recheck: null }).catch(() => {});

@@ -6,9 +6,9 @@
 // in the same transaction, so two requests can't both get it.
 import { randomUUID } from 'node:crypto';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
-import { toMillis } from '../../../src/utils/billing.js';
-import { MAX_GROUPS } from '../../../src/utils/billing.js';
+import { MAX_GROUPS, toMillis } from '../../../src/utils/billing.js';
 import { lecturerCovered } from '../billing/coverage.js';
+import { studentPlaces } from '../billing/usage.js';
 import { newCode } from './schemas.js';
 import { createGroupWorkspace, moveMember } from './workspaces.js';
 
@@ -445,8 +445,12 @@ export function createCourseStore(db, { now = Date.now, covered = (user) => lect
         if (!a.joinOpen) fail(409, 'GROUPS_CLOSED');
         if (isLocked(to.data)) fail(409, 'DEADLINE_PASSED');
         if (to.data.memberIds.length >= a.groupSize) fail(409, 'GROUP_FULL');
+        // The plan covers so many students; one who is in another assignment already counts.
+        const takePlace = a.collegeId ? await studentPlaces(tx, db, { collegeId: a.collegeId, uids: [user.uid], now: now() }) : () => {};
+        if (!takePlace) fail(409, 'STUDENT_LIMIT');
         const student = { uid: user.uid, name: displayName(user) };
         await moveMember(tx, db, { student, from: null, to });
+        takePlace();
         tx.create(placeRef, { groupId });
         return groupView(groupId, {
           ...to.data,

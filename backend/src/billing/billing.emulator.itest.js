@@ -5,7 +5,7 @@ import { before, beforeEach, describe, test } from 'node:test';
 import { DAY_MS, toMillis } from '../../../src/utils/billing.js';
 import { getAdmin } from '../auth/firebaseAdmin.js';
 import { createBillingStore } from './store.js';
-import { recordAnalysis } from './usage.js';
+import { reserveChecks, settleChecks } from './usage.js';
 
 if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_HOST) {
   throw new Error('Run this through `npm run test:billing` so the emulators are up.');
@@ -39,7 +39,7 @@ async function setUp() {
   mails = [];
   store = createBillingStore({ db, auth, now: () => NOW, mailer: { send: async (to, subject) => mails.push({ to, subject }) } });
   await db.doc('colleges/cst').set({ name: 'College of Science and Technology', emailDomain: 'cst.edu.bt', adminUids: ['ca-1'] });
-  await db.doc('plans/college20').set({ name: 'College · 20 seats', price: 25000, days: 365, seats: 2, aiPerMonth: 4000, hidden: false });
+  await db.doc('plans/college20').set({ name: 'College · 20 seats', price: 25000, days: 365, seats: 2, students: 400, aiPerMonth: 4000, hidden: false });
   await db.doc('users/ca-1').set({ name: 'College Admin', email: 'ca@cst.edu.bt', role: 'collegeAdmin', collegeId: 'cst' });
 }
 
@@ -68,7 +68,7 @@ describe('payments', () => {
     assert.equal(out.endsAt, NOW + 365 * DAY_MS);
     const sub = (await db.doc('subscriptions/cst').get()).data();
     assert.equal(sub.status, 'active');
-    assert.equal(sub.seats, 2);
+    assert.deepEqual([sub.seats, sub.students, sub.aiPerMonth], [2, 400, 4000]);
     assert.equal(toMillis(sub.endsAt), NOW + 365 * DAY_MS);
     const pay = (await db.doc(`payments/${id}`).get()).data();
     assert.equal(pay.status, 'approved');
@@ -86,7 +86,7 @@ describe('payments', () => {
 
   test('the payment keeps the price it was sent with, even if the plan changes', async () => {
     const id = await pendingPayment();
-    await store.updatePlan('college20', { name: 'College · 20 seats', price: 30000, days: 365, seats: 2, aiPerMonth: 4000, hidden: false }, actor);
+    await store.updatePlan('college20', { name: 'College · 20 seats', price: 30000, days: 365, seats: 2, students: 400, aiPerMonth: 4000, hidden: false }, actor);
     assert.equal((await db.doc(`payments/${id}`).get()).get('plan').price, 25000);
     assert.equal(await store.approvePayment(id, actor).then((o) => o.endsAt), NOW + 365 * DAY_MS);
   });
@@ -227,17 +227,57 @@ describe('college admin', () => {
     assert.deepEqual(courses, [{ id: 'g1', name: 'CTE412 project', lecturers: ['le-1'], students: 2, deadline: '2027-01-01T10:00', covered: false }]);
   });
 
-  test('usage counts analyses by lecturer for the month', async () => {
-    await lecturer('le-1', 'one@cst.edu.bt', { collegeId: 'cst' });
-    const group = { collegeId: 'cst', lecturerIds: ['le-1'] };
-    assert.equal(await recordAnalysis({ db, group, aiUsed: true, now: NOW }), true);
-    assert.equal(await recordAnalysis({ db, group, aiUsed: false, now: NOW }), true);
-    assert.equal(await recordAnalysis({ db, group: { lecturerIds: ['le-1'] }, aiUsed: true, now: NOW }), false);
-    const use = await store.usage('cst', '2026-11');
-    assert.equal(use.total, 2);
-    assert.equal(use.aiAnalyses, 1);
-    assert.equal(use.backupAnalyses, 1);
-    assert.deepEqual(use.byLecturer, [{ uid: 'le-1', name: 'le-1', count: 2 }]);
+  describe('AI checks', () => {
+    const group = { collegeId: 'cst', lecturerIds: ['le-1'], assignmentId: 'as-1' };
+    const words = (n) => 'word '.repeat(n);
+    const reserve = (text, extra = {}) => reserveChecks({ db, group, text, now: NOW, ...extra });
+    const plan = (data) => db.doc('subscriptions/cst').set({ status: 'active', startsAt: new Date(NOW - DAY_MS), endsAt: new Date(NOW + DAY_MS), students: 2, aiPerMonth: 4, ...data });
+
+    test('longer work costs more, and the month stops exactly at the limit', async () => {
+      await lecturer('le-1', 'one@cst.edu.bt', { collegeId: 'cst' });
+      await plan();
+      assert.deepEqual(await reserve(words(2000)), { checks: 1 });
+      assert.deepEqual(await reserve(words(2001)), { checks: 2 });
+      assert.deepEqual(await reserve(words(2001)), { checks: 0, reason: 'AI_LIMIT' });
+      assert.deepEqual(await reserve(words(10)), { checks: 1 });
+      const use = await store.usage('cst', '2026-11');
+      assert.deepEqual([use.checks, use.limit], [4, 4]);
+      assert.deepEqual(use.byLecturer, [{ uid: 'le-1', name: 'le-1', count: 4 }]);
+      assert.deepEqual(await reserve(words(10), { now: NOW + 20 * DAY_MS }), { checks: 0, reason: 'PLAN_ENDED' });
+    });
+
+    test('requests at the same moment never go over the limit', async () => {
+      await plan();
+      const all = await Promise.all(Array.from({ length: 8 }, () => reserve('a short text')));
+      assert.equal(all.reduce((n, r) => n + r.checks, 0), 4);
+    });
+
+    test('checks come back when no service answered', async () => {
+      await plan();
+      await settleChecks({ db, group, ...(await reserve(words(3000))), aiUsed: false, now: NOW });
+      await settleChecks({ db, group, ...(await reserve('a short text')), aiUsed: true, now: NOW });
+      const use = await store.usage('cst', '2026-11');
+      assert.deepEqual([use.checks, use.checked, use.unchecked], [1, 1, 1]);
+    });
+
+    test('none without a plan, over the budget, or for a free workspace', async () => {
+      assert.equal((await reserve('a short text')).reason, 'PLAN_ENDED');
+      await plan({ status: 'revoked' });
+      assert.equal((await reserve('a short text')).reason, 'PLAN_ENDED');
+      await plan();
+      assert.equal((await reserve(words(4001), { budget: 2 })).reason, 'TOO_LONG');
+      assert.equal((await reserve('a short text', { group: { collegeId: null } })).checks, 0);
+    });
+
+    test('students in a workspace the lecturer filled by hand take places too', async () => {
+      await plan();
+      const own = { collegeId: 'cst', lecturerIds: ['le-1'], memberIds: ['s1', 's2', 'le-1'] };
+      assert.equal((await reserve('a short text', { group: own })).checks, 1);
+      assert.equal((await reserve('a short text', { group: { ...own, memberIds: ['s1', 's3'] } })).reason, 'STUDENT_LIMIT');
+      assert.equal((await reserve('a short text', { group: { ...own, memberIds: ['s2'] } })).checks, 1);
+      const use = await store.usage('cst', '2026-11');
+      assert.deepEqual([use.students, use.studentLimit, use.checks], [2, 2, 2]);
+    });
   });
 });
 

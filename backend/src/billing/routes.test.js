@@ -63,8 +63,8 @@ const SUPER_ROUTES = [
   ['POST', '/api/billing/subscriptions/grant', { collegeId: 'cst', planId: 'p', days: 14, reason: 'Pilot' }],
   ['POST', '/api/billing/subscriptions/cst/extend', {}],
   ['POST', '/api/billing/subscriptions/cst/revoke', { reason: 'Refunded' }],
-  ['POST', '/api/billing/plans', { name: 'College', price: 25000, days: 365, seats: 20, aiPerMonth: 4000 }],
-  ['PUT', '/api/billing/plans/p1', { name: 'College', price: 26000, days: 365, seats: 20, aiPerMonth: 4000, hidden: true }],
+  ['POST', '/api/billing/plans', { name: 'College', price: 25000, days: 365, seats: 20, students: 400, aiPerMonth: 4000 }],
+  ['PUT', '/api/billing/plans/p1', { name: 'College', price: 26000, days: 365, seats: 20, students: 400, aiPerMonth: 4000, hidden: true }],
   ['PUT', '/api/billing/settings', { accountName: 'Peerlytics', accountNumber: '200 123 456', bank: 'Bank of Bhutan', qrPath: null, verificationMessage: 'Within 1 working day', graceDays: 7, refundPolicy: 'Within 7 days.' }],
   ['POST', '/api/billing/colleges', { name: 'College of Science and Technology', emailDomain: 'cst.edu.bt' }],
   ['POST', '/api/billing/colleges/c1/admins', { email: 'head@cst.edu.bt', reason: 'Head of IT' }],
@@ -156,8 +156,8 @@ describe('validation', () => {
 
   test('bodies are strict and checked', async () => {
     const cases = [
-      ['POST', '/api/billing/plans', { name: 'X', price: -1, days: 1, seats: 1, aiPerMonth: 0 }],
-      ['POST', '/api/billing/plans', { name: 'College', price: 1, days: 1, seats: 1, aiPerMonth: 0, extra: 1 }],
+      ['POST', '/api/billing/plans', { name: 'X', price: -1, days: 1, seats: 1, students: 400, aiPerMonth: 0 }],
+      ['POST', '/api/billing/plans', { name: 'College', price: 1, days: 1, seats: 1, students: 400, aiPerMonth: 0, extra: 1 }],
       ['PUT', '/api/billing/settings', { accountName: 'A', graceDays: 99 }],
       ['POST', '/api/billing/colleges', { name: 'CST', emailDomain: 'not a domain' }],
     ];

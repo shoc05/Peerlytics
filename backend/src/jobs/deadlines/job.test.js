@@ -20,7 +20,7 @@ function seed(groupExtra = {}) {
       ...groupExtra,
     },
     'groups/g1/files/f1': { name: 'Report', type: 'document', submitted: false },
-    'subscriptions/cst': { status: 'active', startsAt: new Date(0), endsAt: new Date(DEADLINE + 30 * 86_400_000) },
+    'subscriptions/cst': { status: 'active', startsAt: new Date(0), endsAt: new Date(DEADLINE + 30 * 86_400_000), students: 10, aiPerMonth: 100 },
     'groups/g1/files/f2': { name: 'Already in', type: 'document', submitted: true },
     'groups/g1/files/f3': { name: 'Empty', type: 'document', submitted: false },
     'documents/f1': { fileId: 'f1', groupId: 'g1', html: `<p>${TEXT}</p>`, text: TEXT },
@@ -41,7 +41,7 @@ function fakeAnalyze() {
   const calls = [];
   const analyze = async (input) => {
     calls.push(input);
-    return { report: { id: 'report-123', scores: { aiUsageScore: 12, plagiarismScore: 30 }, feedback: { summary: 'ok' } } };
+    return { report: { id: 'report-123', scores: { aiUsageScore: 12, plagiarismScore: 30 }, aiDetectionAvailable: true, feedback: { summary: 'ok' } } };
   };
   return { analyze, calls };
 }
@@ -132,6 +132,17 @@ describe('runDeadlineSweep', () => {
     assert.equal(calls.length, 0);
     assert.equal(get(db, 'reports/auto_g1_f1').aiEvaluation, 'unavailable');
     assert.deepEqual(get(db, 'groups/g1').submittedToLecturers, ['lec1']);
+  });
+
+  test('many long files cost no more checks than one submission may use', async () => {
+    const db = seed();
+    const long = 'word '.repeat(7_000); // 4 checks each, of 5
+    for (const id of ['f1', 'f3']) db.store.set(`documents/${id}`, { fileId: id, groupId: 'g1', text: long });
+    const { analyze, calls } = fakeAnalyze();
+    const [result] = await runDeadlineSweep({ db, analyze, nowMs: DEADLINE });
+    assert.deepEqual(result.submittedFileIds, ['f1', 'f3']);
+    assert.equal(calls.length, 1);
+    assert.match(get(db, 'reports/auto_g1_f3').aiUnavailableMessage, /longer than one AI check/);
   });
 
   test('a submission a student just started is left to finish; a crashed one is taken over', async () => {

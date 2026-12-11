@@ -231,5 +231,6 @@ describe('the report', () => {
     assert.equal(report.metrics.analysedWords, 60);
     assert.equal(JSON.parse(calls.find((c) => /openai/.test(c.url)).data).messages[1].content.split(/\s+/).length, 60);
     assert.deepEqual(limitWords('a b\nc d', 3), { text: 'a b\nc', truncated: true });
+    assert.equal(limitWords('x'.repeat(100), 3).text.length, 24); // writing without spaces is cut too
   });
 });

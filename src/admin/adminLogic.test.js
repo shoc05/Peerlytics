@@ -60,9 +60,9 @@ test('CSV rows carry the plan name and the review', () => {
 });
 
 test('plan, settings, college and reason forms', () => {
-  assert.deepEqual(planFormErrors({ name: 'College', price: '25000', days: '365', seats: '20', aiPerMonth: '4000' }), {});
-  assert.deepEqual(Object.keys(planFormErrors({ name: '', price: '-1', days: '0', seats: '1.5', aiPerMonth: '' })).sort(), ['aiPerMonth', 'days', 'name', 'price', 'seats']);
-  assert.deepEqual(planPayload({ name: ' X ', price: '1', days: '2', seats: '3', aiPerMonth: '4' }), { name: 'X', price: 1, days: 2, seats: 3, aiPerMonth: 4, hidden: false });
+  assert.deepEqual(planFormErrors({ name: 'College', price: '25000', days: '365', seats: '20', students: '400', aiPerMonth: '4000' }), {});
+  assert.deepEqual(Object.keys(planFormErrors({ name: '', price: '-1', days: '0', seats: '1.5', students: '0', aiPerMonth: '' })).sort(), ['aiPerMonth', 'days', 'name', 'price', 'seats', 'students']);
+  assert.deepEqual(planPayload({ name: ' X ', price: '1', days: '2', seats: '3', students: '5', aiPerMonth: '4' }), { name: 'X', price: 1, days: 2, seats: 3, students: 5, aiPerMonth: 4, hidden: false });
   const settings = { accountName: 'Peerlytics', accountNumber: '200 123 456', bank: 'BoB', verificationMessage: 'Within a day', graceDays: '7', refundPolicy: 'Seven days.' };
   assert.deepEqual(settingsFormErrors(settings), {});
   assert.ok(settingsFormErrors({ ...settings, graceDays: '31' }).graceDays);

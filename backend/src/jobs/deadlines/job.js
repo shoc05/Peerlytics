@@ -8,8 +8,8 @@
 // sleeping host wakes, the first run finds every deadline that was missed.
 import { DEFAULT_TIMEZONE, effectiveDeadlineMs, isDue } from './time.js';
 import { dueGroups } from './queries.js';
-import { recordAnalysis } from '../../billing/usage.js';
-import { aiUsed, isDone, isRunning, mayUseAi } from '../../submissions/store.js';
+import { checksPerSubmission } from '../../billing/usage.js';
+import { isDone, isRunning } from '../../submissions/store.js';
 import { AUTO_SUBMITTER, reportIdOf, submitItem } from '../../submissions/write.js';
 
 export const INTERVAL_MS = 60_000;
@@ -82,7 +82,7 @@ export async function processGroup({ db, groupId, group, analyze, nowMs, timeZon
   try {
     const handsIn = group.collegeId && !isDone(group.submission);
     const files = handsIn ? (await groupRef.collection('files').get()).docs : [];
-    const useAi = files.length > 0 && (await mayUseAi(db, group, nowMs));
+    let budget = checksPerSubmission(); // many files can't cost more than one long submission
     let reportId = null;
     const submittedFileIds = [];
     const skippedFileIds = [];
@@ -93,11 +93,11 @@ export async function processGroup({ db, groupId, group, analyze, nowMs, timeZon
         continue;
       }
       const item = { id: file.id, type: 'file', name: file.name || 'Document', files: [file] };
-      const result = await submitItem({ db, groupId, group, item, by: AUTO_SUBMITTER, useAi, analyze, nowMs, log });
+      const result = await submitItem({ db, groupId, group, item, by: AUTO_SUBMITTER, budget, analyze, nowMs, log });
       (result.submitted ? submittedFileIds : skippedFileIds).push(file.id);
       if (!result.submitted) continue;
       reportId ??= result.reportId;
-      await recordAnalysis({ db, group, aiUsed: aiUsed(result.report), now: nowMs });
+      budget -= result.checks;
     }
     await lockGroup({ db, groupId, nowMs, timeZone, submittedFileIds, skippedFileIds, reportId });
     log(`[deadlines] locked ${groupId}: submitted ${submittedFileIds.length}, skipped ${skippedFileIds.length}`);

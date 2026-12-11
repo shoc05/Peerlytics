@@ -12,6 +12,7 @@ import { checkGrammarWithLanguageTool } from './languageToolService.js';
 import { limitWords } from './providerSupport.js';
 
 const DEFAULT_MAX_WORDS = 10_000; // Pangram and OpenAI charge by length
+export const maxWords = () => Number(process.env.ANALYSIS_MAX_WORDS) || DEFAULT_MAX_WORDS;
 const DISABLED = { available: false, reason: 'disabled' };
 
 const status = (r) => (r.available ? 'ok' : r.reason || 'unavailable');
@@ -23,8 +24,8 @@ export async function runAnalysis(text) {
 }
 
 async function runNew(fullText, detectionOn) {
-  const maxWords = Number(process.env.ANALYSIS_MAX_WORDS) || DEFAULT_MAX_WORDS;
-  const { text, truncated } = limitWords(fullText, maxWords);
+  const limit = maxWords();
+  const { text, truncated } = limitWords(fullText, limit);
   const [detection, writing, grammar] = await Promise.all([
     detectionOn ? detectAIWithPangram(text) : DISABLED,
     reviewWritingWithOpenAI(text),
@@ -47,7 +48,7 @@ async function runNew(fullText, detectionOn) {
       ...(grammar.available && { grammar: grammar.grammarScore }),
       grammarErrors: grammar.available ? grammar.grammarErrors : null,
       feedbackSuggestions: grammar.available ? grammar.feedback : [],
-      ...(truncated && { analysedWords: maxWords }),
+      ...(truncated && { analysedWords: limit }),
       providers: { aiDetector: status(detection), writing: status(writing), grammar: status(grammar) },
     },
   };

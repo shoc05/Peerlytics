@@ -43,7 +43,8 @@ export default function CollegePlan({ go, user }) {
                 <dt>Plan</dt><dd>{sub.planName}</dd>
                 <dt>Period</dt><dd>{formatDate(toMillis(sub.startsAt))} – {formatDate(toMillis(sub.endsAt))}</dd>
                 <dt>Days left</dt><dd className="num">{plan.state.daysLeft ?? '—'}</dd>
-                <dt>AI analyses</dt><dd className="num">{Number(sub.aiPerMonth || 0).toLocaleString('en-IN')} a month</dd>
+                <dt>Students</dt><dd className="num">Up to {Number(sub.students || 0).toLocaleString('en-IN')} a year</dd>
+                <dt>AI checks</dt><dd className="num">{Number(sub.aiPerMonth || 0).toLocaleString('en-IN')} a month</dd>
                 {sub.status === 'revoked' && (<><dt>Revoked</dt><dd>{sub.revokedReason || '—'}</dd></>)}
               </dl>
               <div className="stack">

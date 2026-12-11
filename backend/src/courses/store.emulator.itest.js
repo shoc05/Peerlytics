@@ -7,7 +7,7 @@ import { createCourseStore } from './store.js';
 
 if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error('Run this through `npm run test:stores` so the emulator is up.');
 
-const person = (uid, role) => ({ uid, role, email: `${uid}@example.com`, name: uid.toUpperCase() });
+const person = (uid, role) => ({ uid, role, collegeId: 'cst', email: `${uid}@example.com`, name: uid.toUpperCase() });
 const [lec1, lec2] = ['lec1', 'lec2'].map((u) => person(u, 'lecturer'));
 const [stu1, stu2, stu3] = ['stu1', 'stu2', 'stu3'].map((u) => person(u, 'student'));
 const code = (c) => (err) => err.code === c;
@@ -22,6 +22,7 @@ before(async () => {
   ({ db } = getAdmin());
   const project = process.env.GCLOUD_PROJECT || 'demo-peerlytics';
   await fetch(`http://${process.env.FIRESTORE_EMULATOR_HOST}/emulator/v1/projects/${project}/databases/(default)/documents`, { method: 'DELETE' });
+  await db.doc('subscriptions/cst').set({ students: 4 });
   store = createCourseStore(db, { now: () => clock, covered: async (user) => user.uid !== 'lec-free' });
 });
 
@@ -192,6 +193,16 @@ describe('classes and modules on Firestore', () => {
     await store.moveStudent(lec1, assignment.id, 'out5', null);
     assert.equal((await people()).flat().includes('out5'), false);
     await store.joinGroup(outsider(5), assignment.id, { groupId: g1.id, code: assignment.joinCode }); // the place is free again
+  });
+
+  test('a plan has room for so many students, each counted once', async () => {
+    const used = async () => (await db.doc(`usage/cst/years/${new Date(clock).getUTCFullYear()}`).get()).get('students');
+    assert.equal(await used(), 3, 'stu1, out5 and out1 or out2, however often they moved');
+    const extra = await store.addGroup(lec1, assignment.id);
+    const join = (n) => store.joinGroup(outsider(n), assignment.id, { groupId: extra.id, code: assignment.joinCode });
+    oneOf(await Promise.allSettled([join(7), join(8)]), 'STUDENT_LIMIT');
+    assert.equal(await used(), 4);
+    await db.doc('subscriptions/cst').update({ students: 50 });
   });
 
   test('a student with work in a group leaves a record of it', async () => {

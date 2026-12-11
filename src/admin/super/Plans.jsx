@@ -3,12 +3,12 @@
 import React, { useState } from 'react';
 import { billingApi } from '../../api';
 import { subscribePlans } from '../../firebase/firestoreService';
-import { formatNu } from '../../utils/billing.js';
+import { WORDS_PER_CHECK, formatNu } from '../../utils/billing.js';
 import { planFormErrors, planPayload } from '../adminLogic';
 import Icon from '../icons';
 import { Banner, Button, Card, Empty, ErrorNote, Field, Loading, Modal, Page, Pill, useAction, useLive } from '../ui';
 
-const BLANK = { name: '', price: '', days: '365', seats: '', aiPerMonth: '', hidden: false };
+const BLANK = { name: '', price: '', days: '365', seats: '', students: '', aiPerMonth: '', hidden: false };
 
 export default function Plans() {
   const plans = useLive((cb) => subscribePlans(cb), []);
@@ -24,7 +24,7 @@ export default function Plans() {
     setEditing({
       id: plan?.id || null,
       original: plan,
-      form: plan ? { name: plan.name, price: String(plan.price), days: String(plan.days), seats: String(plan.seats), aiPerMonth: String(plan.aiPerMonth), hidden: Boolean(plan.hidden) } : BLANK,
+      form: plan ? { name: plan.name, price: String(plan.price), days: String(plan.days), seats: String(plan.seats), students: String(plan.students ?? ''), aiPerMonth: String(plan.aiPerMonth), hidden: Boolean(plan.hidden) } : BLANK,
     });
   };
   const set = (key) => (e) => {
@@ -47,7 +47,7 @@ export default function Plans() {
 
   const toggleHidden = (p) =>
     run(
-      () => billingApi.updatePlan(p.id, { name: p.name, price: p.price, days: p.days, seats: p.seats, aiPerMonth: p.aiPerMonth, hidden: !p.hidden }),
+      () => billingApi.updatePlan(p.id, { name: p.name, price: p.price, days: p.days, seats: p.seats, students: p.students, aiPerMonth: p.aiPerMonth, hidden: !p.hidden }),
       p.hidden ? `${p.name} is on sale again.` : `${p.name} is hidden from colleges.`
     );
 
@@ -75,7 +75,8 @@ export default function Plans() {
                   <div className="price num">{formatNu(p.price)} <small>/ {p.days} days</small></div>
                   <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--muted)', fontSize: 14 }}>
                     <li>{p.seats} lecturer seats</li>
-                    <li className="num">{Number(p.aiPerMonth).toLocaleString('en-IN')} AI analyses a month</li>
+                    <li className="num">{Number(p.students || 0).toLocaleString('en-IN')} students a year</li>
+                    <li className="num">{Number(p.aiPerMonth).toLocaleString('en-IN')} AI checks a month</li>
                   </ul>
                   <div className="row">
                     <Button size="sm" variant="secondary" onClick={() => open(p)}>Edit</Button>
@@ -104,8 +105,10 @@ export default function Plans() {
             <Field label="Price (Nu.)" error={errors.price}><input className="in num" inputMode="numeric" value={editing.form.price} onChange={set('price')} /></Field>
             <Field label="Length (days)" error={errors.days}><input className="in num" inputMode="numeric" value={editing.form.days} onChange={set('days')} /></Field>
             <Field label="Lecturer seats" error={errors.seats}><input className="in num" inputMode="numeric" value={editing.form.seats} onChange={set('seats')} /></Field>
-            <Field label="AI analyses a month" error={errors.aiPerMonth}><input className="in num" inputMode="numeric" value={editing.form.aiPerMonth} onChange={set('aiPerMonth')} /></Field>
+            <Field label="Students a year" error={errors.students}><input className="in num" inputMode="numeric" value={editing.form.students} onChange={set('students')} /></Field>
+            <Field label="AI checks a month" error={errors.aiPerMonth}><input className="in num" inputMode="numeric" value={editing.form.aiPerMonth} onChange={set('aiPerMonth')} /></Field>
           </div>
+          <p className="hint">One AI check covers up to {WORDS_PER_CHECK.toLocaleString('en-IN')} words; longer work uses more. When the checks or places run out, the limit really stops.</p>
           <label className="check">
             <input type="checkbox" checked={editing.form.hidden} onChange={set('hidden')} />
             <span>Hidden (colleges can't choose it)</span>

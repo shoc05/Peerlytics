@@ -12,6 +12,8 @@ Work is handed in with `POST /api/groups/{id}/submission` or by the deadline job
 
 Only workspaces made under an institution's plan (`groups/{id}.collegeId`). When the plan has ended the work is still submitted, without calling any paid service, and the lecturer grades by hand. A free workspace can't submit.
 
+A plan has a number of **AI checks a month**. One check covers up to 2,000 words (`WORDS_PER_CHECK`), and longer work uses more, because the services charge by length. No more than `ANALYSIS_MAX_WORDS` words are analysed, so with the default a submission costs at most 5 checks, also when the deadline job hands in several files. Checks are taken before the services are called (`backend/src/billing/usage.js`) and given back when none of them answered. When too few are left, the work is handed in without the AI part and the report says why.
+
 ## Rules
 
 - **A submission never fails because a service failed.** Each service returns `{ available: false, reason }` instead of throwing, and the report says that part was not checked. The reason (`no-key`, `bad-key`, `no-credit`, `rate-limited`, `timeout`, `too-short`, `bad-response`, `error`) is in `report.metrics.providers`.

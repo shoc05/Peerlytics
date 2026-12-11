@@ -5,11 +5,11 @@
 //   colleges/{collegeId}                 { name, emailDomain, adminUids[] }
 //   colleges/{collegeId}/seats/{uid}     a lecturer's college seat
 //   lecturerInvites/{email}              an open lecturer invitation (auth/accountSetup.js)
-//   plans/{planId}                       { name, price, days, seats, aiPerMonth, hidden }
+//   plans/{planId}                       { name, price, days, seats, students, aiPerMonth, hidden }
 //   subscriptions/{collegeId}            the college's current plan period
 //   payments/{paymentId}                 a payment sent for checking, with a plan snapshot
 //   paymentSettings/current              bank details shown on the payment step
-//   usage/{collegeId}/months/{yyyy-mm}   analyses counted by recordAnalysis (usage.js)
+//   usage/{collegeId}/months/{yyyy-mm}   AI checks and submissions (usage.js), students in years/{yyyy}
 //   auditLog/{entryId}                   write-once: who, when, what and why
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import {
@@ -53,7 +53,7 @@ function subData(snap) {
 }
 
 function planSnapshot(id, plan) {
-  return { id, name: plan.name, price: plan.price, days: plan.days, seats: plan.seats, aiPerMonth: plan.aiPerMonth };
+  return { id, name: plan.name, price: plan.price, days: plan.days, seats: plan.seats, students: plan.students, aiPerMonth: plan.aiPerMonth };
 }
 
 /**
@@ -158,6 +158,7 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
           planId: payment.plan.id,
           planName: payment.plan.name,
           seats: payment.plan.seats,
+          students: payment.plan.students,
           aiPerMonth: payment.plan.aiPerMonth,
           startsAt: ts(period.extendsCurrent && current?.startsAt ? current.startsAt : period.startsAt),
           endsAt: ts(period.endsAt),
@@ -226,6 +227,7 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
           planId: plan.id,
           planName: plan.name,
           seats: plan.seats,
+          students: plan.students,
           aiPerMonth: plan.aiPerMonth,
           startsAt: ts(period.extendsCurrent && current?.startsAt ? current.startsAt : period.startsAt),
           endsAt: ts(period.endsAt),
@@ -522,22 +524,26 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
 
     async usage(collegeId, month = monthKey(now())) {
       const college = await requireCollege(collegeId);
-      const [snap, profiles, subSnap] = await Promise.all([
+      const [snap, profiles, subSnap, year] = await Promise.all([
         col('usage').doc(collegeId).collection('months').doc(month).get(),
         collegeLecturerProfiles(college),
         col('subscriptions').doc(collegeId).get(),
+        col('usage').doc(collegeId).collection('years').doc(month.slice(0, 4)).get(),
       ]);
       const data = snap.exists ? snap.data() : {};
       const names = new Map(profiles.map((p) => [p.uid, p.name || p.email || 'Lecturer']));
       const byLecturer = Object.entries(data.byLecturer || {})
+        .filter(([, count]) => count > 0)
         .map(([uid, count]) => ({ uid, name: names.get(uid) || 'Former lecturer', count }))
         .sort((a, b) => b.count - a.count);
       return {
         month,
-        total: data.total || 0,
-        aiAnalyses: data.ai || 0,
-        backupAnalyses: data.backup || 0,
+        checks: data.checks || 0,
+        checked: data.checked || 0,
+        unchecked: data.unchecked || 0,
         limit: subSnap.exists ? Number(subSnap.get('aiPerMonth')) || 0 : 0,
+        students: (year.exists && year.get('students')) || 0, // this calendar year
+        studentLimit: subSnap.exists ? Number(subSnap.get('students')) || 0 : 0,
         byLecturer,
       };
     },
@@ -549,8 +555,9 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
         withoutSeat: lect.lecturers.filter((l) => !l.hasSeat).map((l) => ({ uid: l.uid, name: l.name })),
         seatsUsed: lect.seatsUsed,
         courses: courseList.length,
-        students: courseList.reduce((n, c) => n + c.students, 0),
-        analyses: use.total,
+        students: use.students,
+        studentLimit: use.studentLimit,
+        checks: use.checks,
         limit: use.limit,
       };
     },

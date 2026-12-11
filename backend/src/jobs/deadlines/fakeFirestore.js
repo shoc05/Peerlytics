@@ -11,6 +11,18 @@ function setPath(obj, dotted, value) {
   cur[keys.at(-1)] = value;
 }
 
+const isMap = (v) => v != null && Object.getPrototypeOf(v) === Object.prototype;
+
+/** What set() stores: FieldValue.increment is added up, and maps inside a merge are merged. */
+function merged(prev, data) {
+  const out = { ...prev };
+  for (const [k, v] of Object.entries(data)) {
+    if (v?.constructor?.name === 'NumericIncrementTransform') out[k] = (prev[k] || 0) + v.operand;
+    else out[k] = isMap(v) ? merged(prev[k] || {}, v) : structuredClone(v);
+  }
+  return out;
+}
+
 // Dates and Firestore Timestamps compare as milliseconds.
 const ms = (v) => (typeof v?.toMillis === 'function' ? v.toMillis() : v instanceof Date ? v.getTime() : v);
 const OPS = { '==': (a, b) => a === b, '<=': (a, b) => a != null && a <= b, '>': (a, b) => a != null && a > b };
@@ -35,8 +47,7 @@ export function fakeFirestore(seed = {}) {
       return snapshot(path);
     },
     async set(data, opts) {
-      const prev = opts?.merge ? store.get(path) || {} : {};
-      store.set(path, { ...prev, ...structuredClone(data) });
+      store.set(path, merged((opts?.merge && store.get(path)) || {}, data));
     },
     async create(data) {
       if (store.has(path)) throw Object.assign(new Error(`Already exists: ${path}`), { code: 6 });

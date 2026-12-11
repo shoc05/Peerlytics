@@ -24,7 +24,7 @@ beforeEach(async () => {
   calls = [];
   clock = NOW;
   answer = () => ({ report: { id: 'x', scores: { aiUsageScore: 12, plagiarismScore: 5 }, aiEvaluation: 'available', aiDetectionAvailable: true, writingAnalysisAvailable: true, feedback: { summary: 'ok' } } });
-  await db.doc('subscriptions/cst').set({ status: 'active', startsAt: new Date(NOW - DAY), endsAt: new Date(NOW + 30 * DAY) });
+  await db.doc('subscriptions/cst').set({ status: 'active', startsAt: new Date(NOW - DAY), endsAt: new Date(NOW + 30 * DAY), students: 50, aiPerMonth: 10 });
   await db.doc('groups/g1').set({
     name: 'Group 1', memberIds: ['stu-1', 'stu-2'], lecturerIds: ['lec-1'], submittedToLecturers: [], locked: false,
     deadlineAt: new Date(NOW + DAY), collegeId: 'cst', assignmentId: 'as-1',
@@ -56,7 +56,8 @@ test('a file: the server reads the saved text and writes the report, the submiss
   const g = await read('groups/g1');
   assert.deepEqual([g.submittedToLecturers, g.submission.status, g.submission.name, g.locked], [['lec-1'], 'done', 'Intro', false]);
   assert.equal((await read('groups/g1/files/f1')).submitted, true);
-  assert.equal((await read('usage/cst/months/2026-11')).ai, 1);
+  const { checks, checked } = await read('usage/cst/months/2026-11');
+  assert.deepEqual([checks, checked], [1, 1]);
 });
 
 test('a folder hands in all its files as one check, and keeps who pasted what', async () => {
@@ -103,6 +104,7 @@ test('when the plan has ended, or the analysis breaks, the work still goes throu
   answer = () => { throw new Error('service down'); };
   const { report } = await submit();
   assert.equal(report.aiEvaluation, 'unavailable');
+  assert.equal((await read('usage/cst/months/2026-11')).checks, 0, 'a check that gave nothing is not used up');
 
   await db.doc('groups/g1').update({ submission: null });
   await db.doc('subscriptions/cst').update({ endsAt: new Date(NOW - DAY) });
@@ -110,6 +112,17 @@ test('when the plan has ended, or the analysis breaks, the work still goes throu
   await submit({ type: 'file', id: 'f2' });
   assert.equal(calls.length, 0);
   assert.equal((await read('reports/sub_g1_f2')).aiEvaluation, 'unavailable');
+});
+
+test('at the monthly limit the work goes through without the AI, and says why', async () => {
+  await db.doc('subscriptions/cst').update({ aiPerMonth: 0 });
+  const { report } = await submit();
+  assert.equal(calls.length, 0);
+  assert.match(report.aiUnavailableMessage, /used its AI checks for this month/);
+  assert.deepEqual((await read('groups/g1')).submittedToLecturers, ['lec-1']);
+  await assert.rejects(store().recheck(lecturer, 'g1', 'sub_g1_f1'), { code: 'AI_LIMIT' });
+  await db.doc('subscriptions/cst').update({ aiPerMonth: 1 });
+  await store().recheck(lecturer, 'g1', 'sub_g1_f1'); // the refused try did not use up the re-check
 });
 
 test('a lecturer re-checks once; the old report stays and a failed try is not counted', async () => {

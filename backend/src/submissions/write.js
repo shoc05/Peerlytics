@@ -5,6 +5,7 @@
 // Document ids are fixed per workspace and item, so a retry after a crash overwrites instead of
 // duplicating.
 import { detectContentDifficulty } from '../../../src/utils/difficultyDetection.js';
+import { reserveChecks, settleChecks } from '../billing/usage.js';
 import { analyzeSubmission, MIN_LENGTH } from './analyze.js';
 
 export const AUTO_SUBMITTER = { uid: 'deadline', name: 'Deadline auto-submit', auto: true };
@@ -60,16 +61,26 @@ export const aiReportOf = (report) => ({
   feedback: report.feedback || {},
 });
 
-/** Analyse, and if that breaks, again without the AI services: the work always goes through. */
-async function analyseSafely(analyze, input, useAi, log) {
-  if (useAi) {
+export const aiUsed = (report) => Boolean(report?.aiDetectionAvailable || report?.writingAnalysisAvailable);
+
+/**
+ * Take the plan's checks, analyse and count it. Without checks, or when the analysis breaks, the
+ * report has no AI part: the work always goes through.
+ * @returns {Promise<{ report: object, checks: number, reason?: string }>}
+ */
+export async function analyseCounted({ db, group, input, analyze, budget, nowMs, log }) {
+  const { checks, reason } = await reserveChecks({ db, group, text: input.text, budget, now: nowMs });
+  let report = null;
+  if (checks) {
     try {
-      return (await analyze(input, { useAi: true })).report;
+      ({ report } = await analyze(input, { useAi: true }));
     } catch (err) {
       log(`[submissions] analysis failed for ${input.groupId}/${input.fileId}, submitting without it: ${err.message}`);
     }
   }
-  return (await analyzeSubmission(input, { useAi: false })).report;
+  report ??= (await analyzeSubmission(input, { useAi: false, reason })).report;
+  await settleChecks({ db, group, checks, aiUsed: aiUsed(report), now: nowMs });
+  return { report, checks, reason };
 }
 
 /** The report as it is stored: no undefined values, and the history only once (versionHistory). */
@@ -81,10 +92,10 @@ export function storedReport(report) {
  * @param {object} input
  * @param {{ id, name, type: 'file'|'folder', files: object[] }} input.item files as stored, with ids
  * @param {{ uid, name, classSection?, auto? }} input.by
- * @param {boolean} input.useAi may this workspace use the paid services now?
- * @returns {Promise<{ submitted: true, reportId, report } | { skipped: 'too-short' }>}
+ * @param {number} [input.budget] AI checks this submission may still use
+ * @returns {Promise<{ submitted: true, reportId, report, checks } | { skipped: 'too-short' }>}
  */
-export async function submitItem({ db, groupId, group, item, by, useAi, analyze = analyzeSubmission, nowMs, tabs, log = () => {} }) {
+export async function submitItem({ db, groupId, group, item, by, budget, analyze = analyzeSubmission, nowMs, tabs, log = () => {} }) {
   const groupRef = db.collection('groups').doc(groupId);
   const [content, analyticsSnap] = await Promise.all([
     readItem(db, groupRef, item),
@@ -110,7 +121,7 @@ export async function submitItem({ db, groupId, group, item, by, useAi, analyze 
     pasteEvents,
     tabs,
   };
-  const result = await analyseSafely(analyze, input, useAi, log);
+  const { report: result, checks } = await analyseCounted({ db, group, input, analyze, budget, nowMs, log });
 
   const aiReport = aiReportOf(result);
   const snapshot = {
@@ -183,5 +194,5 @@ export async function submitItem({ db, groupId, group, item, by, useAi, analyze 
   for (const lecturerId of lecturerIds) {
     await groupRef.collection('notifications').doc(`${by.auto ? 'auto' : 'sub'}_${item.id}_${lecturerId}`).set({ lecturerId, message, reportId, read: false, createdAt });
   }
-  return { submitted: true, reportId, report };
+  return { submitted: true, reportId, report, checks };
 }

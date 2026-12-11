@@ -14,6 +14,8 @@ export const PAID_PEOPLE = 10;
 // An assignment: this many groups at most, and this many students in each at most.
 export const MAX_GROUPS = 60;
 export const MAX_GROUP_SIZE = 10;
+// One AI check covers this many words; longer work uses more checks, because the services charge by length.
+export const WORDS_PER_CHECK = 2_000;
 export const INSTITUTION_TYPES = ['college', 'university', 'school'];
 export const REFERENCE_PATTERN = /^PL-[A-HJ-NP-Z2-9]{4}$/;
 export const PAYMENT_METHODS = ['mBoB transfer (Bank of Bhutan)', 'mBoB QR scan', 'Transfer from another bank'];

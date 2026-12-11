@@ -26,6 +26,7 @@ export const planBody = z
     price: money,
     days: z.number().int().min(1).max(1_000),
     seats: z.number().int().min(1).max(10_000),
+    students: z.number().int().min(1).max(1_000_000),
     aiPerMonth: z.number().int().min(0).max(10_000_000),
     hidden: z.boolean().default(false),
   })

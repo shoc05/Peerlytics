@@ -35,8 +35,12 @@ export async function withOneRetry(fn, { delayMs = 1500 } = {}) {
   }
 }
 
+// Longer than a usual word with its space. Writing without spaces (Dzongkha) is cut by this.
+export const CHARS_PER_WORD = 8;
+
 /** The first `maxWords` words of a text, keeping its line breaks. */
-export function limitWords(text, maxWords) {
+export function limitWords(fullText, maxWords) {
+  const text = fullText.slice(0, maxWords * CHARS_PER_WORD);
   const words = /\S+/g;
   let count = 0;
   let m;
@@ -44,5 +48,5 @@ export function limitWords(text, maxWords) {
     count += 1;
     if (count > maxWords) return { text: text.slice(0, m.index).trimEnd(), truncated: true };
   }
-  return { text, truncated: false };
+  return { text, truncated: text.length < fullText.length };
 }

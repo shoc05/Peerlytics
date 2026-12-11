@@ -1,4 +1,4 @@
-// College admin home: seats, lecturers, courses, AI analyses this month and what needs attention.
+// College admin home: seats, lecturers, courses, AI checks this month and what needs attention.
 import React from 'react';
 import { collegeApi } from '../../api';
 import { needsAttention, STATUS_PILL } from '../adminLogic';
@@ -33,7 +33,7 @@ export default function Overview({ go, user }) {
   return (
     <Page
       title={plan.college?.name || 'Your college'}
-      intro="Seats, lecturers and AI analyses for your college. You never see student documents or grades."
+      intro="Seats, students and AI checks for your college. You never see student documents or grades."
       actions={<Pill tone={pill.tone}>{pill.label}</Pill>}
     >
       <div className="stack" style={{ gap: 18 }}>
@@ -41,8 +41,8 @@ export default function Overview({ go, user }) {
         <div className="grid4">
           <Kpi label="Seats in use" value={seats ? `${seatsUsed} / ${seats}` : seatsUsed} detail={seats ? `${Math.max(0, seats - seatsUsed)} free` : 'No plan yet'} />
           <Kpi label="Lecturers" value={o?.lecturers ?? 0} detail={o?.withoutSeat?.length ? `${o.withoutSeat.length} without a seat` : 'All have seats'} />
-          <Kpi label="Courses" value={o?.courses ?? 0} detail={`${o?.students ?? 0} students`} />
-          <Kpi label="AI analyses this month" value={o?.analyses ?? 0} detail={o?.limit ? `of ${o.limit.toLocaleString('en-IN')}` : 'No monthly limit set'} />
+          <Kpi label="Courses" value={o?.courses ?? 0} detail={`${o?.students ?? 0}${o?.studentLimit ? ` of ${o.studentLimit.toLocaleString('en-IN')}` : ''} students this year`} />
+          <Kpi label="AI checks this month" value={o?.checks ?? 0} detail={o?.limit ? `of ${o.limit.toLocaleString('en-IN')}` : 'None in your plan'} />
         </div>
 
         <div className="grid2">
@@ -74,10 +74,16 @@ export default function Overview({ go, user }) {
                 </div>
                 <div className="mrow"><span>Seats</span><span className="num">{seatsUsed} of {seats}</span></div>
                 <Meter value={seatsUsed} max={seats} label="Seats in use" />
+                {o?.studentLimit > 0 && (
+                  <>
+                    <div className="mrow"><span>Students this year</span><span className="num">{o.students} of {o.studentLimit}</span></div>
+                    <Meter value={o.students} max={o.studentLimit} label="Students this year" />
+                  </>
+                )}
                 {o?.limit > 0 && (
                   <>
-                    <div className="mrow"><span>AI analyses</span><span className="num">{o.analyses} of {o.limit}</span></div>
-                    <Meter value={o.analyses} max={o.limit} label="AI analyses this month" />
+                    <div className="mrow"><span>AI checks this month</span><span className="num">{o.checks} of {o.limit}</span></div>
+                    <Meter value={o.checks} max={o.limit} label="AI checks this month" />
                   </>
                 )}
               </div>

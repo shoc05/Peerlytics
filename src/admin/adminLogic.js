@@ -113,6 +113,7 @@ export function planFormErrors(f) {
   if (!wholeNumber(f.price, 0, 10_000_000)) e.price = 'Use a whole number of ngultrum, 0 or more.';
   if (!wholeNumber(f.days, 1, 1000)) e.days = 'Use 1 to 1000 days.';
   if (!wholeNumber(f.seats, 1, 10_000)) e.seats = 'Use 1 or more seats.';
+  if (!wholeNumber(f.students, 1, 1_000_000)) e.students = 'Use 1 or more students.';
   if (!wholeNumber(f.aiPerMonth, 0, 10_000_000)) e.aiPerMonth = 'Use a whole number, 0 or more.';
   return e;
 }
@@ -122,6 +123,7 @@ export const planPayload = (f) => ({
   price: Number(f.price),
   days: Number(f.days),
   seats: Number(f.seats),
+  students: Number(f.students),
   aiPerMonth: Number(f.aiPerMonth),
   hidden: Boolean(f.hidden),
 });

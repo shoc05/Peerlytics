@@ -110,7 +110,7 @@ await db.doc('colleges/vis-college').set({
 // The lecturer's own institution has a running plan and gives them a seat, so they can set work.
 await db.doc('colleges/vis-paid').set({ name: 'Paid Visual School', type: 'school', emailDomain: '', adminUids: [], createdAt: AT });
 await db.doc('subscriptions/vis-paid').set({
-  collegeId: 'vis-paid', collegeName: 'Paid Visual School', planName: 'Visual plan', status: 'active', seats: 5, aiPerMonth: 100,
+  collegeId: 'vis-paid', collegeName: 'Paid Visual School', planName: 'Visual plan', status: 'active', seats: 5, students: 50, aiPerMonth: 100,
   startsAt: AT, endsAt: Timestamp.fromMillis(Date.now() + 400 * 86_400_000),
 });
 await db.doc(`colleges/vis-paid/seats/${ACCOUNTS.lecturer.uid}`).set({ uid: ACCOUNTS.lecturer.uid, assignedAt: AT });

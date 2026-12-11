@@ -1,7 +1,7 @@
-// College admin: AI analyses per lecturer for a month, against the plan's monthly limit.
+// College admin: AI checks per lecturer for a month, against the plan's monthly limit.
 import React, { useState } from 'react';
 import { collegeApi } from '../../api';
-import { monthKey } from '../../utils/billing.js';
+import { WORDS_PER_CHECK, monthKey } from '../../utils/billing.js';
 import { Card, Empty, ErrorNote, Field, Kpi, Loading, Meter, Page, useApi } from '../ui';
 
 const monthName = (key) => {
@@ -20,12 +20,12 @@ export default function Usage() {
   const usage = useApi(() => collegeApi.getCollegeUsage(month), [month]);
   const u = usage.data;
   const top = Math.max(1, ...(u?.byLecturer || []).map((l) => l.count));
-  const share = u?.limit ? Math.round((u.total / u.limit) * 100) : null;
+  const share = u?.limit ? Math.round((u.checks / u.limit) * 100) : null;
 
   return (
     <Page
       title="Usage"
-      intro={`Analyses run when students submit, in ${monthName(month)}.${u?.limit ? ` The college limit is ${u.limit.toLocaleString('en-IN')} a month.` : ''}`}
+      intro={`AI checks used in ${monthName(month)}. One check covers up to ${WORDS_PER_CHECK.toLocaleString('en-IN')} words. When they run out, students can still submit and lecturers grade by hand.`}
       actions={
         <div style={{ minWidth: 200 }}>
           <Field label="Month">
@@ -42,25 +42,25 @@ export default function Usage() {
         <div className="stack" style={{ gap: 18 }}>
           <ErrorNote error={usage.error} />
           <div className="grid3">
-            <Kpi label="Analyses" value={(u?.total ?? 0).toLocaleString('en-IN')} detail={share != null ? `${share}% of limit` : 'No monthly limit set'} />
-            <Kpi label="With the main AI provider" value={(u?.aiAnalyses ?? 0).toLocaleString('en-IN')} />
-            <Kpi label="With the backup provider" value={(u?.backupAnalyses ?? 0).toLocaleString('en-IN')} />
+            <Kpi label="AI checks" value={(u?.checks ?? 0).toLocaleString('en-IN')} detail={share != null ? `${share}% of limit` : 'None in your plan'} />
+            <Kpi label="Work checked by AI" value={(u?.checked ?? 0).toLocaleString('en-IN')} />
+            <Kpi label="Work handed in without a check" value={(u?.unchecked ?? 0).toLocaleString('en-IN')} />
           </div>
           {u?.limit > 0 && (
             <Card>
-              <div className="mrow"><span>Monthly limit</span><span className="num">{u.total} of {u.limit}</span></div>
-              <Meter value={u.total} max={u.limit} label="Analyses this month" />
+              <div className="mrow"><span>Monthly limit</span><span className="num">{u.checks} of {u.limit}</span></div>
+              <Meter value={u.checks} max={u.limit} label="AI checks this month" />
             </Card>
           )}
           <Card title="By lecturer">
             {!u?.byLecturer?.length ? (
-              <Empty title="No analyses this month" />
+              <Empty title="No AI checks this month" />
             ) : (
               <div className="bars">
                 {u.byLecturer.map((l) => (
                   <div className="hb" key={l.uid}>
                     <span>{l.name}</span>
-                    <Meter value={l.count} max={top} warnAt={2} label={`${l.name}: ${l.count} analyses`} />
+                    <Meter value={l.count} max={top} warnAt={2} label={`${l.name}: ${l.count} AI checks`} />
                     <span className="num" style={{ textAlign: 'right' }}>{l.count}</span>
                   </div>
                 ))}

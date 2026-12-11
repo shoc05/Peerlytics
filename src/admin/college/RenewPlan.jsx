@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { collegeApi } from '../../api';
 import { subscribePlans } from '../../firebase/firestoreService';
 import { MAX_SCREENSHOT_BYTES, imageFileError, uploadPaymentScreenshot } from '../../firebase/storageService';
-import { PAYMENT_METHODS, formatNu, makeReference, toMillis } from '../../utils/billing.js';
+import { PAYMENT_METHODS, WORDS_PER_CHECK, formatNu, makeReference, toMillis } from '../../utils/billing.js';
 import { paymentFormErrors } from '../adminLogic';
 import Icon from '../icons';
 import StoredImage from '../StoredImage';
@@ -118,8 +118,8 @@ export default function RenewPlan({ go, user }) {
                 <div className="price num">{formatNu(p.price)} <small>/ {p.days} days</small></div>
                 <ul>
                   <li>{p.seats} lecturer seats</li>
-                  <li className="num">{Number(p.aiPerMonth).toLocaleString('en-IN')} AI analyses a month</li>
-                  <li>Students join free</li>
+                  <li className="num">Up to {Number(p.students || 0).toLocaleString('en-IN')} students a year, who join free</li>
+                  <li className="num">{Number(p.aiPerMonth).toLocaleString('en-IN')} AI checks a month, each up to {WORDS_PER_CHECK.toLocaleString('en-IN')} words</li>
                 </ul>
               </button>
             ))}

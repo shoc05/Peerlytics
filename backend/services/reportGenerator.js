@@ -4,6 +4,14 @@
 const AI_UNAVAILABLE_MESSAGE =
   'AI evaluation unavailable — submission received successfully. The work has been ' +
   'delivered to the lecturer; automated writing analysis could not be generated at this time.';
+// Why the AI check was not run, when that is known (billing/usage.js).
+const HANDED_IN = 'The work was handed in, and the lecturer grades it by hand.';
+const NOT_CHECKED = {
+  AI_LIMIT: `The institution has used its AI checks for this month. ${HANDED_IN}`,
+  STUDENT_LIMIT: `The institution's plan has no student places left, so the AI check was not run. ${HANDED_IN}`,
+  PLAN_ENDED: `The institution's plan is not active, so the AI check was not run. ${HANDED_IN}`,
+  TOO_LONG: `The group's files together are longer than one AI check allows, so this one was not checked. ${HANDED_IN}`,
+};
 
 export function buildSubmissionReport({ text, ai, plagiarism, meta = {} }) {
   const plagiarismScore = plagiarism.plagiarismScore ?? 0;
@@ -12,7 +20,7 @@ export function buildSubmissionReport({ text, ai, plagiarism, meta = {} }) {
   // Per spec: never block submission, show no AI score — just the fallback message.
   // Plagiarism (EyeSift) is independent and still reported.
   if (ai && ai.aiAvailable === false) {
-    return buildUnavailableReport({ plagiarism, plagiarismScore, meta, textLength: (text || '').length });
+    return buildUnavailableReport({ plagiarism, plagiarismScore, meta, textLength: (text || '').length, message: NOT_CHECKED[ai.reason] || AI_UNAVAILABLE_MESSAGE });
   }
 
   const aiUsageScore = ai.aiGeneratedProbability ?? 0;
@@ -152,7 +160,7 @@ export function buildSubmissionReport({ text, ai, plagiarism, meta = {} }) {
  * Report shape when AI evaluation could not be produced. Carries the fallback
  * message and plagiarism results only — no writing/AI scores, no suggested grade.
  */
-function buildUnavailableReport({ plagiarism, plagiarismScore, meta, textLength }) {
+function buildUnavailableReport({ plagiarism, plagiarismScore, meta, textLength, message }) {
   const flaggedContent = (plagiarism.flaggedSegments || [])
     .map((f) => ({ ...f, highlight: 'yellow' }))
     .sort((a, b) => a.startIndex - b.startIndex);
@@ -172,7 +180,7 @@ function buildUnavailableReport({ plagiarism, plagiarismScore, meta, textLength 
     feedback: {
       strengths: [],
       weaknesses: [],
-      summary: AI_UNAVAILABLE_MESSAGE,
+      summary: message,
       pasteReview:
         meta.largePasteCount > 0
           ? `${meta.largePasteCount} large paste event(s) detected — review highlights.`
@@ -190,7 +198,7 @@ function buildUnavailableReport({ plagiarism, plagiarismScore, meta, textLength 
     suggestedGrade: null,
     status: 'completed',
     aiEvaluation: 'unavailable',
-    aiUnavailableMessage: AI_UNAVAILABLE_MESSAGE,
+    aiUnavailableMessage: message,
   };
 }
 

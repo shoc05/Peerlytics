@@ -69,6 +69,8 @@ const MESSAGES = {
   ALREADY_RECHECKED: 'This submission was already checked again. That can be done once.',
   REPORT_NOT_FOUND: 'That report does not exist.',
   PLAN_ENDED: 'Your institution\'s plan is not active, so the AI check is off. You can still grade by hand.',
+  AI_LIMIT: 'Your institution has used its AI checks for this month. You can still grade by hand.',
+  STUDENT_LIMIT: 'Your institution\'s plan has no student places left. Ask your lecturer or college admin.',
   ANALYSIS_UNAVAILABLE: 'The AI check is not available right now. Try again later; this try was not counted.',
   PLAN_NEEDED: 'You need a seat in an active plan to do this. Ask your college admin.',
   DUPLICATE_JOURNAL: 'That journal number was already sent.',
