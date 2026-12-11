@@ -67,6 +67,8 @@ export function createExtensionRouter({ getClients = getAdmin, recordExtension =
         const from = previousMs == null ? null : new Date(previousMs).toISOString();
         tx.update(ref, {
           extendedDeadline: to,
+          deadlineAt: new Date(newMs), // what firestore.rules and the deadline job compare with
+          locked: false,
           extension: { deadline: to, previous: from, reason: body.data.reason, by: uid, at },
         });
         tx.set(db.collection('auditLog').doc(), {

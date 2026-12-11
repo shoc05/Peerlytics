@@ -602,5 +602,186 @@ test("a module group's assignment and deadline are the server's; its members kee
   await assertFails(update(doc(db, 'groups/free-g'), { assignmentId: 'as-1' }));
   await assertFails(setDoc(doc(db, 'groups/mod-new'), { name: 'X', memberIds: ['mod-stu'], lecturerIds: [], submittedToLecturers: [], assignmentId: 'as-1' }));
   await assertSucceeds(update(doc(db, 'groups/mod-g'), { name: 'Renamed' }));
-  await assertSucceeds(update(doc(db, 'groups/free-g'), { deadline: '2028-01-01T00:00:00Z' }));
+  await assertSucceeds(update(doc(db, 'groups/free-g'), deadlineOf(Date.now() + HOUR)));
+});
+
+// ——— The deadline itself, without waiting for the server job ———
+
+const HOUR = 3600_000;
+const deadlineOf = (ms) => ({ deadline: new Date(ms).toISOString(), deadlineAt: Timestamp.fromMillis(ms), locked: false });
+
+async function seedDeadlineGroup(fields) {
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    for (const path of ['groups/dl-g/files/new', 'groups/dl-g/folders/new', 'groups/dl-g/versions/new',
+      'groups/dl-g/pasteEvents/new', 'documents/dl-new', 'reports/dl-r', 'submissions/dl-s']) await deleteDoc(doc(db, path));
+    await setDoc(doc(db, 'groups/dl-g'), { name: 'Team', memberIds: ['dl-stu'], lecturerIds: ['dl-lec'], submittedToLecturers: [], ...fields });
+    await setDoc(doc(db, 'groups/dl-g/files/f1'), { name: 'Essay', submitted: false });
+    await setDoc(doc(db, 'groups/dl-g/folders/d1'), { name: 'Folder' });
+    await setDoc(doc(db, 'documents/dl-f1'), { fileId: 'dl-f1', groupId: 'dl-g', text: 'draft' });
+  });
+}
+
+const deadlineStudent = () => testEnvironment.authenticatedContext('dl-stu', { role: 'student' }).firestore();
+
+// Every student write the deadline stops. Creates and updates first, the deletes last.
+const studentWrites = (db) => [
+  () => setDoc(doc(db, 'groups/dl-g/files/new'), { name: 'new' }),
+  () => update(doc(db, 'groups/dl-g/files/f1'), { name: 'edited' }),
+  () => setDoc(doc(db, 'groups/dl-g/folders/new'), { name: 'new' }),
+  () => update(doc(db, 'groups/dl-g/folders/d1'), { name: 'edited' }),
+  () => setDoc(doc(db, 'groups/dl-g/versions/new'), { fileId: 'f1', content: 'x' }),
+  () => setDoc(doc(db, 'groups/dl-g/pasteEvents/new'), { fileId: 'f1', userId: 'dl-stu' }),
+  () => setDoc(doc(db, 'documents/dl-new'), { fileId: 'dl-new', groupId: 'dl-g', text: 'x' }),
+  () => update(doc(db, 'documents/dl-f1'), { text: 'edited' }),
+  () => setDoc(doc(db, 'reports/dl-r'), { groupId: 'dl-g', userId: 'dl-stu' }),
+  () => setDoc(doc(db, 'submissions/dl-s'), { workspaceId: 'dl-g', submittedBy: 'dl-stu', status: 'submitted' }),
+  () => deleteDoc(doc(db, 'documents/dl-f1')),
+  () => deleteDoc(doc(db, 'groups/dl-g/files/f1')),
+  () => deleteDoc(doc(db, 'groups/dl-g/folders/d1')),
+];
+
+test('students write until the deadline', async () => {
+  await seedDeadlineGroup(deadlineOf(Date.now() + HOUR));
+  for (const write of studentWrites(deadlineStudent())) await assertSucceeds(write());
+});
+
+test('after the deadline no student write gets in, even though the job has not locked the group', async () => {
+  await seedDeadlineGroup(deadlineOf(Date.now() - HOUR));
+  const db = deadlineStudent();
+  for (const write of studentWrites(db)) await assertFails(write());
+  await assertFails(deleteDoc(doc(db, 'groups/dl-g')));
+  await assertSucceeds(getDoc(doc(db, 'documents/dl-f1')));
+  await assertSucceeds(getDoc(doc(db, 'groups/dl-g/files/f1')));
+});
+
+test('an extension reopens writing until the new deadline, and then closes it', async () => {
+  const original = new Date(Date.now() - 2 * HOUR).toISOString();
+  const extendedTo = (ms) => ({ ...deadlineOf(ms), deadline: original, extendedDeadline: new Date(ms).toISOString() });
+  await seedDeadlineGroup(extendedTo(Date.now() + HOUR));
+  for (const write of studentWrites(deadlineStudent())) await assertSucceeds(write());
+  await seedDeadlineGroup(extendedTo(Date.now() - HOUR));
+  for (const write of studentWrites(deadlineStudent())) await assertFails(write());
+});
+
+test('a locked group stays closed whatever its deadline says', async () => {
+  await seedDeadlineGroup({ ...deadlineOf(Date.now() + HOUR), locked: true });
+  for (const write of studentWrites(deadlineStudent())) await assertFails(write());
+});
+
+test('a group from before deadlineAt, or with no deadline, still relies on the lock flag', async () => {
+  await seedDeadlineGroup({ deadline: '2026-01-01T00:00' });
+  await assertSucceeds(update(doc(deadlineStudent(), 'documents/dl-f1'), { text: 'edited' }));
+  await seedDeadlineGroup({ deadline: null, deadlineAt: null, locked: false });
+  await assertSucceeds(update(doc(deadlineStudent(), 'documents/dl-f1'), { text: 'edited' }));
+});
+
+test('members move a deadline only before it passes, and always with its timestamp', async () => {
+  const later = deadlineOf(Date.now() + 5 * HOUR);
+  const ref = () => doc(deadlineStudent(), 'groups/dl-g');
+
+  await seedDeadlineGroup(deadlineOf(Date.now() + HOUR));
+  await assertFails(update(ref(), { deadline: later.deadline, deadlineAt: deleteField() }));
+  await assertFails(update(ref(), { deadlineAt: 'tomorrow' }));
+  await assertFails(update(ref(), { deadline: null }));
+  await assertSucceeds(update(ref(), later));
+  await assertSucceeds(update(ref(), { deadline: null, deadlineAt: null }));
+
+  await seedDeadlineGroup(deadlineOf(Date.now() - HOUR));
+  await assertFails(update(ref(), later));
+  await assertFails(update(ref(), { deadline: null, deadlineAt: null }));
+
+  await seedDeadlineGroup({ ...deadlineOf(Date.now() + HOUR), extendedDeadline: new Date(Date.now() + HOUR).toISOString() });
+  await assertFails(update(ref(), later));
+
+  await seedDeadlineGroup({ ...deadlineOf(Date.now() + HOUR), assignmentId: 'as-1' });
+  await assertFails(update(ref(), later));
+});
+
+test('a client may only start the lock field as false', async () => {
+  const ref = () => doc(deadlineStudent(), 'groups/dl-g');
+  await seedDeadlineGroup({ deadline: '2026-01-01T00:00' });
+  await assertFails(update(ref(), { locked: true }));
+  await assertFails(update(ref(), { deadline: '2028-01-01T00:00', deadlineAt: Timestamp.fromMillis(Date.now() + HOUR) }));
+  await assertSucceeds(update(ref(), deadlineOf(Date.now() + HOUR)));
+  await assertFails(update(ref(), { locked: true }));
+  await assertFails(update(ref(), { locked: deleteField() }));
+});
+
+test('a new group with a deadline needs its timestamp', async () => {
+  const db = deadlineStudent();
+  const base = { name: 'New', memberIds: ['dl-stu'], lecturerIds: [], submittedToLecturers: [] };
+  const full = deadlineOf(Date.now() + HOUR);
+  await assertFails(setDoc(doc(db, 'groups/dl-new-g'), { ...base, deadline: full.deadline, locked: false }));
+  await assertFails(setDoc(doc(db, 'groups/dl-new-g'), { ...base, ...full, locked: true }));
+  await assertSucceeds(setDoc(doc(db, 'groups/dl-new-g'), { ...base, ...full }));
+});
+
+// ——— Firebase-only data model (docs/firestore-model.md) ———
+
+const MODEL_ROLES = () => [
+  superAdmin(),
+  collegeAdmin(),
+  claims('model-lec', { role: 'lecturer', collegeId: 'col-a' }),
+  claims('model-stu', { role: 'student', collegeId: 'col-a' }),
+];
+
+test('licences: read by super admins and that college\'s admin, written by no client', async () => {
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    for (const id of ['col-a', 'col-b']) {
+      await setDoc(doc(context.firestore(), `colleges/${id}`), { name: id });
+      await setDoc(doc(context.firestore(), `colleges/${id}/licences/l1`), { plan: 'standard', seats: 5 });
+    }
+  });
+  await assertSucceeds(getDoc(doc(superAdmin(), 'colleges/col-b/licences/l1')));
+  await assertSucceeds(getDocs(collection(collegeAdmin(), 'colleges/col-a/licences')));
+  await assertFails(getDoc(doc(collegeAdmin(), 'colleges/col-b/licences/l1')));
+  const [, , lecturer, student] = MODEL_ROLES();
+  await assertFails(getDoc(doc(lecturer, 'colleges/col-a/licences/l1')));
+  await assertFails(getDoc(doc(student, 'colleges/col-a/licences/l1')));
+  for (const db of MODEL_ROLES()) {
+    await assertFails(setDoc(doc(db, 'colleges/col-a/licences/l2'), { plan: 'standard', seats: 500 }));
+    await assertFails(update(doc(db, 'colleges/col-a/licences/l1'), { seats: 500 }));
+    await assertFails(deleteDoc(doc(db, 'colleges/col-a/licences/l1')));
+  }
+});
+
+test('classes, modules, assignments and the "taken" records are closed to every client', async () => {
+  const paths = [
+    'classes/c1', 'classes/c1/members/model-stu', 'courses/m1', 'courses/m1/announcements/a1',
+    'assignments/as1', 'assignments/as1/members/model-stu', 'assignments/as1/groupNames/n1',
+    'classNames/k1', 'joinCodes/ABCDEFGH', 'studentClasses/model-stu', 'collegeSlugs/cst',
+  ];
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    for (const path of paths) await setDoc(doc(context.firestore(), path), { ownerId: 'model-lec', uid: 'model-stu' });
+  });
+  for (const db of MODEL_ROLES()) {
+    for (const path of paths) {
+      await assertFails(getDoc(doc(db, path)));
+      await assertFails(update(doc(db, path), { changed: true }));
+      await assertFails(deleteDoc(doc(db, path)));
+      await assertFails(setDoc(doc(db, `${path}-new`), { uid: 'model-stu' }));
+    }
+  }
+});
+
+test('analysisResults are write-once and never created by a client; read like a report', async () => {
+  const seed = (submittedToLecturers) =>
+    testEnvironment.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'groups/ar-g'), { memberIds: ['model-stu'], lecturerIds: ['model-lec'], submittedToLecturers });
+      await setDoc(doc(context.firestore(), 'analysisResults/ar-1'), { groupId: 'ar-g', aiScore: 10 });
+    });
+  await seed([]);
+  const [, , lecturer, student] = MODEL_ROLES();
+  await assertSucceeds(getDoc(doc(student, 'analysisResults/ar-1')));
+  await assertFails(getDoc(doc(lecturer, 'analysisResults/ar-1')));
+  await assertFails(getDoc(doc(claims('model-other', { role: 'student' }), 'analysisResults/ar-1')));
+  await assertFails(getDoc(doc(collegeAdmin(), 'analysisResults/ar-1')));
+  await seed(['model-lec']);
+  await assertSucceeds(getDoc(doc(lecturer, 'analysisResults/ar-1')));
+  for (const db of MODEL_ROLES()) {
+    await assertFails(setDoc(doc(db, 'analysisResults/ar-2'), { groupId: 'ar-g', aiScore: 0 }));
+    await assertFails(update(doc(db, 'analysisResults/ar-1'), { aiScore: 0 }));
+    await assertFails(deleteDoc(doc(db, 'analysisResults/ar-1')));
+  }
 });

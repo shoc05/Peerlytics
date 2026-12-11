@@ -15,6 +15,7 @@ import {
   serverTimestamp,
   increment,
   arrayUnion,
+  Timestamp,
 } from 'firebase/firestore';
 import { getFirestoreDb } from './config';
 import { logger } from '../utils/logger';
@@ -93,13 +94,24 @@ export async function deleteUserProfile(uid) {
 
 // ——— Groups ———
 
+/**
+ * The fields saved with every deadline: `deadline` as entered, `deadlineAt` as a timestamp (for
+ * firestore.rules and the server's deadline job) and `locked`, which that job searches on.
+ */
+function deadlineFields(deadline) {
+  return deadline
+    ? { deadline, deadlineAt: Timestamp.fromDate(new Date(deadline)), locked: false }
+    : { deadline: null, deadlineAt: null };
+}
+
 export async function createProjectGroup({ name, ownerId, ownerName, ownerRole, deadline }) {
   const groupId = `group-${Date.now()}`;
   const group = {
     id: groupId,
     name: name?.trim() || 'New Project',
     createdDate: new Date().toISOString(),
-    deadline: deadline || null,
+    locked: false,
+    ...deadlineFields(deadline),
     memberIds: ownerRole === 'lecturer' ? [] : [ownerId],
     lecturerIds: ownerRole === 'lecturer' ? [ownerId] : [],
     submittedToLecturers: [],
@@ -905,7 +917,11 @@ export async function deleteUserNotification(userId, notificationId) {
 // ——— Workspace management ———
 
 export async function updateWorkspace(workspaceId, data) {
-  await updateDoc(doc(db(), 'groups', workspaceId), { ...data, updatedAt: serverTimestamp() });
+  await updateDoc(doc(db(), 'groups', workspaceId), {
+    ...data,
+    ...('deadline' in data ? deadlineFields(data.deadline) : {}),
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export async function deleteWorkspace(workspaceId) {

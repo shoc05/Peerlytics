@@ -60,6 +60,9 @@ test('a lecturer of the group extends it; the lock, audit log and activity follo
 
   const group = db.store.get('groups/g1');
   assert.equal(group.extendedDeadline, '2026-10-23T12:00:00.000Z');
+  // firestore.rules and the deadline job compare with this timestamp.
+  assert.equal(group.deadlineAt.toISOString(), '2026-10-23T12:00:00.000Z');
+  assert.equal(group.locked, false);
   assert.deepEqual(group.extension, {
     deadline: '2026-10-23T12:00:00.000Z',
     previous: '2026-10-20T18:00:00.000Z',

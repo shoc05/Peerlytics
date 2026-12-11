@@ -11,6 +11,8 @@ export async function publishWorkspace(db, group, creator) {
     name: group.name,
     createdDate: new Date().toISOString(),
     deadline: group.deadline,
+    deadlineAt: new Date(group.deadline), // what firestore.rules and the deadline job compare with
+    locked: false,
     memberIds: group.members.map((m) => m.uid),
     lecturerIds: group.lecturerIds,
     submittedToLecturers: [],
