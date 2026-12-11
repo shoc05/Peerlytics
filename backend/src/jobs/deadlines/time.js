@@ -51,11 +51,11 @@ export function toMs(value, timeZone = DEFAULT_TIMEZONE) {
 }
 
 /**
- * The deadline that counts for a group: its extension (step 4.6 writes `extendedDeadline`)
- * when there is one, otherwise `deadline`.
+ * The deadline that counts for a group: `deadlineAt` (docs/firestore-model.md). Groups from
+ * before that field: the extension when there is one, otherwise `deadline`.
  */
 export function effectiveDeadlineMs(group, timeZone = DEFAULT_TIMEZONE) {
-  return toMs(group?.extendedDeadline, timeZone) ?? toMs(group?.deadline, timeZone);
+  return toMs(group?.deadlineAt, timeZone) ?? toMs(group?.extendedDeadline, timeZone) ?? toMs(group?.deadline, timeZone);
 }
 
 /** True when a group is past its deadline and not locked yet. */

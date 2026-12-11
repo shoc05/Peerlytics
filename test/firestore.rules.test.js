@@ -9,10 +9,12 @@ import {
 import {
   arrayRemove,
   arrayUnion,
+  collection,
   deleteDoc,
   deleteField,
   doc,
   getDoc,
+  getDocs,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -106,10 +108,6 @@ test('a member can edit workspace content before the lock', async () => {
   await assertSucceeds(setDoc(doc(db, 'documents/lock-new'), { fileId: 'lock-new', groupId: 'lock-g', text: 'x' }));
   await assertSucceeds(setDoc(doc(db, 'groups/lock-g/versions/v9'), { fileId: 'f1', content: 'x' }));
   await assertSucceeds(setDoc(doc(db, 'groups/lock-g/pasteEvents/p9'), { fileId: 'f1', userId: 'lock-stu' }));
-  await assertSucceeds(setDoc(doc(db, 'reports/late-r'), { groupId: 'lock-g', userId: 'lock-stu' }));
-  await assertSucceeds(
-    setDoc(doc(db, 'submissions/late-s'), { workspaceId: 'lock-g', submittedBy: 'lock-stu', status: 'submitted' })
-  );
   await assertSucceeds(deleteDoc(doc(db, 'groups/lock-g/files/f1')));
 });
 
@@ -128,13 +126,21 @@ test('a locked workspace is read-only: files, folders, documents, versions, past
   await assertFails(setDoc(doc(db, 'groups/lock-g/pasteEvents/p9'), { fileId: 'f1', userId: 'lock-stu' }));
 });
 
-test('no new client report or submission after the lock', async () => {
-  await seedLockedGroup(true);
+test('no client hands work in: reports and submissions come from the backend only', async () => {
+  await seedLockedGroup(false);
+  await testEnvironment.withSecurityRulesDisabled((context) =>
+    setDoc(doc(context.firestore(), 'submissions/mine'), { workspaceId: 'lock-g', submittedBy: 'lock-stu', lecturerId: 'lock-lec', status: 'submitted' }));
   const db = lockStudentDb();
   await assertFails(setDoc(doc(db, 'reports/late-r'), { groupId: 'lock-g', userId: 'lock-stu' }));
-  await assertFails(
-    setDoc(doc(db, 'submissions/late-s'), { workspaceId: 'lock-g', submittedBy: 'lock-stu', status: 'submitted' })
-  );
+  await assertFails(setDoc(doc(db, 'submissions/late-s'), { workspaceId: 'lock-g', submittedBy: 'lock-stu', status: 'submitted' }));
+  await assertFails(update(doc(db, 'submissions/mine'), { documentContent: { text: 'better' } }));
+  for (const fields of [{ submission: { status: 'done' } }, { recheck: null }, { submittedToLecturers: ['lock-lec'] }]) {
+    await assertFails(update(doc(db, 'groups/lock-g'), fields));
+  }
+  // The lecturer marks it as reviewed, and changes nothing else.
+  const lecturerDb = testEnvironment.authenticatedContext('lock-lec', { role: 'lecturer' }).firestore();
+  await assertSucceeds(update(doc(lecturerDb, 'submissions/mine'), { status: 'reviewed', reviewedAt: serverTimestamp() }));
+  await assertFails(update(doc(lecturerDb, 'submissions/mine'), { documentContent: { text: 'other' } }));
 });
 
 test('members cannot unlock a group or set the lock, claim or extension fields', async () => {
@@ -285,28 +291,36 @@ test('only members read or write a workspace', async () => {
   await assertSucceeds(setDoc(doc(member, 'groups/acc-g/presence/acc-stu'), { online: true }));
 });
 
-test('a new group must include its creator and starts unsubmitted and unlocked', async () => {
+test('clients never create a workspace: the backend does, and keeps the free limit', async () => {
   await seedAccess();
-  const db = student();
   const base = { name: 'New', memberIds: ['acc-stu'], lecturerIds: [], submittedToLecturers: [] };
-  await assertFails(setDoc(doc(db, 'groups/acc-new-g'), { ...base, memberIds: ['someone-else'] }));
-  await assertFails(setDoc(doc(db, 'groups/acc-new-g'), { ...base, submittedToLecturers: ['acc-lec'] }));
-  await assertFails(setDoc(doc(db, 'groups/acc-new-g'), { ...base, locked: true }));
-  await assertFails(setDoc(doc(db, 'groups/acc-new-g'), { ...base, extendedDeadline: '2026-12-01T00:00:00Z' }));
-  await assertSucceeds(setDoc(doc(db, 'groups/acc-new-g'), base));
+  await assertFails(setDoc(doc(student(), 'groups/acc-new-g'), base));
+  await assertFails(setDoc(doc(lecturer(), 'groups/acc-new-g'), { ...base, memberIds: [], lecturerIds: ['acc-lec'] }));
 });
 
-test('a lecturer cannot unlock a workspace for themselves; students submit and cannot take it back', async () => {
+test('a free workspace stops at 5 students, and the limit is the server\'s', async () => {
+  await seedAccess();
+  const people = (n) => ['acc-stu', ...Array.from({ length: n - 1 }, (_, i) => `p${i}`)];
+  const ref = doc(student(), 'groups/acc-g');
+  await assertSucceeds(update(ref, { memberIds: people(5) }));
+  await assertFails(update(ref, { memberIds: people(6) }));
+  await assertFails(update(ref, { maxPeople: 50 }));
+  await assertFails(update(ref, { ownerId: 'acc-stu' }));
+  await testEnvironment.withSecurityRulesDisabled((context) => updateDoc(doc(context.firestore(), 'groups/acc-g'), { maxPeople: 10, memberIds: people(12) }));
+  await assertSucceeds(update(ref, { memberIds: people(11) })); // over the limit, but shrinking
+  await assertFails(update(ref, { memberIds: people(12) }));
+});
+
+test('nobody unlocks a workspace for a lecturer from the browser', async () => {
   await seedAccess();
   // The old hole: any signed-in user adding themselves as a lecturer of any group.
   await assertFails(update(doc(as('acc-out', 'lecturer'), 'groups/acc-g'), {
     lecturerIds: arrayUnion('acc-out'), submittedToLecturers: arrayUnion('acc-out'),
   }));
   await assertFails(update(doc(as('acc-out', 'lecturer'), 'groups/acc-g'), { lecturerIds: arrayUnion('acc-out') }));
-  // A lecturer of the group can't unlock it before a student submits.
   await assertFails(update(doc(lecturer(), 'groups/acc-g'), { submittedToLecturers: arrayUnion('acc-lec') }));
-  // A student member submits to the lecturer (unlockLecturersForGroup).
-  await assertSucceeds(update(doc(student(), 'groups/acc-g'), { submittedToLecturers: arrayUnion('acc-lec') }));
+  await assertFails(update(doc(student(), 'groups/acc-g'), { submittedToLecturers: arrayUnion('acc-lec') }));
+  await seedAccess({ unlocked: true });
   await assertFails(update(doc(student(), 'groups/acc-g'), { submittedToLecturers: arrayRemove('acc-lec') }));
   await assertFails(update(doc(student(), 'groups/acc-g'), { submittedToLecturers: [] }));
 });
@@ -325,7 +339,7 @@ test('a lecturer reads workspace content and results only after submission, and 
   await assertFails(setDoc(doc(db, 'groups/acc-g/versions/acc-v2'), { fileId: 'acc-open' }));
 });
 
-test('a submitted file and its document are read-only; submitting is the last write', async () => {
+test('a submitted file and its document are read-only, and only the backend marks it', async () => {
   await seedAccess();
   const db = student();
   await assertSucceeds(getDoc(doc(db, 'documents/acc-done')));
@@ -334,10 +348,9 @@ test('a submitted file and its document are read-only; submitting is the last wr
   await assertFails(deleteDoc(doc(db, 'groups/acc-g/files/acc-done')));
   await assertFails(update(doc(db, 'documents/acc-done'), { text: 'after submit' }));
   await assertFails(deleteDoc(doc(db, 'documents/acc-done')));
-  // persistOpenFile writes the body first, then marks the file submitted.
   await assertSucceeds(update(doc(db, 'documents/acc-open'), { text: 'final text' }));
-  await assertSucceeds(update(doc(db, 'groups/acc-g/files/acc-open'), { submitted: true }));
-  await assertFails(update(doc(db, 'documents/acc-open'), { text: 'too late' }));
+  await assertFails(update(doc(db, 'groups/acc-g/files/acc-open'), { submitted: true }));
+  await assertFails(setDoc(doc(db, 'groups/acc-g/files/acc-new'), { name: 'x', submitted: true }));
 });
 
 test('a document body cannot be moved to another group', async () => {
@@ -353,12 +366,11 @@ test('version history is append-only', async () => {
   await assertFails(deleteDoc(doc(db, 'groups/acc-g/versions/acc-v1')));
 });
 
-test('analysis results (reports) are create-once', async () => {
+test('analysis results (reports) are never written by a client', async () => {
   await seedAccess({ unlocked: true });
   const db = student();
   await assertFails(setDoc(doc(db, 'reports/acc-r2'), { groupId: 'acc-g', userId: 'acc-stu2' }));
-  await assertSucceeds(setDoc(doc(db, 'reports/acc-r2'), { groupId: 'acc-g', userId: 'acc-stu' }));
-  await assertFails(setDoc(doc(db, 'reports/acc-r2'), { groupId: 'acc-g', userId: 'acc-stu', scores: { ai: 0 } }));
+  await assertFails(setDoc(doc(db, 'reports/acc-r2'), { groupId: 'acc-g', userId: 'acc-stu' }));
   await assertFails(update(doc(db, 'reports/acc-r1'), { suggestedGrade: 10 }));
   await assertFails(deleteDoc(doc(db, 'reports/acc-r1')));
   await assertFails(update(doc(lecturer(), 'reports/acc-r1'), { suggestedGrade: 1 }));
@@ -465,4 +477,324 @@ test('the group reads feedback but cannot change it; the author edits or deletes
   await assertFails(update(doc(lecturer(), 'groups/acc-g/feedback/fb2'), { quote: { exact: 'moved', prefix: '', suffix: '' } }));
   await assertSucceeds(update(doc(lecturer(), 'groups/acc-g/feedback/fb2'), { comment: 'Cite the 2023 report.' }));
   await assertSucceeds(deleteDoc(doc(lecturer(), 'groups/acc-g/feedback/fb2')));
+});
+
+// ——— Billing and colleges (backend/src/billing): clients read, only the backend writes ———
+
+const claims = (uid, extra) => testEnvironment.authenticatedContext(uid, extra).firestore();
+const superAdmin = () => claims('bill-sa', { role: 'superAdmin' });
+const collegeAdmin = (collegeId = 'col-a') => claims('bill-ca', { role: 'collegeAdmin', collegeId });
+const BILLING_DOCS = {
+  'colleges/col-a': { name: 'College A', emailDomain: 'a.edu.bt', adminUids: ['bill-ca'] },
+  'colleges/col-b': { name: 'College B', emailDomain: 'b.edu.bt', adminUids: [] },
+  'colleges/col-a/seats/bill-lec': { uid: 'bill-lec' },
+  'lecturerInvites/new@a.edu.bt': { email: 'new@a.edu.bt', collegeId: 'col-a' },
+  'collegeRequests/bill-req': { uid: 'bill-req', name: 'New School', status: 'pending' },
+  'plans/plan-on': { name: 'On sale', price: 100, hidden: false },
+  'plans/plan-off': { name: 'Hidden', price: 100, hidden: true },
+  'subscriptions/col-a': { collegeId: 'col-a', status: 'active' },
+  'subscriptions/col-b': { collegeId: 'col-b', status: 'active' },
+  'payments/pay-a': { collegeId: 'col-a', status: 'pending', journalNo: 'JN1' },
+  'payments/pay-b': { collegeId: 'col-b', status: 'pending', journalNo: 'JN2' },
+  'paymentSettings/current': { bank: 'Bank of Bhutan', graceDays: 7 },
+  'usage/col-a/months/2026-11': { total: 3 },
+  'usage/col-b/months/2026-11': { total: 9 },
+  'auditLog/entry-1': { action: 'Payment approved', actorUid: 'bill-sa' },
+};
+
+async function seedBilling() {
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    for (const [path, data] of Object.entries(BILLING_DOCS)) await setDoc(doc(db, path), data);
+  });
+}
+
+test('a superAdmin reads every billing collection and the audit log', async () => {
+  await seedBilling();
+  for (const path of Object.keys(BILLING_DOCS)) await assertSucceeds(getDoc(doc(superAdmin(), path)));
+});
+
+test('a collegeAdmin reads only their own college, its seats, invites, plan, payments and usage', async () => {
+  await seedBilling();
+  const db = collegeAdmin();
+  for (const path of ['colleges/col-a', 'colleges/col-a/seats/bill-lec', 'lecturerInvites/new@a.edu.bt',
+    'subscriptions/col-a', 'payments/pay-a', 'usage/col-a/months/2026-11', 'paymentSettings/current', 'plans/plan-on']) {
+    await assertSucceeds(getDoc(doc(db, path)));
+  }
+  for (const path of ['colleges/col-b', 'subscriptions/col-b', 'payments/pay-b', 'usage/col-b/months/2026-11',
+    'plans/plan-off', 'auditLog/entry-1', 'collegeRequests/bill-req']) {
+    await assertFails(getDoc(doc(db, path)));
+  }
+});
+
+test('a collegeAdmin without the collegeId claim reads no college data', async () => {
+  await seedBilling();
+  const db = claims('bill-ca2', { role: 'collegeAdmin' });
+  for (const path of ['colleges/col-a', 'subscriptions/col-a', 'payments/pay-a', 'usage/col-a/months/2026-11']) {
+    await assertFails(getDoc(doc(db, path)));
+  }
+});
+
+test('students and lecturers read no billing data; a lecturer may read their own seat', async () => {
+  await seedBilling();
+  for (const db of [claims('bill-stu', { role: 'student' }), claims('bill-lec', { role: 'lecturer', collegeId: 'col-a' })]) {
+    for (const path of ['colleges/col-a', 'lecturerInvites/new@a.edu.bt', 'plans/plan-on', 'subscriptions/col-a',
+      'payments/pay-a', 'paymentSettings/current', 'usage/col-a/months/2026-11', 'auditLog/entry-1']) {
+      await assertFails(getDoc(doc(db, path)));
+    }
+  }
+  await assertSucceeds(getDoc(doc(claims('bill-lec', { role: 'lecturer' }), 'colleges/col-a/seats/bill-lec')));
+  await assertFails(getDoc(doc(claims('bill-other', { role: 'lecturer' }), 'colleges/col-a/seats/bill-lec')));
+});
+
+test('only the person who asked, and a superAdmin, read a registration request', async () => {
+  await seedBilling();
+  const own = claims('bill-req', { role: 'student' });
+  await assertSucceeds(getDoc(doc(own, 'collegeRequests/bill-req')));
+  await assertFails(setDoc(doc(own, 'collegeRequests/bill-req'), { status: 'approved' }, { merge: true }));
+  await assertFails(getDoc(doc(claims('bill-stu', { role: 'student' }), 'collegeRequests/bill-req')));
+});
+
+test('no client writes billing data or the audit log, not even a superAdmin', async () => {
+  await seedBilling();
+  for (const db of [superAdmin(), collegeAdmin(), claims('bill-lec', { role: 'lecturer' })]) {
+    for (const path of Object.keys(BILLING_DOCS)) {
+      await assertFails(setDoc(doc(db, path), { status: 'approved' }, { merge: true }));
+      await assertFails(deleteDoc(doc(db, path)));
+    }
+    await assertFails(setDoc(doc(db, 'payments/new-pay'), { collegeId: 'col-a', status: 'approved' }));
+    await assertFails(setDoc(doc(db, 'auditLog/new-entry'), { action: 'Payment approved' }));
+  }
+});
+
+test('a collegeAdmin never reads student documents, reports, submissions or grades, even as a group member', async () => {
+  await seedAccess({ unlocked: true });
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await updateDoc(doc(db, 'groups/acc-g'), { memberIds: ['acc-stu', 'acc-stu2', 'bill-ca'] });
+    await setDoc(doc(db, 'groups/acc-g/grades/acc-stu'), { grade: 7, lecturerId: 'acc-lec' });
+    await setDoc(doc(db, 'groups/acc-g/overrides/o-ca'), { grade: 7, lecturerId: 'acc-lec' });
+    await setDoc(doc(db, 'analytics/acc-g/members/acc-stu'), { edits: 3 });
+    await setDoc(doc(db, 'submissions/ca-sub'), { workspaceId: 'acc-g', submittedBy: 'acc-stu', lecturerId: 'acc-lec' });
+  });
+  const db = collegeAdmin();
+  for (const path of [...ACC_CONTENT, 'documents/acc-done', 'groups/acc-g/grades/acc-stu', 'groups/acc-g/overrides/o-ca',
+    'analytics/acc-g/members/acc-stu', 'submissions/ca-sub']) {
+    await assertFails(getDoc(doc(db, path)));
+  }
+  await assertFails(setDoc(doc(db, 'documents/acc-open'), { fileId: 'acc-open', groupId: 'acc-g', text: 'x' }));
+  // The student members still read their own work.
+  await assertSucceeds(getDoc(doc(student(), 'documents/acc-open')));
+  await assertSucceeds(getDoc(doc(student(), 'groups/acc-g/grades/acc-stu')));
+});
+
+test('users cannot set their own collegeId or suspended flag', async () => {
+  await seedUser('self-1', { uid: 'self-1', name: 'Me' });
+  const db = as('self-1', 'lecturer');
+  await assertFails(update(doc(db, 'users/self-1'), { collegeId: 'col-a' }));
+  await assertFails(update(doc(db, 'users/self-1'), { suspended: false }));
+  await assertSucceeds(update(doc(db, 'users/self-1'), { name: 'New name' }));
+  await assertFails(setDoc(doc(as('self-2', 'lecturer'), 'users/self-2'), { name: 'X', collegeId: 'col-a' }));
+});
+
+test('email domains are private to the backend', async () => {
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'collegeDomains/cst.edu.bt'), { collegeId: 'col-a', name: 'CST' });
+  });
+  for (const db of [testEnvironment.unauthenticatedContext().firestore(), superAdmin()]) {
+    await assertFails(getDoc(doc(db, 'collegeDomains/cst.edu.bt')));
+    await assertFails(setDoc(doc(db, 'collegeDomains/evil.edu'), { collegeId: 'col-a', name: 'Fake' }));
+  }
+});
+
+test("a module group's assignment and deadline are the server's; its members keep the rest", async () => {
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    const base = { name: 'Team', memberIds: ['mod-stu'], lecturerIds: ['mod-lec'], submittedToLecturers: [], deadline: '2027-01-01T00:00:00Z' };
+    await setDoc(doc(context.firestore(), 'groups/mod-g'), { ...base, assignmentId: 'as-1', courseId: 'co-1' });
+    await setDoc(doc(context.firestore(), 'groups/free-g'), base);
+  });
+  const db = testEnvironment.authenticatedContext('mod-stu', { role: 'student' }).firestore();
+  await assertFails(update(doc(db, 'groups/mod-g'), { deadline: '2028-01-01T00:00:00Z' }));
+  await assertFails(update(doc(db, 'groups/mod-g'), { assignmentId: 'as-2' }));
+  // Places are the server's: nobody lets a friend in, leaves, or deletes the group.
+  await assertFails(update(doc(db, 'groups/mod-g'), { memberIds: ['mod-stu', 'friend'] }));
+  await assertFails(update(doc(db, 'groups/mod-g'), { memberIds: [] }));
+  await assertFails(update(doc(db, 'groups/mod-g'), { lecturerIds: ['mod-lec', 'someone'] }));
+  await assertFails(update(doc(db, 'groups/mod-g'), { memberNames: { 'mod-stu': 'Other' } }));
+  await assertFails(deleteDoc(doc(db, 'groups/mod-g')));
+  await assertFails(update(doc(db, 'groups/mod-g'), { submittedToLecturers: arrayUnion('mod-lec') }));
+  await assertFails(update(doc(db, 'groups/free-g'), { assignmentId: 'as-1' }));
+  await assertFails(setDoc(doc(db, 'groups/mod-new'), { name: 'X', memberIds: ['mod-stu'], lecturerIds: [], submittedToLecturers: [], assignmentId: 'as-1' }));
+  await assertSucceeds(update(doc(db, 'groups/mod-g'), { name: 'Renamed' }));
+  await assertSucceeds(update(doc(db, 'groups/free-g'), deadlineOf(Date.now() + HOUR)));
+});
+
+// ——— The deadline itself, without waiting for the server job ———
+
+const HOUR = 3600_000;
+const deadlineOf = (ms) => ({ deadline: new Date(ms).toISOString(), deadlineAt: Timestamp.fromMillis(ms), locked: false });
+
+async function seedDeadlineGroup(fields) {
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    for (const path of ['groups/dl-g/files/new', 'groups/dl-g/folders/new', 'groups/dl-g/versions/new',
+      'groups/dl-g/pasteEvents/new', 'documents/dl-new']) await deleteDoc(doc(db, path));
+    await setDoc(doc(db, 'groups/dl-g'), { name: 'Team', memberIds: ['dl-stu'], lecturerIds: ['dl-lec'], submittedToLecturers: [], ...fields });
+    await setDoc(doc(db, 'groups/dl-g/files/f1'), { name: 'Essay', submitted: false });
+    await setDoc(doc(db, 'groups/dl-g/folders/d1'), { name: 'Folder' });
+    await setDoc(doc(db, 'documents/dl-f1'), { fileId: 'dl-f1', groupId: 'dl-g', text: 'draft' });
+  });
+}
+
+const deadlineStudent = () => testEnvironment.authenticatedContext('dl-stu', { role: 'student' }).firestore();
+
+// Every student write the deadline stops. Creates and updates first, the deletes last.
+const studentWrites = (db) => [
+  () => setDoc(doc(db, 'groups/dl-g/files/new'), { name: 'new' }),
+  () => update(doc(db, 'groups/dl-g/files/f1'), { name: 'edited' }),
+  () => setDoc(doc(db, 'groups/dl-g/folders/new'), { name: 'new' }),
+  () => update(doc(db, 'groups/dl-g/folders/d1'), { name: 'edited' }),
+  () => setDoc(doc(db, 'groups/dl-g/versions/new'), { fileId: 'f1', content: 'x' }),
+  () => setDoc(doc(db, 'groups/dl-g/pasteEvents/new'), { fileId: 'f1', userId: 'dl-stu' }),
+  () => setDoc(doc(db, 'documents/dl-new'), { fileId: 'dl-new', groupId: 'dl-g', text: 'x' }),
+  () => update(doc(db, 'documents/dl-f1'), { text: 'edited' }),
+  () => deleteDoc(doc(db, 'documents/dl-f1')),
+  () => deleteDoc(doc(db, 'groups/dl-g/files/f1')),
+  () => deleteDoc(doc(db, 'groups/dl-g/folders/d1')),
+];
+
+test('students write until the deadline', async () => {
+  await seedDeadlineGroup(deadlineOf(Date.now() + HOUR));
+  for (const write of studentWrites(deadlineStudent())) await assertSucceeds(write());
+});
+
+test('after the deadline no student write gets in, even though the job has not locked the group', async () => {
+  await seedDeadlineGroup(deadlineOf(Date.now() - HOUR));
+  const db = deadlineStudent();
+  for (const write of studentWrites(db)) await assertFails(write());
+  await assertFails(deleteDoc(doc(db, 'groups/dl-g')));
+  await assertSucceeds(getDoc(doc(db, 'documents/dl-f1')));
+  await assertSucceeds(getDoc(doc(db, 'groups/dl-g/files/f1')));
+});
+
+test('an extension reopens writing until the new deadline, and then closes it', async () => {
+  const original = new Date(Date.now() - 2 * HOUR).toISOString();
+  const extendedTo = (ms) => ({ ...deadlineOf(ms), deadline: original, extendedDeadline: new Date(ms).toISOString() });
+  await seedDeadlineGroup(extendedTo(Date.now() + HOUR));
+  for (const write of studentWrites(deadlineStudent())) await assertSucceeds(write());
+  await seedDeadlineGroup(extendedTo(Date.now() - HOUR));
+  for (const write of studentWrites(deadlineStudent())) await assertFails(write());
+});
+
+test('a locked group stays closed whatever its deadline says', async () => {
+  await seedDeadlineGroup({ ...deadlineOf(Date.now() + HOUR), locked: true });
+  for (const write of studentWrites(deadlineStudent())) await assertFails(write());
+});
+
+test('a group from before deadlineAt, or with no deadline, still relies on the lock flag', async () => {
+  await seedDeadlineGroup({ deadline: '2026-01-01T00:00' });
+  await assertSucceeds(update(doc(deadlineStudent(), 'documents/dl-f1'), { text: 'edited' }));
+  await seedDeadlineGroup({ deadline: null, deadlineAt: null, locked: false });
+  await assertSucceeds(update(doc(deadlineStudent(), 'documents/dl-f1'), { text: 'edited' }));
+});
+
+test('members move a deadline only before it passes, and always with its timestamp', async () => {
+  const later = deadlineOf(Date.now() + 5 * HOUR);
+  const ref = () => doc(deadlineStudent(), 'groups/dl-g');
+
+  await seedDeadlineGroup(deadlineOf(Date.now() + HOUR));
+  await assertFails(update(ref(), { deadline: later.deadline, deadlineAt: deleteField() }));
+  await assertFails(update(ref(), { deadlineAt: 'tomorrow' }));
+  await assertFails(update(ref(), { deadline: null }));
+  await assertSucceeds(update(ref(), later));
+  await assertSucceeds(update(ref(), { deadline: null, deadlineAt: null }));
+
+  await seedDeadlineGroup(deadlineOf(Date.now() - HOUR));
+  await assertFails(update(ref(), later));
+  await assertFails(update(ref(), { deadline: null, deadlineAt: null }));
+
+  await seedDeadlineGroup({ ...deadlineOf(Date.now() + HOUR), extendedDeadline: new Date(Date.now() + HOUR).toISOString() });
+  await assertFails(update(ref(), later));
+
+  await seedDeadlineGroup({ ...deadlineOf(Date.now() + HOUR), assignmentId: 'as-1' });
+  await assertFails(update(ref(), later));
+});
+
+test('a client may only start the lock field as false', async () => {
+  const ref = () => doc(deadlineStudent(), 'groups/dl-g');
+  await seedDeadlineGroup({ deadline: '2026-01-01T00:00' });
+  await assertFails(update(ref(), { locked: true }));
+  await assertFails(update(ref(), { deadline: '2028-01-01T00:00', deadlineAt: Timestamp.fromMillis(Date.now() + HOUR) }));
+  await assertSucceeds(update(ref(), deadlineOf(Date.now() + HOUR)));
+  await assertFails(update(ref(), { locked: true }));
+  await assertFails(update(ref(), { locked: deleteField() }));
+});
+
+// ——— Firebase-only data model (docs/firestore-model.md) ———
+
+const MODEL_ROLES = () => [
+  superAdmin(),
+  collegeAdmin(),
+  claims('model-lec', { role: 'lecturer', collegeId: 'col-a' }),
+  claims('model-stu', { role: 'student', collegeId: 'col-a' }),
+];
+
+test('licences: read by super admins and that college\'s admin, written by no client', async () => {
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    for (const id of ['col-a', 'col-b']) {
+      await setDoc(doc(context.firestore(), `colleges/${id}`), { name: id });
+      await setDoc(doc(context.firestore(), `colleges/${id}/licences/l1`), { plan: 'standard', seats: 5 });
+    }
+  });
+  await assertSucceeds(getDoc(doc(superAdmin(), 'colleges/col-b/licences/l1')));
+  await assertSucceeds(getDocs(collection(collegeAdmin(), 'colleges/col-a/licences')));
+  await assertFails(getDoc(doc(collegeAdmin(), 'colleges/col-b/licences/l1')));
+  const [, , lecturer, student] = MODEL_ROLES();
+  await assertFails(getDoc(doc(lecturer, 'colleges/col-a/licences/l1')));
+  await assertFails(getDoc(doc(student, 'colleges/col-a/licences/l1')));
+  for (const db of MODEL_ROLES()) {
+    await assertFails(setDoc(doc(db, 'colleges/col-a/licences/l2'), { plan: 'standard', seats: 500 }));
+    await assertFails(update(doc(db, 'colleges/col-a/licences/l1'), { seats: 500 }));
+    await assertFails(deleteDoc(doc(db, 'colleges/col-a/licences/l1')));
+  }
+});
+
+test('classes, modules, assignments and the "taken" records are closed to every client', async () => {
+  const paths = [
+    'classes/c1', 'classes/c1/members/model-stu', 'courses/m1', 'courses/m1/announcements/a1',
+    'assignments/as1', 'assignments/as1/members/model-stu',
+    'classNames/k1', 'joinCodes/ABCDEFGH', 'studentClasses/model-stu', 'collegeSlugs/cst',
+  ];
+  await testEnvironment.withSecurityRulesDisabled(async (context) => {
+    for (const path of paths) await setDoc(doc(context.firestore(), path), { ownerId: 'model-lec', uid: 'model-stu' });
+  });
+  for (const db of MODEL_ROLES()) {
+    for (const path of paths) {
+      await assertFails(getDoc(doc(db, path)));
+      await assertFails(update(doc(db, path), { changed: true }));
+      await assertFails(deleteDoc(doc(db, path)));
+      await assertFails(setDoc(doc(db, `${path}-new`), { uid: 'model-stu' }));
+    }
+  }
+});
+
+test('analysisResults are write-once and never created by a client; read like a report', async () => {
+  const seed = (submittedToLecturers) =>
+    testEnvironment.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'groups/ar-g'), { memberIds: ['model-stu'], lecturerIds: ['model-lec'], submittedToLecturers });
+      await setDoc(doc(context.firestore(), 'analysisResults/ar-1'), { groupId: 'ar-g', aiScore: 10 });
+    });
+  await seed([]);
+  const [, , lecturer, student] = MODEL_ROLES();
+  await assertSucceeds(getDoc(doc(student, 'analysisResults/ar-1')));
+  await assertFails(getDoc(doc(lecturer, 'analysisResults/ar-1')));
+  await assertFails(getDoc(doc(claims('model-other', { role: 'student' }), 'analysisResults/ar-1')));
+  await assertFails(getDoc(doc(collegeAdmin(), 'analysisResults/ar-1')));
+  await seed(['model-lec']);
+  await assertSucceeds(getDoc(doc(lecturer, 'analysisResults/ar-1')));
+  for (const db of MODEL_ROLES()) {
+    await assertFails(setDoc(doc(db, 'analysisResults/ar-2'), { groupId: 'ar-g', aiScore: 0 }));
+    await assertFails(update(doc(db, 'analysisResults/ar-1'), { aiScore: 0 }));
+    await assertFails(deleteDoc(doc(db, 'analysisResults/ar-1')));
+  }
 });

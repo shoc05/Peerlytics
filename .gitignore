@@ -9,6 +9,7 @@ build/
 # Playwright output (npm run test:e2e:staging)
 playwright-report/
 test-results/
+visual-shots/
 
 # Environment / secrets — never commit (contains live API keys)
 .env
@@ -34,5 +35,5 @@ Thumbs.db
 .secrets.env
 secrets/
 
-# Local Alertmanager e-mail settings for infra/k8s/monitoring (see its README)
-infra/k8s/monitoring/values-local.yaml
+# Claude Code settings of one person
+.claude/settings.local.json

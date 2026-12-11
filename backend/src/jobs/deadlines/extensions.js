@@ -4,8 +4,7 @@
 //
 // Only a lecturer of that group may do it, and only while the workspace is still open:
 // once the deadline job has submitted and locked it, an extension would not undo that.
-// Every change is logged with who, when and why. Until the PostgreSQL audit_log table
-// (docs/db-schema.md) exists, the log is the server-only Firestore collection auditLog.
+// Every change is logged in auditLog with who, when and why.
 import express from 'express';
 import { z } from 'zod';
 import { createRequireAuth, requireRole } from '../../auth/middleware.js';
@@ -64,6 +63,8 @@ export function createExtensionRouter({ getClients = getAdmin, now = Date.now, t
         const from = previousMs == null ? null : new Date(previousMs).toISOString();
         tx.update(ref, {
           extendedDeadline: to,
+          deadlineAt: new Date(newMs), // what firestore.rules and the deadline job compare with
+          locked: false,
           extension: { deadline: to, previous: from, reason: body.data.reason, by: uid, at },
         });
         tx.set(db.collection('auditLog').doc(), {

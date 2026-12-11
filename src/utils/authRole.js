@@ -6,7 +6,7 @@ export const ROLES = ['superAdmin', 'collegeAdmin', 'lecturer', 'student'];
 /**
  * The user's role: the custom claim is the source of truth. Until migrate-roles.js has run,
  * older accounts only have users/{uid}.role, so fall back to that (admin -> superAdmin).
- * null means "no role yet": show the role picker.
+ * null means "not set up yet": AccountSetup.jsx asks the server for one.
  */
 export function resolveRole(claims, profile) {
   if (ROLES.includes(claims?.role)) return claims.role;
@@ -28,6 +28,9 @@ export function buildSessionUser({ fbUser, claims, profile }) {
     collegeId: resolveCollegeId(claims),
     groupId: profile?.groupId ?? null,
     classSection: profile?.classSection || '',
+    // Email/password accounts verify their address before using the app (signupLogic.js).
+    emailVerified: Boolean(fbUser.emailVerified),
+    hasPassword: (fbUser.providerData || []).some((p) => p?.providerId === 'password'),
   };
 }
 

@@ -1,4 +1,4 @@
-// The admin routes with a stubbed store and Firebase. The SQL is tested in store.pg.itest.js.
+// The admin routes with a stubbed store and Firebase. The store is tested in store.emulator.itest.js.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import express from 'express';
@@ -99,7 +99,7 @@ describe('who can use the admin routes', () => {
   }
 
   test('a superAdmin gets 503 when there is no database', async () => {
-    const s = await listen({ db: { pool: null } });
+    const s = await listen({});
     const res = await call('/admin/colleges', { base: `http://127.0.0.1:${s.address().port}` });
     await new Promise((resolve) => s.close(resolve));
     assert.deepEqual([res.status, res.body.code], [503, 'DATABASE_UNAVAILABLE']);
@@ -170,8 +170,8 @@ describe('licences', () => {
     assert.deepEqual(calls, []);
   });
 
-  test('a college id that is not a uuid is a 404', async () => {
-    const res = await call('/admin/colleges/nope/licences', { method: 'POST', body: LICENCE });
+  test('a college id that could not be a Firestore id is a 404', async () => {
+    const res = await call('/admin/colleges/no.pe/licences', { method: 'POST', body: LICENCE });
     assert.deepEqual([res.status, res.body.code], [404, 'NOT_FOUND']);
   });
 

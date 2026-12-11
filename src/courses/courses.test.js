@@ -4,8 +4,8 @@ import { COURSE_API_METHODS, isCourseApiReady } from './courseApi.js';
 import { COURSE_TABS, parseCourseTab, tabIndexAfterKey } from './tabs.js';
 import { DEFAULT_RUBRIC, RUBRIC_CRITERIA, rubricFromPercents, toPercentInputs } from './rubric.js';
 import { buildDeadline, parseDate } from './deadline.js';
-import { errorKey, listViewState } from './viewState.js';
-import { normalizeJoinCode, validateJoinCode } from './joinCode.js';
+import { errorKey, errorText, listViewState } from './viewState.js';
+import { joinLink, normalizeJoinCode, readPendingJoinCode, savePendingJoinCode, validateJoinCode } from './joinCode.js';
 import { COURSE_STRINGS, courseText } from './strings.js';
 import { formatDate } from '../utils/workspaceHelpers.js';
 
@@ -134,11 +134,35 @@ test('without the API a list is unavailable, never empty or filled', () => {
 });
 
 // ── joinCode ──
-test('join codes are trimmed and required, and otherwise left to the server', () => {
-  assert.equal(normalizeJoinCode('  abC-12 '), 'abC-12');
+test('join codes are tidied and required, and otherwise left to the server', () => {
+  assert.equal(normalizeJoinCode('  abC-12 3'), 'ABC123');
   assert.equal(normalizeJoinCode(null), '');
   assert.equal(validateJoinCode('   '), 'joinCodeRequired');
   assert.equal(validateJoinCode('x'), null);
+});
+
+test('a join link points at /join/<code> under the site base', () => {
+  assert.equal(joinLink('https://x.bt', '/', 'ABCD2345'), 'https://x.bt/join/ABCD2345');
+  assert.equal(joinLink('https://x.bt', '/peerlytics/', 'ABCD2345'), 'https://x.bt/peerlytics/join/ABCD2345');
+});
+
+test('a pending code waits in storage; blocked storage is harmless', () => {
+  const data = new Map();
+  const storage = { setItem: (k, v) => data.set(k, v), getItem: (k) => data.get(k) ?? null, removeItem: (k) => data.delete(k) };
+  assert.equal(readPendingJoinCode(storage), '');
+  savePendingJoinCode('abcd-2345', storage);
+  assert.equal(readPendingJoinCode(storage), 'ABCD2345');
+  savePendingJoinCode('', storage);
+  assert.equal(readPendingJoinCode(storage), '');
+  const blocked = { setItem() { throw new Error('off'); }, getItem() { throw new Error('off'); }, removeItem() { throw new Error('off'); } };
+  savePendingJoinCode('X', blocked);
+  assert.equal(readPendingJoinCode(blocked), '');
+});
+
+test('class errors show the server message; others use our own text', () => {
+  const t = courseText('en');
+  assert.equal(errorText(t, { status: 409, code: 'ALREADY_IN_CLASS', message: 'One class only.' }), 'One class only.');
+  assert.equal(errorText(t, { status: 500, message: 'stack trace' }), COURSE_STRINGS.en.errorGeneric);
 });
 
 // ── strings ──
@@ -167,7 +191,7 @@ test('every message key the course logic can return has text', () => {
 test('courseText fills placeholders and falls back to English', () => {
   assert.equal(courseText('en')('due', { date: '20/10/2026' }), 'Due 20/10/2026');
   assert.equal(courseText('dz')('title'), COURSE_STRINGS.dz.title);
-  assert.equal(courseText('fr')('title'), 'Courses');
+  assert.equal(courseText('fr')('title'), 'Modules');
   assert.equal(courseText('en')('openCourse', {}), 'Open {title}');
   assert.equal(courseText('en')('missingKey'), 'missingKey');
 });

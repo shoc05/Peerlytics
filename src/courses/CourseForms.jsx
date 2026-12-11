@@ -1,130 +1,61 @@
-// Course site forms. Each one calls a courseApi method passed in as `onSubmit` and shows
-// field errors next to the field and API errors under the form. `disabled` locks the form
-// (the course API isn't available) and `describedBy` points at the notice that says why.
+// Module forms. Each one calls a courseApi method passed in as `onSubmit` and shows field errors
+// next to the field and API errors under the form.
 import React, { useId, useState } from 'react';
-import { validateJoinCode, normalizeJoinCode } from './joinCode';
 import { buildDeadline } from './deadline';
 import { RUBRIC_CRITERIA, rubricFromPercents, toPercentInputs } from './rubric';
-import { errorKey } from './viewState';
+import { Field, FormFooter, describe, useSubmit } from './formParts';
+import { MAX_GROUPS, MAX_GROUP_SIZE } from '../utils/billing';
 
 const capitalise = (s) => s[0].toUpperCase() + s.slice(1);
 
-function useSubmit(t) {
-  const [busy, setBusy] = useState(false);
-  const [formError, setFormError] = useState(null);
-  const run = async (fn) => {
-    setBusy(true);
-    setFormError(null);
-    try {
-      await fn();
-      return true;
-    } catch (err) {
-      setFormError(t(errorKey(err)));
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, formError, run };
-}
-
-function Field({ id, label, error, hint, ui, children }) {
-  return (
-    <div>
-      <label htmlFor={id} className={ui.label}>{label}</label>
-      {children}
-      {hint && <p id={`${id}-hint`} className={`mt-1 text-xs ${ui.sub}`}>{hint}</p>}
-      {error && <p id={`${id}-error`} className={`mt-1 text-xs font-medium ${ui.error}`}>{error}</p>}
-    </div>
-  );
-}
-
-// aria props for an input inside <Field>
-const describe = (id, { error, hint, extra } = {}) => {
-  const ids = [hint && `${id}-hint`, error && `${id}-error`, extra].filter(Boolean).join(' ');
-  return { id, 'aria-invalid': error ? true : undefined, 'aria-describedby': ids || undefined };
-};
-
-function FormFooter({ ui, busy, disabled, label, busyLabel, formError, describedBy }) {
-  return (
-    <>
-      {formError && <p role="alert" className={`text-sm font-medium ${ui.error}`}>{formError}</p>}
-      <div>
-        <button type="submit" className={ui.primaryBtn} disabled={disabled || busy} aria-describedby={describedBy}>
-          {busy ? busyLabel : label}
-        </button>
-      </div>
-    </>
-  );
-}
-
-export function JoinCourseForm({ t, ui, disabled, describedBy, onSubmit }) {
+export function CreateCourseForm({ t, ui, classes, onSubmit }) {
   const id = useId();
-  const [code, setCode] = useState('');
-  const [error, setError] = useState(null);
-  const { busy, formError, run } = useSubmit(t);
-
-  const submit = async (e) => {
-    e.preventDefault();
-    const problem = validateJoinCode(code);
-    setError(problem && t(problem));
-    if (problem || disabled) return;
-    if (await run(() => onSubmit(normalizeJoinCode(code)))) setCode('');
-  };
-
-  return (
-    <form onSubmit={submit} noValidate className="grid gap-3">
-      <h2 className="m-0 text-base font-bold">{t('joinCourse')}</h2>
-      <Field id={`${id}-code`} label={t('joinCodeLabel')} hint={t('joinCodeHelp')} error={error} ui={ui}>
-        <input
-          {...describe(`${id}-code`, { error, hint: true, extra: describedBy })}
-          className={ui.input}
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-          autoComplete="off"
-          spellCheck={false}
-          maxLength={64}
-          disabled={disabled}
-        />
-      </Field>
-      <FormFooter ui={ui} busy={busy} disabled={disabled} label={t('joinButton')} busyLabel={t('joining')} formError={formError} describedBy={describedBy} />
-    </form>
-  );
-}
-
-export function CreateCourseForm({ t, ui, disabled, describedBy, onSubmit }) {
-  const id = useId();
-  const [values, setValues] = useState({ code: '', title: '', description: '' });
+  const [values, setValues] = useState({ classId: '', code: '', title: '', description: '' });
   const [errors, setErrors] = useState({});
   const { busy, formError, run } = useSubmit(t);
   const set = (key) => (e) => setValues((v) => ({ ...v, [key]: e.target.value }));
+  // The chosen class may have just been left or deleted; with one class there is nothing to choose.
+  const classId = classes.some((c) => c.id === values.classId) ? values.classId : classes.length === 1 ? classes[0].id : '';
 
   const submit = async (e) => {
     e.preventDefault();
     const next = {};
-    if (!values.code.trim()) next.code = t('fieldRequired');
-    if (!values.title.trim()) next.title = t('fieldRequired');
+    if (!classId) next.classId = t('fieldRequired');
+    if (values.code.trim().length < 2) next.code = t('fieldRequired');
+    if (values.title.trim().length < 2) next.title = t('fieldRequired');
     setErrors(next);
-    if (Object.keys(next).length || disabled) return;
-    const body = { code: values.code.trim(), title: values.title.trim(), description: values.description.trim() };
-    if (await run(() => onSubmit(body))) setValues({ code: '', title: '', description: '' });
+    if (Object.keys(next).length) return;
+    const body = { classId, code: values.code.trim(), title: values.title.trim(), description: values.description.trim() };
+    if (await run(() => onSubmit(body))) setValues({ classId, code: '', title: '', description: '' });
   };
 
+  if (classes.length === 0) {
+    return (
+      <>
+        <h2 className="m-0 mb-1 text-base font-bold">{t('createCourse')}</h2>
+        <p className={`m-0 text-sm ${ui.sub}`}>{t('needClassFirst')}</p>
+      </>
+    );
+  }
   return (
     <form onSubmit={submit} noValidate className="grid gap-3">
       <h2 className="m-0 text-base font-bold">{t('createCourse')}</h2>
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-        <Field id={`${id}-code`} label={t('courseCode')} error={errors.code} ui={ui}>
-          <input {...describe(`${id}-code`, { error: errors.code, extra: describedBy })} className={ui.input} value={values.code} onChange={set('code')} maxLength={32} disabled={disabled} />
-        </Field>
-        <Field id={`${id}-title`} label={t('courseTitle')} error={errors.title} ui={ui}>
-          <input {...describe(`${id}-title`, { error: errors.title, extra: describedBy })} className={ui.input} value={values.title} onChange={set('title')} maxLength={200} disabled={disabled} />
-        </Field>
-      </div>
-      <Field id={`${id}-desc`} label={t('courseDescription')} ui={ui}>
-        <textarea {...describe(`${id}-desc`, { extra: describedBy })} className={ui.input} rows={3} value={values.description} onChange={set('description')} maxLength={5000} disabled={disabled} />
+      <Field id={`${id}-class`} label={t('classLabel')} error={errors.classId} ui={ui}>
+        <select {...describe(`${id}-class`, { error: errors.classId })} className={ui.input} value={classId} onChange={set('classId')}>
+          {classes.length > 1 && <option value="">—</option>}
+          {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
       </Field>
-      <FormFooter ui={ui} busy={busy} disabled={disabled} label={t('createButton')} busyLabel={t('creating')} formError={formError} describedBy={describedBy} />
+      <Field id={`${id}-code`} label={t('courseCode')} error={errors.code} ui={ui}>
+        <input {...describe(`${id}-code`, { error: errors.code })} className={`${ui.input} uppercase`} value={values.code} onChange={set('code')} maxLength={20} autoComplete="off" />
+      </Field>
+      <Field id={`${id}-title`} label={t('courseTitle')} error={errors.title} ui={ui}>
+        <input {...describe(`${id}-title`, { error: errors.title })} className={ui.input} value={values.title} onChange={set('title')} maxLength={200} autoComplete="off" />
+      </Field>
+      <Field id={`${id}-desc`} label={t('courseDescription')} ui={ui}>
+        <textarea {...describe(`${id}-desc`)} className={ui.input} rows={3} value={values.description} onChange={set('description')} maxLength={5000} />
+      </Field>
+      <FormFooter ui={ui} busy={busy} label={t('createButton')} busyLabel={t('creating')} formError={formError} />
     </form>
   );
 }
@@ -155,26 +86,32 @@ export function AnnouncementForm({ t, ui, onSubmit }) {
 
 export function AssignmentForm({ t, ui, onSubmit }) {
   const id = useId();
-  const empty = () => ({ title: '', date: '', time: '', weights: toPercentInputs() });
+  const empty = () => ({ title: '', brief: '', date: '', time: '', groupCount: '10', groupSize: '5', weights: toPercentInputs() });
   const [values, setValues] = useState(empty);
   const [errors, setErrors] = useState({});
   const { busy, formError, run } = useSubmit(t);
   const set = (key) => (e) => setValues((v) => ({ ...v, [key]: e.target.value }));
   const setWeight = (key) => (e) => setValues((v) => ({ ...v, weights: { ...v.weights, [key]: e.target.value } }));
   const { total } = rubricFromPercents(values.weights);
+  const whole = (value, max) => (/^\d{1,3}$/.test(value.trim()) && Number(value) >= 1 && Number(value) <= max ? Number(value) : null);
+  const groupCount = whole(values.groupCount, MAX_GROUPS);
+  const groupSize = whole(values.groupSize, MAX_GROUP_SIZE);
 
   const submit = async (e) => {
     e.preventDefault();
     const next = {};
-    if (!values.title.trim()) next.title = t('fieldRequired');
+    if (values.title.trim().length < 2) next.title = t('fieldRequired');
+    if (!values.brief.trim()) next.brief = t('fieldRequired');
     const { deadline, error } = buildDeadline(values.date, values.time);
     if (error === 'timeInvalid') next.time = t(error);
     else if (error) next.date = t(error);
+    if (!groupCount) next.groupCount = t('groupCountInvalid', { max: MAX_GROUPS });
+    if (!groupSize) next.groupSize = t('groupSizeInvalid', { max: MAX_GROUP_SIZE });
     const { rubric, errors: rubricErrors } = rubricFromPercents(values.weights);
     for (const [k, v] of Object.entries(rubricErrors)) next[k] = t(v);
     setErrors(next);
     if (Object.keys(next).length) return;
-    const body = { title: values.title.trim(), deadline: deadline.toISOString(), rubric };
+    const body = { title: values.title.trim(), brief: values.brief.trim(), deadline: deadline.toISOString(), rubric, groupCount, groupSize };
     if (await run(() => onSubmit(body))) setValues(empty());
   };
 
@@ -184,6 +121,9 @@ export function AssignmentForm({ t, ui, onSubmit }) {
       <Field id={`${id}-title`} label={t('assignmentTitle')} error={errors.title} ui={ui}>
         <input {...describe(`${id}-title`, { error: errors.title })} className={ui.input} value={values.title} onChange={set('title')} maxLength={200} />
       </Field>
+      <Field id={`${id}-brief`} label={t('instructions')} error={errors.brief} ui={ui}>
+        <textarea {...describe(`${id}-brief`, { error: errors.brief })} className={ui.input} rows={4} value={values.brief} onChange={set('brief')} maxLength={20000} />
+      </Field>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field id={`${id}-date`} label={t('deadlineDate')} error={errors.date} ui={ui}>
           <input {...describe(`${id}-date`, { error: errors.date })} className={ui.input} value={values.date} onChange={set('date')} placeholder="dd/mm/yyyy" inputMode="numeric" autoComplete="off" maxLength={10} />
@@ -192,6 +132,17 @@ export function AssignmentForm({ t, ui, onSubmit }) {
           <input {...describe(`${id}-time`, { error: errors.time })} className={ui.input} value={values.time} onChange={set('time')} placeholder="hh:mm" inputMode="numeric" autoComplete="off" maxLength={5} />
         </Field>
       </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field id={`${id}-groups`} label={t('groupCount')} error={errors.groupCount} ui={ui}>
+          <input {...describe(`${id}-groups`, { error: errors.groupCount })} className={ui.input} value={values.groupCount} onChange={set('groupCount')} inputMode="numeric" autoComplete="off" maxLength={2} />
+        </Field>
+        <Field id={`${id}-size`} label={t('groupSize')} error={errors.groupSize} ui={ui}>
+          <input {...describe(`${id}-size`, { error: errors.groupSize })} className={ui.input} value={values.groupSize} onChange={set('groupSize')} inputMode="numeric" autoComplete="off" maxLength={2} />
+        </Field>
+      </div>
+      <p aria-live="polite" className={`m-0 text-xs font-semibold ${ui.sub}`}>
+        {groupCount && groupSize ? t('groupTotal', { groups: groupCount, size: groupSize, places: groupCount * groupSize }) : ''}
+      </p>
       <fieldset className="m-0 p-0 border-0 grid gap-2" aria-describedby={`${id}-rubric-help ${id}-rubric-total`}>
         <legend className={`${ui.label} mb-1`}>{t('rubricWeights')}</legend>
         <p id={`${id}-rubric-help`} className={`m-0 text-xs ${ui.sub}`}>{t('rubricHelp')}</p>
@@ -210,3 +161,4 @@ export function AssignmentForm({ t, ui, onSubmit }) {
     </form>
   );
 }
+

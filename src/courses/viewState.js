@@ -1,5 +1,17 @@
 // Turns API state into what a course screen shows. Error keys are entries in ./strings.js.
 
+// The server explains these in plain words ("You are already in a class..."), so show its message.
+const SERVER_MESSAGES = new Set([
+  'CLASS_NOT_FOUND', 'CLASS_NAME_TAKEN', 'CLASS_NOT_EMPTY', 'CLASS_OWNER_STAYS', 'TEACHES_MODULES', 'JOIN_CODE_INVALID',
+  'JOINING_CLOSED', 'ALREADY_IN_CLASS', 'TOO_MANY_TRIES', 'MEMBER_NOT_FOUND', 'ASSIGNMENT_NOT_FOUND', 'DEADLINE_IN_PAST',
+  'DEADLINE_PASSED', 'GROUP_NOT_FOUND', 'GROUP_FULL', 'GROUPS_CLOSED', 'ALREADY_IN_GROUP', 'TOO_MANY_GROUPS', 'PLAN_NEEDED', 'DATABASE_UNAVAILABLE',
+]);
+
+/** The text to show for a failed call: the server's own message, or one from ./strings.js. */
+export function errorText(t, err) {
+  return SERVER_MESSAGES.has(err?.code) && err.message ? err.message : t(errorKey(err));
+}
+
 /** Message key for an ApiError (src/api/client.js; codes from docs/auth-contract.md). */
 export function errorKey(err) {
   if (!err) return null;

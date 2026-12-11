@@ -1,0 +1,236 @@
+// Billing routes for super admins (/api/billing/*) and college routes for college admins
+// (/api/college/*). Every route needs a Firebase ID token and the role, checked here and not only
+// in the UI; Firestore rules keep clients from writing any of this data themselves.
+// A college admin only ever reaches their own college: its id comes from their token's claim.
+import express from 'express';
+import { sendError, zodDetails } from '../auth/errors.js';
+import { getAdmin } from '../auth/firebaseAdmin.js';
+import { createRequireAuth, requireRole } from '../auth/middleware.js';
+import { limitPerUser } from '../auth/limitPerUser.js';
+import { createMailer } from './mailer.js';
+import {
+  appointBody,
+  collegeBody,
+  emailBody,
+  extendBody,
+  grantBody,
+  idParam,
+  paymentBody,
+  planBody,
+  reasonBody,
+  registrationBody,
+  settingsBody,
+  suspendBody,
+} from './schemas.js';
+import { createBillingStore, StoreError } from './store.js';
+
+const wrap = (fn) => (req, res, next) =>
+  fn(req, res, next).catch((err) => {
+    if (err instanceof StoreError) return sendError(res, err.status, err.code);
+    return next(err);
+  });
+
+function parse(schema, value, res) {
+  const out = schema.safeParse(value);
+  if (!out.success) {
+    sendError(res, 400, 'INVALID_BODY', zodDetails(out.error));
+    return null;
+  }
+  return out.data;
+}
+
+/**
+ * @param {{ getClients?: typeof getAdmin,
+ *           makeStore?: (clients: { auth: any, db: any }) => ReturnType<typeof createBillingStore> }} deps
+ */
+export function createBillingRouter({ getClients = getAdmin, makeStore } = {}) {
+  const router = express.Router();
+  const requireAuth = createRequireAuth(() => getClients()?.auth ?? null);
+  const mailer = createMailer();
+  const build = makeStore ?? ((clients) => createBillingStore({ ...clients, mailer }));
+  let cached = null;
+  const store = () => {
+    const clients = getClients();
+    if (!clients) return null;
+    if (!cached || cached.clients !== clients) cached = { clients, store: build(clients) };
+    return cached.store;
+  };
+
+  // The signed-in admin with their display name for the audit log.
+  const withActor = wrap(async (req, res, next) => {
+    const s = store();
+    if (!s) return sendError(res, 503, 'AUTH_UNAVAILABLE');
+    req.store = s;
+    const { db } = getClients();
+    const profile = await db.collection('users').doc(req.user.uid).get();
+    req.actor = { ...req.user, name: profile.exists ? profile.get('name') || req.user.email : req.user.email };
+    return next();
+  });
+
+  const superAdmin = [requireAuth, requireRole('superAdmin'), withActor];
+  const collegeAdmin = [
+    requireAuth,
+    requireRole('collegeAdmin'),
+    (req, res, next) => (req.user.collegeId ? next() : sendError(res, 403, 'NO_COLLEGE')),
+    withActor,
+  ];
+
+  const id = (req, res, name = 'id') => {
+    const out = idParam.safeParse(req.params[name]);
+    if (!out.success) {
+      sendError(res, 404, 'NOT_FOUND');
+      return null;
+    }
+    return out.data;
+  };
+
+  // ── super admin ────────────────────────────────────────────────────────────────────────
+  router.post('/billing/payments/:id/approve', superAdmin, wrap(async (req, res) => {
+    const paymentId = id(req, res);
+    if (!paymentId) return undefined;
+    return res.json(await req.store.approvePayment(paymentId, req.actor));
+  }));
+
+  router.post('/billing/payments/:id/reject', superAdmin, wrap(async (req, res) => {
+    const paymentId = id(req, res);
+    const body = paymentId && parse(reasonBody, req.body, res);
+    if (!body) return undefined;
+    return res.json(await req.store.rejectPayment(paymentId, body.reason, req.actor));
+  }));
+
+  router.post('/billing/subscriptions/grant', superAdmin, wrap(async (req, res) => {
+    const body = parse(grantBody, req.body, res);
+    if (!body) return undefined;
+    return res.status(201).json(await req.store.grant(body, req.actor));
+  }));
+
+  router.post('/billing/subscriptions/:id/extend', superAdmin, wrap(async (req, res) => {
+    const collegeId = id(req, res);
+    const body = collegeId && parse(extendBody, req.body ?? {}, res);
+    if (!body) return undefined;
+    return res.json(await req.store.extend(collegeId, body.reason, req.actor));
+  }));
+
+  router.post('/billing/subscriptions/:id/revoke', superAdmin, wrap(async (req, res) => {
+    const collegeId = id(req, res);
+    const body = collegeId && parse(reasonBody, req.body, res);
+    if (!body) return undefined;
+    return res.json(await req.store.revoke(collegeId, body.reason, req.actor));
+  }));
+
+  router.post('/billing/plans', superAdmin, wrap(async (req, res) => {
+    const body = parse(planBody, req.body, res);
+    if (!body) return undefined;
+    return res.status(201).json(await req.store.createPlan(body, req.actor));
+  }));
+
+  router.put('/billing/plans/:id', superAdmin, wrap(async (req, res) => {
+    const planId = id(req, res);
+    const body = planId && parse(planBody, req.body, res);
+    if (!body) return undefined;
+    return res.json(await req.store.updatePlan(planId, body, req.actor));
+  }));
+
+  router.put('/billing/settings', superAdmin, wrap(async (req, res) => {
+    const body = parse(settingsBody, req.body, res);
+    if (!body) return undefined;
+    return res.json(await req.store.saveSettings(body, req.actor));
+  }));
+
+  router.post('/billing/colleges', superAdmin, wrap(async (req, res) => {
+    const body = parse(collegeBody, req.body, res);
+    if (!body) return undefined;
+    return res.status(201).json(await req.store.createCollege(body, req.actor));
+  }));
+
+  router.post('/billing/college-requests/:id/approve', superAdmin, wrap(async (req, res) => {
+    const uid = id(req, res);
+    if (!uid) return undefined;
+    return res.json(await req.store.approveRequest(uid, req.actor));
+  }));
+
+  router.post('/billing/college-requests/:id/reject', superAdmin, wrap(async (req, res) => {
+    const uid = id(req, res);
+    const body = uid && parse(reasonBody, req.body, res);
+    if (!body) return undefined;
+    return res.json(await req.store.rejectRequest(uid, body.reason, req.actor));
+  }));
+
+  router.post('/billing/colleges/:id/admins', superAdmin, wrap(async (req, res) => {
+    const collegeId = id(req, res);
+    const body = collegeId && parse(appointBody, req.body, res);
+    if (!body) return undefined;
+    return res.json(await req.store.appointCollegeAdmin(collegeId, body, req.actor));
+  }));
+
+  router.post('/billing/users/:id/suspension', superAdmin, wrap(async (req, res) => {
+    const uid = id(req, res);
+    const body = uid && parse(suspendBody, req.body, res);
+    if (!body) return undefined;
+    return res.json(await req.store.setSuspended(uid, body, req.actor));
+  }));
+
+  // ── a free account asking to register its institution ───────────────────────────────────
+  const limitRequests = limitPerUser({ max: 5, windowMs: 10 * 60_000 });
+  router.post('/college-requests', requireAuth, requireRole('student'), limitRequests, withActor, wrap(async (req, res) => {
+    const body = parse(registrationBody, req.body, res);
+    if (!body) return undefined;
+    return res.status(201).json(await req.store.requestCollege(req.user, body));
+  }));
+
+  // ── college admin (own college only) ───────────────────────────────────────────────────
+  router.get('/college/overview', collegeAdmin, wrap(async (req, res) => {
+    res.json(await req.store.overview(req.user.collegeId));
+  }));
+
+  router.get('/college/lecturers', collegeAdmin, wrap(async (req, res) => {
+    res.json(await req.store.lecturers(req.user.collegeId));
+  }));
+
+  router.post('/college/invites', collegeAdmin, wrap(async (req, res) => {
+    const body = parse(emailBody, req.body, res);
+    if (!body) return undefined;
+    return res.status(201).json(await req.store.invite(req.user.collegeId, body.email, req.actor));
+  }));
+
+  router.delete('/college/invites/:email', collegeAdmin, wrap(async (req, res) => {
+    const body = parse(emailBody, { email: req.params.email }, res);
+    if (!body) return undefined;
+    return res.json(await req.store.withdrawInvite(req.user.collegeId, body.email, req.actor));
+  }));
+
+  router.delete('/college/lecturers/:id', collegeAdmin, wrap(async (req, res) => {
+    const uid = id(req, res);
+    if (!uid) return undefined;
+    return res.json(await req.store.removeLecturer(req.user.collegeId, uid, req.actor));
+  }));
+
+  router.put('/college/seats/:id', collegeAdmin, wrap(async (req, res) => {
+    const uid = id(req, res);
+    if (!uid) return undefined;
+    return res.json(await req.store.assignSeat(req.user.collegeId, uid, req.actor));
+  }));
+
+  router.delete('/college/seats/:id', collegeAdmin, wrap(async (req, res) => {
+    const uid = id(req, res);
+    if (!uid) return undefined;
+    return res.json(await req.store.removeSeat(req.user.collegeId, uid, req.actor));
+  }));
+
+  router.get('/college/courses', collegeAdmin, wrap(async (req, res) => {
+    res.json({ courses: await req.store.courses(req.user.collegeId) });
+  }));
+
+  router.get('/college/usage', collegeAdmin, wrap(async (req, res) => {
+    const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : undefined;
+    res.json(await req.store.usage(req.user.collegeId, month));
+  }));
+
+  router.post('/college/payments', collegeAdmin, wrap(async (req, res) => {
+    const body = parse(paymentBody, req.body, res);
+    if (!body) return undefined;
+    return res.status(201).json(await req.store.submitPayment(req.user.collegeId, req.actor, body));
+  }));
+
+  return router;
+}

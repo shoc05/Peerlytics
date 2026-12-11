@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { filterCourses, groupOf, placesOf, upcomingDeadlines } from './courseList.js';
+
+const courses = [
+  { id: 'a', code: 'CTE101', title: 'Programming', lecturerName: 'Karma', classId: 'x', className: '1IT', nextAssignment: { title: 'Late', deadline: '2027-03-01T00:00:00Z' } },
+  { id: 'b', code: 'MAT101', title: 'Maths', lecturerName: 'Dawa', classId: 'y', className: '4EE', nextAssignment: { title: 'Soon', deadline: '2027-01-01T00:00:00Z' } },
+  { id: 'c', code: 'ENG101', title: 'English', lecturerName: 'Dawa', classId: 'y', className: '4EE', nextAssignment: null },
+];
+const ids = (list) => list.map((c) => c.id);
+
+test('modules are filtered by class and by every search word', () => {
+  assert.deepEqual(ids(filterCourses(courses)), ['a', 'b', 'c']);
+  assert.deepEqual(ids(filterCourses(courses, { classId: 'y' })), ['b', 'c']);
+  assert.deepEqual(ids(filterCourses(courses, { search: ' dawa  ENG ' })), ['c']);
+  assert.deepEqual(ids(filterCourses(courses, { classId: 'x', search: 'maths' })), []);
+});
+
+test('deadlines are soonest first, without modules that have none', () => {
+  assert.deepEqual(ids(upcomingDeadlines(courses)), ['b', 'a']);
+  assert.deepEqual(ids(upcomingDeadlines(courses, 1)), ['b']);
+});
+
+test('a student has a group per assignment, and places are counted', () => {
+  const groups = [
+    { id: 'g1', assignmentId: 'as1', status: 'submitted', members: [{ uid: 's1' }, { uid: 's2' }] },
+    { id: 'g2', assignmentId: 'as1', status: 'open', members: [] },
+  ];
+  assert.equal(groupOf({ groups }, 'as1', 's1').id, 'g1');
+  assert.equal(groupOf({ groups }, 'as2', 's1'), null);
+  assert.equal(groupOf({ groups }, 'as1', 's3'), null);
+  assert.deepEqual(placesOf({ groupSize: 5 }, groups), { taken: 2, places: 10, submitted: 1 });
+});

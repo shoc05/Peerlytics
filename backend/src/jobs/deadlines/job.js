@@ -1,14 +1,16 @@
-// Server-side deadline enforcement (step 1.6). Every minute: find group workspaces past their
-// (extended) deadline, submit each unsubmitted file the way the app does, then lock the group.
-// The browser countdown and its auto-submit stay; whichever runs first wins, and files the
-// browser already submitted are skipped.
+// Server-side deadline enforcement (step 1.6). Every minute: find open workspaces past their
+// deadline, submit each unsubmitted file the way the app does, then lock the group.
+// A group that already handed in is only locked, and so is a free workspace: submitting, the AI
+// check and grading belong to workspaces made under a plan (submissions/store.js).
 //
-// With PostgreSQL (`pg`, a store from postgres.js), workspaces in the `workspaces` table take
-// their deadline from the assignment or the group's latest extension, and the job also records
-// the submission there and sets the workspace to `locked`. Groups that only exist in Firestore
-// keep the Firestore deadline, and without DATABASE_URL the job works on Firestore alone.
+// Each run asks Firestore only for the groups that are due (queries.js), so it costs one read
+// when there is nothing to do. The query has no lower time limit: after a restart, or when a
+// sleeping host wakes, the first run finds every deadline that was missed.
 import { DEFAULT_TIMEZONE, effectiveDeadlineMs, isDue } from './time.js';
-import { describeSubmission, submitFile } from './submit.js';
+import { dueGroups } from './queries.js';
+import { checksPerSubmission } from '../../billing/usage.js';
+import { isDone, isRunning } from '../../submissions/store.js';
+import { AUTO_SUBMITTER, reportIdOf, submitItem } from '../../submissions/write.js';
 
 export const INTERVAL_MS = 60_000;
 // A claim older than this is treated as a crashed run and taken over.
@@ -16,16 +18,16 @@ export const CLAIM_LEASE_MS = 10 * 60_000;
 
 /**
  * Claim a due group in a transaction so two backends (or two ticks) never submit it twice.
- * Returns the group data when this run owns it, otherwise null. `due` defaults to the Firestore
- * deadline; PostgreSQL workspaces pass their own check, since PostgreSQL already found them due.
+ * Returns the group data when this run owns it, otherwise null.
  */
-export async function claimGroup({ db, groupId, nowMs, timeZone, due = (group) => isDue(group, nowMs, timeZone) }) {
+export async function claimGroup({ db, groupId, nowMs, timeZone }) {
   const ref = db.collection('groups').doc(groupId);
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) return null;
     const group = snap.data();
-    if (!due(group)) return null;
+    if (!isDue(group, nowMs, timeZone)) return null;
+    if (isRunning(group.submission, nowMs)) return null; // a student pressed Submit just in time
     const claim = group.autoSubmit;
     if (claim?.status === 'running' && nowMs - (claim.claimedAtMs || 0) < CLAIM_LEASE_MS) return null;
     tx.update(ref, {
@@ -35,7 +37,7 @@ export async function claimGroup({ db, groupId, nowMs, timeZone, due = (group) =
   });
 }
 
-async function lockGroup({ db, groupId, nowMs, timeZone, deadlineMs, submittedFileIds, skippedFileIds }) {
+async function lockGroup({ db, groupId, nowMs, timeZone, submittedFileIds, skippedFileIds, reportId }) {
   const ref = db.collection('groups').doc(groupId);
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -45,7 +47,7 @@ async function lockGroup({ db, groupId, nowMs, timeZone, deadlineMs, submittedFi
       locked: true,
       lockedAt: new Date(nowMs).toISOString(),
       lockedBy: 'deadline',
-      lockedDeadline: new Date(deadlineMs ?? effectiveDeadlineMs(group, timeZone)).toISOString(),
+      lockedDeadline: new Date(effectiveDeadlineMs(group, timeZone)).toISOString(),
       autoSubmit: {
         status: 'done',
         claimedAtMs: group.autoSubmit?.claimedAtMs ?? nowMs,
@@ -55,8 +57,9 @@ async function lockGroup({ db, groupId, nowMs, timeZone, deadlineMs, submittedFi
         skippedFileIds,
       },
     };
-    // Same unlock as unlockLecturersForGroup: lecturers can read the workspace after submission.
-    if (submittedFileIds.length && lecturerIds.length) {
+    if (reportId) {
+      update.submission = { status: 'done', auto: true, at: new Date(nowMs).toISOString(), by: AUTO_SUBMITTER.uid, byName: AUTO_SUBMITTER.name, reportId };
+      // Lecturers can read the workspace from now on.
       update.submittedToLecturers = [...new Set([...(group.submittedToLecturers || []), ...lecturerIds])];
     }
     tx.update(ref, update);
@@ -74,19 +77,29 @@ async function recordFailure({ db, groupId, nowMs, log, err }) {
 }
 
 /** Submit and lock one claimed group. Errors are recorded on the group and retried next tick. */
-export async function processGroup({ db, groupId, group, analyze, nowMs, timeZone, deadlineMs, log }) {
+export async function processGroup({ db, groupId, group, analyze, nowMs, timeZone, log }) {
   const groupRef = db.collection('groups').doc(groupId);
   try {
-    const filesSnap = await groupRef.collection('files').get();
+    const handsIn = group.collegeId && !isDone(group.submission);
+    const files = handsIn ? (await groupRef.collection('files').get()).docs : [];
+    let budget = checksPerSubmission(); // many files can't cost more than one long submission
+    let reportId = null;
     const submittedFileIds = [];
     const skippedFileIds = [];
-    for (const fileDoc of filesSnap.docs) {
+    for (const fileDoc of files) {
       const file = { id: fileDoc.id, ...fileDoc.data() };
-      if (file.submitted === true) continue; // the browser (or an earlier run) already did it
-      const result = await submitFile({ db, groupId, group, file, analyze, nowMs, log });
+      if (file.submitted === true) {
+        reportId ??= reportIdOf(AUTO_SUBMITTER, groupId, file.id); // an earlier run already did it
+        continue;
+      }
+      const item = { id: file.id, type: 'file', name: file.name || 'Document', files: [file] };
+      const result = await submitItem({ db, groupId, group, item, by: AUTO_SUBMITTER, budget, analyze, nowMs, log });
       (result.submitted ? submittedFileIds : skippedFileIds).push(file.id);
+      if (!result.submitted) continue;
+      reportId ??= result.reportId;
+      budget -= result.checks;
     }
-    await lockGroup({ db, groupId, nowMs, timeZone, deadlineMs, submittedFileIds, skippedFileIds });
+    await lockGroup({ db, groupId, nowMs, timeZone, submittedFileIds, skippedFileIds, reportId });
     log(`[deadlines] locked ${groupId}: submitted ${submittedFileIds.length}, skipped ${skippedFileIds.length}`);
     return { groupId, submittedFileIds, skippedFileIds };
   } catch (err) {
@@ -94,67 +107,24 @@ export async function processGroup({ db, groupId, group, analyze, nowMs, timeZon
   }
 }
 
-/**
- * One PostgreSQL workspace past its deadline: submit and lock it in Firestore as above, then
- * record the submission and lock the row. Until the PostgreSQL commit succeeds the row stays
- * `open`, so a failure anywhere is retried next tick; the Firestore steps are safe to repeat.
- */
-export async function processWorkspace({ db, pg, workspace, analyze, nowMs, timeZone, log }) {
-  const { id: groupId, deadlineMs, extended, memberIds } = workspace;
-  let result = { groupId, submittedFileIds: [], skippedFileIds: [] };
-  let submission = null;
-
-  const exists = (await db.collection('groups').doc(groupId).get()).exists;
-  if (exists) {
-    // Locked in Firestore but still open here means an earlier run stopped before PostgreSQL.
-    const group = await claimGroup({ db, groupId, nowMs, timeZone, due: () => true });
-    if (!group) return null; // another run holds the claim
-    result = await processGroup({ db, groupId, group, analyze, nowMs, timeZone, deadlineMs, log });
-    if (result.error) return result;
-  }
-
-  try {
-    if (exists) submission = await describeSubmission({ db, groupId, memberIds });
-    const recorded = await pg.lockAtDeadline({ workspaceId: groupId, nowMs, deadlineMs, extended, submission });
-    if (recorded.status === 'skipped') log(`[deadlines] ${groupId} was already ${recorded.reason} in PostgreSQL`);
-    return { ...result, postgres: recorded };
-  } catch (err) {
-    return recordFailure({ db, groupId, nowMs, log, err });
-  }
-}
-
-/** One pass over all groups. Returns what was processed (for logs and tests). */
-export async function runDeadlineSweep({ db, pg = null, analyze, nowMs, timeZone = DEFAULT_TIMEZONE, log = () => {} }) {
-  const groupsSnap = await db.collection('groups').get();
-  const dueInFirestore = groupsSnap.docs.filter((d) => isDue(d.data(), nowMs, timeZone)).map((d) => d.id);
-  // A PostgreSQL workspace ignores the Firestore deadline: its own is checked below.
-  const inPostgres = pg ? await pg.knownWorkspaceIds(dueInFirestore) : new Set();
-
+/** One pass over the groups that are due. Returns what was processed (for logs and tests). */
+export async function runDeadlineSweep({ db, analyze, nowMs, timeZone = DEFAULT_TIMEZONE, log = () => {} }) {
   const results = [];
-  for (const groupId of dueInFirestore) {
-    if (inPostgres.has(groupId)) continue;
+  for (const { id: groupId } of await dueGroups(db, nowMs)) {
     const group = await claimGroup({ db, groupId, nowMs, timeZone });
     if (!group) continue;
     results.push(await processGroup({ db, groupId, group, analyze, nowMs, timeZone, log }));
-  }
-
-  if (pg) {
-    for (const workspace of await pg.dueWorkspaces(nowMs)) {
-      const result = await processWorkspace({ db, pg, workspace, analyze, nowMs, timeZone, log });
-      if (result) results.push(result);
-    }
   }
   return results;
 }
 
 /**
  * Start the every-minute sweep. Returns null (job off) when there is no Firestore, because the
- * work to submit lives there. `pg` is optional. `now` is injectable so tests can drive it with
+ * work to submit lives there. `now` is injectable so tests can drive it with
  * a fake clock. Ticks never overlap.
  */
 export function startDeadlineJob({
   db,
-  pg = null,
   analyze,
   now = Date.now,
   intervalMs = INTERVAL_MS,
@@ -162,13 +132,13 @@ export function startDeadlineJob({
   log = (line) => console.log(line),
 } = {}) {
   if (!db) {
-    log('ℹ Server deadline lock is OFF — missing FIREBASE_SERVICE_ACCOUNT. (The browser countdown still auto-submits.)');
+    log('ℹ Server deadline lock is OFF — missing FIREBASE_SERVICE_ACCOUNT. Work is not submitted at the deadline.');
     return null;
   }
   const job = { current: null };
   const tick = () => {
     if (job.current) return job.current;
-    job.current = runDeadlineSweep({ db, pg, analyze, nowMs: now(), timeZone, log })
+    job.current = runDeadlineSweep({ db, analyze, nowMs: now(), timeZone, log })
       .catch((err) => log(`[deadlines] sweep failed: ${err.message}`))
       .finally(() => {
         job.current = null;
@@ -179,9 +149,7 @@ export function startDeadlineJob({
   timer.unref?.();
   job.tick = tick;
   job.stop = () => clearInterval(timer);
-  log(
-    `✓ Server deadline lock ON (every ${Math.round(intervalMs / 1000)} s, time zone ${timeZone}, ` +
-      `${pg ? 'PostgreSQL deadlines for course workspaces' : 'Firestore deadlines only: no DATABASE_URL'}).`
-  );
+  log(`✓ Server deadline lock ON (every ${Math.round(intervalMs / 1000)} s, time zone ${timeZone}).`);
+  tick(); // catch up straight away on deadlines that passed while the server was down
   return job;
 }

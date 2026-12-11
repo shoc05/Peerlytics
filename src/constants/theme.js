@@ -23,7 +23,7 @@ export const FILE_DIFFICULTY = {
   presentation: 1,
 };
 
-// public/ files live under Vite's base ('/' or e.g. '/peerlytics/' on GitHub Pages).
+// public/ files live under Vite's base ('/').
 const BASE = import.meta.env?.BASE_URL ?? '/';
 export const LOGO_SRC = `${BASE}logo.png`;
 export const LOGO_DARK_SRC = `${BASE}logo2.png`;

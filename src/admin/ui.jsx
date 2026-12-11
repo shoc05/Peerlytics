@@ -1,0 +1,308 @@
+// Building blocks for the admin screens: page heading, cards, pills, tabs, modals, toasts and
+// the data hooks. Styles are in admin.css, under .pl-admin.
+import React, { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
+
+export function Page({ title, intro, crumb, actions, children }) {
+  return (
+    <>
+      <div className="ph">
+        <div>
+          {crumb}
+          <h1>{title}</h1>
+          {intro && <p>{intro}</p>}
+        </div>
+        {actions}
+      </div>
+      {children}
+    </>
+  );
+}
+
+export function Card({ title, actions, children, className = '', ...rest }) {
+  return (
+    <section className={`card ${className}`} {...rest}>
+      {(title || actions) && (
+        <div className="row between" style={{ marginBottom: 14 }}>
+          {title && <h2 style={{ margin: 0 }}>{title}</h2>}
+          {actions}
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+
+export function Kpi({ label, value, detail }) {
+  return (
+    <div className="card kpi">
+      <span className="k">{label}</span>
+      <span className="v num">{value}</span>
+      {detail && <span className="d">{detail}</span>}
+    </div>
+  );
+}
+
+export function Pill({ tone = 'mute', children }) {
+  return <span className={`pill p-${tone}`}>{children}</span>;
+}
+
+export function Button({ variant = 'primary', size, className = '', type = 'button', ...rest }) {
+  const v = { primary: '', secondary: 'sec', danger: 'danger', ghostDanger: 'ghost-d' }[variant];
+  return <button type={type} className={`btn ${v} ${size || ''} ${className}`.trim()} {...rest} />;
+}
+
+export function Banner({ tone = 'info', title, children, action }) {
+  return (
+    <div className={`banner b-${tone}`} role={tone === 'bad' ? 'alert' : undefined}>
+      <div className="t">
+        <strong>{title}</strong>
+        {children && <span>{children}</span>}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+export function Empty({ title, children }) {
+  return (
+    <div className="empty">
+      <h3>{title}</h3>
+      {children && <div>{children}</div>}
+    </div>
+  );
+}
+
+export function Loading({ label = 'Loading…' }) {
+  return (
+    <div className="empty" role="status">
+      {label}
+    </div>
+  );
+}
+
+export function ErrorNote({ error }) {
+  if (!error) return null;
+  return <Banner tone="bad" title="Something went wrong">{errorMessage(error)}</Banner>;
+}
+
+export function Meter({ value, max, warnAt = 0.9, label }) {
+  const share = max > 0 ? Math.min(1, value / max) : 0;
+  return (
+    <div
+      className={`meter${share >= warnAt ? ' w' : ''}`}
+      role="meter"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={max || 0}
+      aria-valuenow={value}
+    >
+      <i style={{ width: `${Math.round(share * 100)}%` }} />
+    </div>
+  );
+}
+
+export function Field({ label, hint, error, children, id: given }) {
+  const auto = useId();
+  const id = given || auto;
+  const hintId = hint ? `${id}-hint` : undefined;
+  const errId = error ? `${id}-err` : undefined;
+  const control = React.cloneElement(children, {
+    id,
+    'aria-describedby': [hintId, errId].filter(Boolean).join(' ') || undefined,
+    'aria-invalid': error ? true : undefined,
+    className: `${children.props.className || 'in'}${error ? ' bad' : ''}`,
+  });
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      {control}
+      {hint && !error && <span className="hint" id={hintId}>{hint}</span>}
+      {error && <span className="err" id={errId}>{error}</span>}
+    </div>
+  );
+}
+
+/** Tabs with arrow-key movement (WAI-ARIA tabs pattern). */
+export function Tabs({ tabs, value, onChange, label }) {
+  const refs = useRef({});
+  const onKey = (e, index) => {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = tabs[(index + step + tabs.length) % tabs.length];
+    onChange(next.id);
+    refs.current[next.id]?.focus();
+  };
+  return (
+    <div className="tabs" role="tablist" aria-label={label}>
+      {tabs.map((t, i) => (
+        <button
+          key={t.id}
+          ref={(el) => { refs.current[t.id] = el; }}
+          type="button"
+          role="tab"
+          aria-selected={value === t.id}
+          tabIndex={value === t.id ? 0 : -1}
+          onClick={() => onChange(t.id)}
+          onKeyDown={(e) => onKey(e, i)}
+        >
+          {t.label}
+          {t.count != null && <span className="c num">{t.count}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Chips({ options, value, onChange, label }) {
+  return (
+    <div className="chips" role="group" aria-label={label}>
+      {options.map((o) => (
+        <button key={o.id} type="button" className="chipb" aria-pressed={value === o.id} onClick={() => onChange(o.id)}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** A dialog: focus moves in and back out, Tab stays inside, Escape closes. */
+export function Modal({ title, onClose, children, footer, wide = false }) {
+  const box = useRef(null);
+  const titleId = useId();
+  useEffect(() => {
+    const before = document.activeElement;
+    const first = box.current?.querySelector('input, textarea, select') || box.current?.querySelector(FOCUSABLE);
+    first?.focus();
+    return () => before?.focus?.();
+  }, []);
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      onClose();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const items = [...box.current.querySelectorAll(FOCUSABLE)];
+    if (!items.length) return;
+    const [first, last] = [items[0], items[items.length - 1]];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+  return (
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={box} className={`modal${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={onKeyDown}>
+        <h2 id={titleId}>{title}</h2>
+        {children}
+        {footer && <div className="foot">{footer}</div>}
+      </div>
+    </div>
+  );
+}
+
+const ToastContext = createContext(() => {});
+
+export function ToastProvider({ children }) {
+  const [toast, setToast] = useState(null);
+  const timer = useRef(null);
+  const show = useCallback((message, tone = 'ok') => {
+    clearTimeout(timer.current);
+    setToast({ message, tone });
+    timer.current = setTimeout(() => setToast(null), 3500);
+  }, []);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return (
+    <ToastContext.Provider value={show}>
+      {children}
+      <div aria-live="polite" role="status">
+        {toast && <div className={`toast${toast.tone === 'bad' ? ' bad' : ''}`}>{toast.message}</div>}
+      </div>
+    </ToastContext.Provider>
+  );
+}
+
+export const useToast = () => useContext(ToastContext);
+
+/** A readable message from an ApiError or any error, with the first validation detail. */
+export function errorMessage(err) {
+  if (!err) return '';
+  const detail = Array.isArray(err.details) && err.details[0]?.message;
+  if (err.code === 'INVALID_BODY' && detail) return detail;
+  return err.message || 'Something went wrong. Try again.';
+}
+
+/** Live Firestore data: subscribe(callback) returns an unsubscribe function. */
+export function useLive(subscribe, deps) {
+  const [state, setState] = useState({ data: undefined, error: null });
+  useEffect(() => {
+    let active = true;
+    let unsub = () => {};
+    try {
+      unsub = subscribe((data, error) => {
+        if (active) setState({ data, error: error || null });
+      });
+    } catch (error) {
+      setState({ data: null, error });
+    }
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  return { data: state.data, loading: state.data === undefined, error: state.error };
+}
+
+/** A backend GET with reload(): { data, loading, error, reload }. */
+export function useApi(load, deps) {
+  const [state, setState] = useState({ data: null, loading: true, error: null });
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setState((s) => ({ ...s, loading: true, error: null }));
+    load()
+      .then((data) => active && setState({ data, loading: false, error: null }))
+      .catch((error) => active && setState({ data: null, loading: false, error }));
+    return () => {
+      active = false;
+    };
+  }, [...deps, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { ...state, reload: () => setTick((t) => t + 1) };
+}
+
+/** Run an action with a busy flag; shows a toast on success or failure. */
+export function useAction() {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const run = useCallback(
+    async (action, success) => {
+      setBusy(true);
+      try {
+        const result = await action();
+        if (success) toast(success);
+        return { ok: true, result };
+      } catch (err) {
+        toast(errorMessage(err), 'bad');
+        return { ok: false, error: err };
+      } finally {
+        setBusy(false);
+      }
+    },
+    [toast]
+  );
+  return { busy, run };
+}
+
+export const formatDate = (ms) =>
+  ms == null ? '—' : new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+export const formatDateTime = (ms) =>
+  ms == null
+    ? '—'
+    : new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });

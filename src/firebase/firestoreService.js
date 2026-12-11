@@ -12,11 +12,16 @@ import {
   orderBy,
   limit,
   onSnapshot,
+  getAggregateFromServer,
+  count,
+  sum,
   serverTimestamp,
   increment,
   arrayUnion,
+  Timestamp,
 } from 'firebase/firestore';
 import { getFirestoreDb } from './config';
+import { FREE_PEOPLE, lastMonths } from '../utils/billing.js';
 import { logger } from '../utils/logger';
 
 function db() {
@@ -81,36 +86,16 @@ export async function deleteUserProfile(uid) {
 }
 
 // ——— Groups ———
+// New groups are made by the backend (api.createWorkspace), which keeps the free limit.
 
-export async function createProjectGroup({ name, ownerId, ownerName, ownerRole, deadline }) {
-  const groupId = `group-${Date.now()}`;
-  const group = {
-    id: groupId,
-    name: name?.trim() || 'New Project',
-    createdDate: new Date().toISOString(),
-    deadline: deadline || null,
-    memberIds: ownerRole === 'lecturer' ? [] : [ownerId],
-    lecturerIds: ownerRole === 'lecturer' ? [ownerId] : [],
-    submittedToLecturers: [],
-    createdAt: serverTimestamp(),
-  };
-  await setDoc(doc(db(), 'groups', groupId), group);
-  // No default folders — workspaces start empty; users create their own folders.
-
-  const userRef = doc(db(), 'users', ownerId);
-  const userSnap = await getDoc(userRef);
-  if (userSnap.exists()) {
-    const profile = userSnap.data();
-    if (!profile.groupId) {
-      await updateDoc(userRef, { groupId });
-    }
-  }
-
-  if (ownerRole !== 'lecturer') {
-    await addGroupMember(groupId, { uid: ownerId, name: ownerName, role: 'student' });
-  }
-
-  return group;
+/**
+ * The fields saved with every deadline: `deadline` as entered, `deadlineAt` as a timestamp (for
+ * firestore.rules and the server's deadline job) and `locked`, which that job searches on.
+ */
+function deadlineFields(deadline) {
+  return deadline
+    ? { deadline, deadlineAt: Timestamp.fromDate(new Date(deadline)), locked: false }
+    : { deadline: null, deadlineAt: null };
 }
 
 export function subscribeGroupsForUser(userId, callback) {
@@ -183,6 +168,8 @@ export async function addGroupMember(groupId, { uid, name, role }) {
       await updateDoc(groupRef, { lecturerIds: [...lecturerIds, uid] });
     }
   } else if (!memberIds.includes(uid)) {
+    const most = data.maxPeople ?? FREE_PEOPLE; // firestore.rules enforces the same limit
+    if (memberIds.length >= most) throw new Error(`This workspace is full: it can have ${most} students.`);
     await updateDoc(groupRef, { memberIds: [...memberIds, uid] });
   }
 
@@ -276,7 +263,7 @@ export async function inviteLecturerByEmail(groupId, email, { invitedByName, inv
   const usersQ = query(collection(db(), 'users'), where('email', '==', email.trim().toLowerCase()));
   const usersSnap = await getDocs(usersQ);
   if (usersSnap.empty) {
-    throw new Error('No lecturer account found. They must sign up as Lecturer first.');
+    throw new Error('No account found for that email. Their college admin must invite them as a lecturer first.');
   }
   const userDocRef = usersSnap.docs[0];
   const data = userDocRef.data();
@@ -342,47 +329,6 @@ export function subscribePasteEvents(groupId, fileId, callback) {
     list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
     callback(list);
   });
-}
-
-export async function unlockLecturersForGroup(groupId, extraLecturerIds = []) {
-  if (!groupId) return;
-  const groupSnap = await getDoc(doc(db(), 'groups', groupId));
-  if (!groupSnap.exists()) return;
-  const lecturerIds = groupSnap.data().lecturerIds || [];
-  const extras = (extraLecturerIds || []).filter(Boolean);
-  const toUnlock = [...new Set([...lecturerIds, ...extras])];
-  if (!toUnlock.length) return;
-  // Add target lecturers to lecturerIds too — otherwise they are not group members
-  // and the security rules deny their reads of reports/analytics (empty AI Report /
-  // Analysis / Grading). Adding them here makes isMemberOfGroup/isLecturerOfGroup pass.
-  const newLecturers = extras.filter((id) => !lecturerIds.includes(id));
-  const update = { submittedToLecturers: arrayUnion(...toUnlock) };
-  if (newLecturers.length) update.lecturerIds = arrayUnion(...newLecturers);
-  await updateDoc(doc(db(), 'groups', groupId), update);
-}
-
-export async function getAnalyticsSnapshot(groupId) {
-  if (!groupId) return [];
-  const snap = await getDocs(collection(db(), 'analytics', groupId, 'members'));
-  return snap.docs.map((d) => ({ id: d.id, uid: d.id, ...d.data() }));
-}
-
-export async function notifyLecturersSubmission(groupId, { fileName, studentName, reportId }) {
-  const groupSnap = await getDoc(doc(db(), 'groups', groupId));
-  const lecturerIds = groupSnap.exists() ? groupSnap.data().lecturerIds || [] : [];
-  await unlockLecturersForGroup(groupId, lecturerIds);
-  const msg = `${studentName} submitted "${fileName}" for review. Report: ${reportId}`;
-  await addActivity(groupId, { user: 'System', action: msg });
-  for (const lid of lecturerIds) {
-    await addDoc(collection(db(), 'groups', groupId, 'notifications'), {
-      lecturerId: lid,
-      message: msg,
-      reportId,
-      read: false,
-      createdAt: serverTimestamp(),
-    });
-  }
-  return { emailed: lecturerIds.length, message: msg };
 }
 
 export function subscribeGroupMembers(groupId, callback) {
@@ -583,140 +529,7 @@ export function subscribeFileVersions(groupId, fileId, callback) {
 }
 
 // ——— Reports & submissions ———
-
-export async function saveSubmissionReport(report, { userId, fileId, groupId }) {
-  const submittedAt = report.submittedAt || new Date().toISOString();
-  const payload = {
-    ...report,
-    userId,
-    fileId,
-    groupId,
-    workspaceId: groupId,
-    documentId: fileId,
-    projectId: groupId,
-    submittedAt,
-    updatedAt: new Date().toISOString(),
-    aiScore: report.aiScore ?? report.scores?.aiUsageScore ?? report.aiReport?.aiScore ?? 0,
-    plagiarismScore: report.plagiarismScore ?? report.scores?.plagiarismScore ?? report.aiReport?.plagiarismScore ?? 0,
-    feedback: report.feedback ?? report.aiReport?.feedback ?? {},
-  };
-
-  await setDoc(doc(db(), 'reports', report.id), { ...payload, createdAt: serverTimestamp() }, { merge: true });
-  await setDoc(
-    doc(db(), 'submissions', `${fileId}_${userId}`),
-    {
-      fileId,
-      userId,
-      groupId,
-      workspaceId: groupId,
-      reportId: report.id,
-      status: 'submitted',
-      locked: true,
-      submittedAt,
-    },
-    { merge: true }
-  );
-
-  window.dispatchEvent(new CustomEvent('peerlytics:report-saved', { detail: payload }));
-  return payload;
-}
-
-/** Full submission: AI report + analytics + versions + paste log + lecturer unlock. */
-export async function saveFullSubmission({
-  report,
-  userId,
-  fileId,
-  groupId,
-  submittedByName,
-  lecturerId = null,
-  lecturerEmail = null,
-  type = 'file',
-  fileName = null,
-  folderId = null,
-  folderName = null,
-  documentContent = null,
-  versionHistory = [],
-  pasteEvents = [],
-  analytics = [],
-  classSection = '',
-}) {
-  if (!report?.id || !groupId || !userId) throw new Error('Missing report, group, or user');
-
-  const submittedAt = new Date().toISOString();
-  const enrichedReport = {
-    ...report,
-    userId,
-    fileId,
-    groupId,
-    workspaceId: groupId,
-    documentId: fileId,
-    projectId: groupId,
-    studentName: submittedByName,
-    submittedAt,
-    documentContent,
-    versionHistory: (versionHistory || []).slice(0, 25),
-    pasteEvents: (pasteEvents || []).slice(0, 30),
-    analytics: analytics || [],
-    aiReport: {
-      aiScore: report.scores?.aiUsageScore ?? report.scores?.aiAuthenticityScore ?? 0,
-      plagiarismScore: report.scores?.plagiarismScore ?? 0,
-      feedback: report.feedback || {},
-    },
-  };
-
-  const saved = await saveSubmissionReport(enrichedReport, { userId, fileId, groupId });
-
-  const groupSnap = await getDoc(doc(db(), 'groups', groupId));
-  const groupLecturerIds = groupSnap.exists() ? groupSnap.data().lecturerIds || [] : [];
-  const lecturerTargets = lecturerId
-    ? [lecturerId]
-    : groupLecturerIds.length
-      ? groupLecturerIds
-      : [];
-
-  const baseId = `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const submissionPayload = {
-    workspaceId: groupId,
-    submittedBy: userId,
-    submittedByName,
-    // Snapshot the student's class/section at submit time so reports group by the class they
-    // were in THEN, even if they later change it (reports are frozen snapshots).
-    classSection: classSection || '',
-    lecturerEmail,
-    type,
-    fileId: fileId || null,
-    fileName,
-    folderId,
-    folderName,
-    reportId: report.id,
-    status: 'submitted',
-    submittedAt,
-    createdAt: serverTimestamp(),
-    documentContent,
-    versionHistory: enrichedReport.versionHistory,
-    pasteEvents: enrichedReport.pasteEvents,
-    analytics: enrichedReport.analytics,
-    aiReport: enrichedReport.aiReport,
-  };
-
-  if (lecturerTargets.length === 0) {
-    await setDoc(doc(db(), 'submissions', baseId), { id: baseId, ...submissionPayload, lecturerId: null });
-  } else {
-    for (const lid of lecturerTargets) {
-      const sid = lecturerTargets.length === 1 ? baseId : `${baseId}_${lid}`;
-      await setDoc(doc(db(), 'submissions', sid), {
-        id: sid,
-        ...submissionPayload,
-        lecturerId: lid,
-        parentSubmissionId: lecturerTargets.length > 1 ? baseId : null,
-      });
-    }
-  }
-
-  await unlockLecturersForGroup(groupId, lecturerTargets);
-
-  return { report: saved, submissionId: baseId };
-}
+// Read only: the backend writes them when work is handed in (backend/src/submissions).
 
 export async function getReportByFileId(fileId) {
   const q = query(collection(db(), 'reports'), where('fileId', '==', fileId));
@@ -894,7 +707,11 @@ export async function deleteUserNotification(userId, notificationId) {
 // ——— Workspace management ———
 
 export async function updateWorkspace(workspaceId, data) {
-  await updateDoc(doc(db(), 'groups', workspaceId), { ...data, updatedAt: serverTimestamp() });
+  await updateDoc(doc(db(), 'groups', workspaceId), {
+    ...data,
+    ...('deadline' in data ? deadlineFields(data.deadline) : {}),
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export async function deleteWorkspace(workspaceId) {
@@ -974,37 +791,6 @@ export async function removePresence(workspaceId, userId) {
 }
 
 // ——— Submissions v2 (file or folder) ———
-
-export async function createWorkspaceSubmission({
-  workspaceId, submittedBy, submittedByName, lecturerEmail, lecturerId,
-  type, fileId, fileName, folderId, folderName, reportId, status = 'submitted',
-  documentContent, versionHistory, pasteEvents, analytics, aiReport,
-}) {
-  const id = `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const submittedAt = new Date().toISOString();
-  await setDoc(doc(db(), 'submissions', id), {
-    id, workspaceId,
-    submittedBy, submittedByName,
-    lecturerEmail: lecturerEmail || null,
-    lecturerId: lecturerId || null,
-    type,
-    fileId: fileId || null,
-    fileName: fileName || null,
-    folderId: folderId || null,
-    folderName: folderName || null,
-    reportId: reportId || null,
-    status,
-    submittedAt,
-    createdAt: serverTimestamp(),
-    documentContent: documentContent || null,
-    versionHistory: versionHistory || [],
-    pasteEvents: pasteEvents || [],
-    analytics: analytics || [],
-    aiReport: aiReport || null,
-  });
-  if (workspaceId) await unlockLecturersForGroup(workspaceId, lecturerId ? [lecturerId] : []);
-  return id;
-}
 
 function sortSubmissionsDesc(list) {
   return [...list].sort((a, b) => {
@@ -1125,3 +911,90 @@ export async function deleteSubmission(submissionId) {
   if (!submissionId) return;
   await deleteDoc(doc(db(), 'submissions', submissionId));
 }
+
+// ——— College and super admin screens (src/admin) ———
+// Read-only here: every change goes through the backend billing routes (src/api), which write
+// with the Admin SDK and add the audit log entry. firestore.rules allow these reads only to
+// super admins, and to a college admin for their own college.
+
+function listen(ref, callback, label) {
+  return onSnapshot(
+    ref,
+    (snap) => callback(snap.docs ? snap.docs.map((d) => ({ id: d.id, ...d.data() })) : snap.exists() ? { id: snap.id, ...snap.data() } : null),
+    (err) => {
+      logger.error(`[${label}]`, err.code, err.message);
+      callback(snap0(ref), err);
+    }
+  );
+}
+
+// An empty value of the right shape when a listener fails, so screens show their empty state.
+function snap0(ref) {
+  return ref.type === 'document' ? null : [];
+}
+
+export const subscribeColleges = (callback) => listen(collection(db(), 'colleges'), callback, 'subscribeColleges');
+export const subscribeCollege = (collegeId, callback) => listen(doc(db(), 'colleges', collegeId), callback, 'subscribeCollege');
+/** "Register my institution": one person's request, and the open ones for a super admin. */
+export const subscribeCollegeRequest = (uid, callback) => listen(doc(db(), 'collegeRequests', uid), callback, 'subscribeCollegeRequest');
+export const subscribePendingRequests = (callback) =>
+  listen(query(collection(db(), 'collegeRequests'), where('status', '==', 'pending')), callback, 'subscribePendingRequests');
+export const subscribeCollegeSeats = (collegeId, callback) =>
+  listen(collection(db(), 'colleges', collegeId, 'seats'), callback, 'subscribeCollegeSeats');
+
+/** All plans for a super admin; only the ones on sale for a college admin (rules need the filter). */
+export function subscribePlans(callback, { onSale = false } = {}) {
+  const ref = onSale ? query(collection(db(), 'plans'), where('hidden', '==', false)) : collection(db(), 'plans');
+  return listen(ref, callback, 'subscribePlans');
+}
+
+export const subscribeSubscriptions = (callback) => listen(collection(db(), 'subscriptions'), callback, 'subscribeSubscriptions');
+export const subscribeSubscription = (collegeId, callback) =>
+  listen(doc(db(), 'subscriptions', collegeId), callback, 'subscribeSubscription');
+
+/** Every payment (super admin), newest first. */
+export const subscribePayments = (callback) =>
+  listen(query(collection(db(), 'payments'), orderBy('submittedAt', 'desc'), limit(1000)), callback, 'subscribePayments');
+
+/** Only the payments waiting for a check, for the badge in the menu. */
+export const subscribePendingPayments = (callback) =>
+  listen(query(collection(db(), 'payments'), where('status', '==', 'pending')), callback, 'subscribePendingPayments');
+
+/**
+ * Money totals added up by Firestore, so no payment is downloaded: approved payments for each of
+ * the last `months` months, and what is waiting. Needs the payments indexes.
+ */
+export async function getPaymentTotals({ months = 6, now = Date.now() } = {}) {
+  const withStatus = (status, ...more) => query(collection(db(), 'payments'), where('status', '==', status), ...more);
+  const [pending, ...approved] = await Promise.all([
+    getAggregateFromServer(withStatus('pending'), { count: count(), total: sum('amount') }),
+    ...lastMonths({ count: months, now }).map(async ({ month, start, end }) => {
+      const inMonth = withStatus(
+        'approved',
+        where('reviewedAt', '>=', Timestamp.fromMillis(start)),
+        where('reviewedAt', '<', Timestamp.fromMillis(end))
+      );
+      return { month, total: (await getAggregateFromServer(inMonth, { total: sum('amount') })).data().total };
+    }),
+  ]);
+  return { months: approved, pendingCount: pending.data().count, pendingTotal: pending.data().total };
+}
+
+/** Every payment, newest first, read once for the CSV export. */
+export async function getAllPayments() {
+  const snap = await getDocs(query(collection(db(), 'payments'), orderBy('submittedAt', 'desc')));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+/** One college's payments (college admin); sorted by the caller. */
+export const subscribeCollegePayments = (collegeId, callback) =>
+  listen(query(collection(db(), 'payments'), where('collegeId', '==', collegeId)), callback, 'subscribeCollegePayments');
+
+export const subscribePaymentSettings = (callback) =>
+  listen(doc(db(), 'paymentSettings', 'current'), callback, 'subscribePaymentSettings');
+
+/** The audit log, newest first (super admin). */
+export const subscribeAuditLog = (callback, max = 500) =>
+  listen(query(collection(db(), 'auditLog'), orderBy('at', 'desc'), limit(max)), callback, 'subscribeAuditLog');
+
+export const subscribeAllUsers = (callback) => listen(collection(db(), 'users'), callback, 'subscribeAllUsers');

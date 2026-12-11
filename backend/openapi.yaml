@@ -8,15 +8,15 @@ info:
 
     This is the contract for every backend route the team builds. Build each route against it and
     check its body with Zod `.strict()` (the same rule as `additionalProperties: false` here).
-    If a shape has to change, change this file in its own PR first. Tables are in `docs/db-schema.md`,
+    If a shape has to change, change this file in its own PR first. The data model is in `docs/firestore-model.md`,
     and roles, tokens and auth errors are in `docs/auth-contract.md`.
 
     **Conventions**
 
     - Every path is under `/api`. Every route needs `Authorization: Bearer <Firebase ID token>`, except `GET /api/health`.
     - `x-roles` lists the custom-claim roles allowed (`requireRole(...)`). `x-access` is the extra row-level rule
-      the route checks against PostgreSQL, for example "lecturer of this course" (an `enrolments` row with
-      `course_role = 'lecturer'`). Failing either check gives `403 FORBIDDEN`. An id the caller isn't allowed to
+      the route checks in Firestore, for example "lecturer of this course" (the caller is in the course's
+      `lecturerIds`). Failing either check gives `403 FORBIDDEN`. An id the caller isn't allowed to
       know about gives `404 NOT_FOUND`, so ids can't be probed.
     - `x-owner` and `x-step` show who builds the route and in which step. `x-status: existing` means the route is
       already on `develop` and this file only documents it.
@@ -70,8 +70,6 @@ tags:
     description: Deleting personal data on request (Tshewang, step 4.9).
   - name: Inline comments
     description: Lecturer comments anchored to submitted text (Kezang, step 4.6).
-  - name: Legacy
-    description: Old analysis routes, removed in step 2.4.
 
 paths:
   # ───────────────────────────── Health and auth ─────────────────────────────
@@ -79,7 +77,7 @@ paths:
     get:
       tags: [Health]
       operationId: getHealth
-      summary: Liveness and readiness for Docker and Kubernetes probes
+      summary: Whether the API is up, for the host's health check
       security: []
       x-roles: [public]
       x-owner: Sonam
@@ -87,7 +85,7 @@ paths:
       x-status: existing
       responses:
         '200':
-          description: The server is up. `db` is `down` when PostgreSQL can't be reached; the process still answers.
+          description: The server is up. Nothing is read from Firestore.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Health' }
@@ -97,7 +95,7 @@ paths:
       tags: [Auth]
       operationId: getMe
       summary: The signed-in user as the backend sees them
-      description: Needs `requireAuth` only, so it works before a role is picked.
+      description: Needs `requireAuth` only, so it works before the account has a role.
       x-roles: [any signed-in user]
       x-owner: Kezang
       x-step: '1.2'
@@ -110,14 +108,95 @@ paths:
               schema: { $ref: '#/components/schemas/Me' }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
-  /auth/role:
+  /auth/setup:
     post:
       tags: [Auth]
-      operationId: chooseRole
-      summary: Pick student or lecturer, once, at sign-up
-      x-roles: [any signed-in user without a role]
+      operationId: setupAccount
+      summary: Give a new account its role; the server decides
+      x-roles: [any signed-in user with a verified email]
       x-owner: Kezang
       x-step: '1.2'
+      x-status: existing
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: The claim and its Firestore mirror are set. The client then calls `getIdToken(true)`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [role, collegeId, collegeName]
+                properties:
+                  role: { $ref: '#/components/schemas/Role' }
+                  collegeId: { type: [string, 'null'] }
+                  collegeName: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`EMAIL_NOT_VERIFIED`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: '`ROLE_ALREADY_SET`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /auth/accept-invite:
+    post:
+      tags: [Auth]
+      operationId: acceptInvite
+      summary: Accept a lecturer invitation with an existing account
+      x-roles: [any signed-in user with a verified email]
+      x-owner: Kezang
+      x-step: '1.2'
+      x-status: existing
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: The claim and its Firestore mirror are set. The client then calls `getIdToken(true)`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [role, collegeId, collegeName]
+                properties:
+                  role: { $ref: '#/components/schemas/Role' }
+                  collegeId: { type: [string, 'null'] }
+                  collegeName: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`FORBIDDEN` for admins'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: '`INVITE_NOT_FOUND`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: '`AT_ANOTHER_COLLEGE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /workspaces:
+    post:
+      tags: [Auth]
+      operationId: createWorkspace
+      summary: Make a workspace of your own (free accounts can have 2)
+      x-roles: [student, lecturer]
+      x-owner: Sangay
+      x-step: '3.6'
       x-status: existing
       requestBody:
         required: true
@@ -126,24 +205,64 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [role]
+              required: [name]
               properties:
-                role: { type: string, enum: [student, lecturer] }
+                name: { type: string, minLength: 1, maxLength: 120 }
+                deadline: { type: [string, 'null'], format: date-time }
       responses:
-        '200':
-          description: The claim and its Firestore mirror are set. The client then calls `getIdToken(true)`.
+        '201':
+          description: The new `groups/{id}` document
           content:
             application/json:
-              schema:
-                type: object
-                required: [role, collegeId]
-                properties:
-                  role: { $ref: '#/components/schemas/Role' }
-                  collegeId: { type: [string, 'null'] }
-        '400': { $ref: '#/components/responses/BadRequest' }
+              schema: { type: object, required: [id, name], properties: { id: { type: string }, name: { type: string } } }
+        '400':
+          description: '`INVALID_BODY` or `DEADLINE_IN_PAST`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409':
-          description: '`ROLE_ALREADY_SET`'
+          description: '`FREE_LIMIT`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /college-requests:
+    post:
+      tags: [Auth]
+      operationId: requestCollege
+      summary: A free account asks to register its college, university or school
+      x-roles: [student]
+      x-owner: Sangay
+      x-step: '3.6'
+      x-status: existing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, position, lecturers, students]
+              properties:
+                type: { type: string, enum: [college, university, school] }
+                name: { type: string, minLength: 2, maxLength: 200 }
+                emailDomain: { type: string, description: Optional; many schools have none }
+                position: { type: string, minLength: 2, maxLength: 120 }
+                lecturers: { type: integer, minimum: 1 }
+                students: { type: integer, minimum: 1 }
+                note: { type: string, maxLength: 500 }
+      responses:
+        '201':
+          description: A super admin answers it under Institutions
+          content:
+            application/json:
+              schema: { type: object, required: [status], properties: { status: { type: string, enum: [pending] } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: '`REQUEST_PENDING`'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -667,9 +786,78 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
     post:
       tags: [Groups]
-      operationId: createGroup
-      summary: Create a group workspace by hand
-      description: Creates the PostgreSQL row and the Firestore `groups/{id}` document together. Members get an in-app notification.
+      operationId: addGroup
+      summary: Add one more empty group
+      description: Named "Group N" after the last one, with the assignment's group size.
+      x-roles: [lecturer]
+      x-access: Lecturer of its course
+      x-owner: Sonam
+      x-step: '2.1'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssignmentGroup' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`TOO_MANY_GROUPS` (60 at most) or `DEADLINE_PASSED`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /assignments/{assignmentId}/join:
+    parameters:
+      - $ref: '#/components/parameters/AssignmentId'
+    post:
+      tags: [Groups]
+      operationId: joinGroup
+      summary: Take a place in a group
+      description: |
+        The place is taken in a transaction, so a group never goes over its size and a student is in one
+        group per assignment. Students outside the class send the assignment's code. 10 tries a minute.
+      x-roles: [student]
+      x-access: In the class, or has the assignment's code
+      x-owner: Sonam
+      x-step: '2.1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [groupId]
+              properties:
+                groupId: { $ref: '#/components/schemas/WorkspaceIdValue' }
+                code: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        '200':
+          description: The group, with the student in it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssignmentGroup' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`GROUP_FULL`, `GROUPS_CLOSED`, `DEADLINE_PASSED` or `ALREADY_IN_GROUP`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /assignments/{assignmentId}/students/{uid}:
+    parameters:
+      - $ref: '#/components/parameters/AssignmentId'
+      - { name: uid, in: path, required: true, schema: { $ref: '#/components/schemas/Uid' } }
+    put:
+      tags: [Groups]
+      operationId: moveStudent
+      summary: Move a student to another group, or out of their group
       x-roles: [lecturer]
       x-access: Lecturer of its course
       x-owner: Sonam
@@ -678,44 +866,37 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/WorkspaceCreate' }
+            schema:
+              type: object
+              additionalProperties: false
+              required: [groupId]
+              properties:
+                groupId:
+                  oneOf: [{ $ref: '#/components/schemas/WorkspaceIdValue' }, { type: 'null' }]
+                  description: null takes the student out of their group
       responses:
-        '201':
-          description: Created
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Workspace' }
-        '400':
-          description: '`INVALID_BODY`, or `NOT_ENROLLED` when a member isn''t a student in the course'
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+        '200': { description: OK }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: '`ALREADY_IN_GROUP` (a member already has a group for this assignment) or `CONFLICT` (the name is taken)'
+          description: '`GROUP_FULL` or `DEADLINE_PASSED`'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
-  /assignments/{assignmentId}/groups/auto:
-    parameters:
-      - $ref: '#/components/parameters/AssignmentId'
+  /join:
     post:
-      tags: [Groups]
-      operationId: autoCreateGroups
-      summary: Shuffle ungrouped students into random groups
+      tags: [Enrolment]
+      operationId: useCode
+      summary: Use any code
       description: |
-        Takes every student enrolled in the course who has no group for this assignment, shuffles them
-        (`crypto.randomInt`, Fisher–Yates) and splits them into groups of `size`. If the remainder is smaller
-        than `size`, those students join the last groups one each, so groups are `size` or `size + 1`, never
-        smaller. Groups are named "Group N", continuing after existing ones. Each member is notified, and
-        `groups.auto_created` is written to `audit_log`. It runs in one transaction: all groups or none.
-      x-roles: [lecturer]
-      x-access: Lecturer of its course
+        A class code joins the class. An assignment code shows its groups, and the student then takes a
+        place with `joinGroup`. Spaces, dashes and case don't matter. 10 tries a minute.
+      x-roles: [student, lecturer]
       x-owner: Sonam
-      x-step: '3.7'
+      x-step: '2.1'
       requestBody:
         required: true
         content:
@@ -723,30 +904,35 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [size]
+              required: [code]
               properties:
-                size: { type: integer, minimum: 2, maximum: 20 }
+                code: { type: string, minLength: 1, maxLength: 64 }
       responses:
-        '201':
-          description: Created
+        '200':
+          description: '`kind` is `class` or `assignment`; an assignment also has `groups`'
           content:
             application/json:
               schema:
                 type: object
-                required: [groups]
+                required: [kind]
                 properties:
+                  kind: { type: string, enum: [class, assignment] }
                   groups:
                     type: array
-                    items: { $ref: '#/components/schemas/Workspace' }
+                    items: { $ref: '#/components/schemas/AssignmentGroup' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409':
-          description: '`NOT_ENOUGH_STUDENTS`: fewer ungrouped students than `size`'
+        '404':
+          description: '`JOIN_CODE_INVALID`'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: '`JOINING_CLOSED` or `ALREADY_IN_CLASS`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /me/workspaces:
     get:
@@ -903,9 +1089,8 @@ paths:
       operationId: grantExtension
       summary: Give one group a new deadline
       description: |
-        Only while the workspace is still open. Logs who, when and why. Today the route writes
-        `extendedDeadline` on the Firestore group and an `auditLog` document. Once PostgreSQL is in, it also inserts
-        into `group_extensions` and `audit_log` (`deadline.extended`).
+        Only while the workspace is still open. Logs who, when and why. Writes
+        `extendedDeadline` and `deadlineAt` on the group and a `deadline.extended` entry in `auditLog`, in one transaction.
       x-roles: [lecturer]
       x-access: A lecturer of this workspace
       x-owner: Kezang
@@ -1126,58 +1311,6 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/NotSubmitted' }
-    post:
-      tags: [Submissions]
-      operationId: submitWorkspace
-      summary: Submit the group's work
-      description: |
-        The backend reads the document and the tracking metrics itself (Firestore, Admin SDK); the browser only
-        sends which file is being submitted. It locks the inputs, sets the workspace to `submitted`, then runs
-        analysis (OpenAI, or the legacy fallback) with a time limit and computes grades.
-
-        **A submission never fails because analysis failed.** If every provider fails, the submission is still
-        `201`, with an `unavailable` analysis result. The deadline job (step 1.6) uses the same service with
-        `trigger = 'deadline'`.
-      x-roles: [student]
-      x-access: A member; the workspace is `open`
-      x-owner: Sonam
-      x-step: '2.4'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [fileId]
-              properties:
-                fileId: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$', description: 'Firestore `groups/{id}/files/{fileId}`' }
-                tabs:
-                  description: Document tab titles (step 2.3). Dropped if invalid, never fatal.
-                  type: array
-                  maxItems: 50
-                  items: { $ref: '#/components/schemas/DocumentTab' }
-      responses:
-        '201':
-          description: Submitted
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [submission, analysis]
-                properties:
-                  submission: { $ref: '#/components/schemas/Submission' }
-                  analysis: { $ref: '#/components/schemas/AnalysisResult' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409':
-          description: '`ALREADY_SUBMITTED` or `ALREADY_LOCKED`'
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   # ───────────────────────────── Analysis ─────────────────────────────
   /submissions/{submissionId}/analysis:
@@ -1566,8 +1699,8 @@ paths:
       operationId: deleteMyData
       summary: Delete my account and personal data
       description: |
-        Follows "Data deletion" in `docs/db-schema.md`. Personal data is removed or anonymised, and history
-        (append-only tables) keeps only an id that no longer links to a person. The Firebase account is deleted
+        Personal data is removed or anonymised, and history
+        (write-once collections) keeps only an id that no longer links to a person. The Firebase account is deleted
         last. `confirm` must be the literal `DELETE`.
       x-roles: [student, lecturer]
       x-owner: Tshewang
@@ -1835,45 +1968,90 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
 
   # ───────────────────────────── Legacy ─────────────────────────────
-  /check:
+  /groups/{groupId}/submission:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
     post:
-      tags: [Legacy]
-      operationId: legacyCheck
-      summary: Old analysis endpoint (replaced by POST /workspaces/{workspaceId}/submission)
+      tags: [Submissions]
+      operationId: submitWork
+      summary: Hand in the group's work, once
       description: |
-        Kept until the frontend moves to the submission route (step 2.4). It runs Hugging Face + Virtual Writing
-        Tutor and returns a report; the browser writes it to Firestore. Rate limited to 20 requests a minute per IP.
-        Gap: it is not authenticated yet and its 429 body has no `code`; step 1.4 (Tshewang) adds both.
-      deprecated: true
+        The server reads the saved text itself; the body only says which file or folder. If the plan has ended
+        or a service is down, the work still goes through with an "AI evaluation unavailable" report.
+        10 tries a minute per user.
       x-roles: [student]
-      x-owner: Sonam
+      x-access: A member of the group
       x-status: existing
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object }
+            schema:
+              type: object
+              additionalProperties: false
+              required: [type, id]
+              properties:
+                type: { type: string, enum: [file, folder] }
+                id: { type: string, pattern: '^[A-Za-z0-9_-]{1,200}$' }
+                tabs: { description: 'Document tab titles. Dropped if invalid, never fatal.' }
       responses:
-        '200': { description: A report built by `services/reportGenerator.js` }
+        '200': { description: '`{ report }`' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`FORBIDDEN`, or `FREE_WORKSPACE`: it was not made under a plan'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`ALREADY_SUBMITTED`, `SUBMIT_RUNNING` or `SUBMIT_TOO_LATE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
-  /analyze:
+  /groups/{groupId}/recheck:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
     post:
-      tags: [Legacy]
-      operationId: legacyAnalyze
-      summary: Old text-only analysis endpoint
-      description: Same status and gaps as `/check`. Removed with it in step 2.4.
-      deprecated: true
-      x-roles: [student]
-      x-owner: Sonam
+      tags: [Submissions]
+      operationId: recheckWork
+      summary: Have handed-in work checked again, once
+      description: Analyses the frozen copy again and adds a new report. The first one is kept. A failed try is not counted.
+      x-roles: [lecturer]
+      x-access: A lecturer of the group, after it handed in
       x-status: existing
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object }
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reportId]
+              properties:
+                reportId: { type: string, pattern: '^[A-Za-z0-9_-]{1,200}$' }
       responses:
-        '200': { description: Analysis result }
+        '200': { description: '`{ report }`' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`FORBIDDEN` or `PLAN_ENDED`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`NOT_SUBMITTED`, `ALREADY_RECHECKED` or `SUBMIT_RUNNING`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: '`ANALYSIS_UNAVAILABLE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
 components:
   securitySchemes:
@@ -1884,6 +2062,11 @@ components:
       description: '`await auth.currentUser.getIdToken()` in the browser. Verified with `verifyIdToken(token, true)`.'
 
   parameters:
+    GroupId:
+      name: groupId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/WorkspaceIdValue' }
     CourseId:
       name: courseId
       in: path
@@ -2063,7 +2246,6 @@ components:
       required: [status]
       properties:
         status: { type: string, enum: [ok] }
-        db: { type: string, enum: [up, down] }
         version: { type: string }
     Role:
       type: string
@@ -2096,6 +2278,10 @@ components:
         email: { type: [string, 'null'], format: email }
         role: { oneOf: [{ $ref: '#/components/schemas/Role' }, { type: 'null' }] }
         collegeId: { type: [string, 'null'] }
+        invite:
+          description: An open lecturer invitation for this verified address
+          type: [object, 'null']
+          properties: { collegeName: { type: string } }
     UserRef:
       type: object
       required: [id, displayName]
@@ -2203,7 +2389,7 @@ components:
       type: object
       additionalProperties: false
       required: [time, edits, writing, tasks]
-      description: Each 0–1 in steps of 0.01. The four must add up to exactly 1.00 (checked by Zod and by a database CHECK).
+      description: Each 0–1 in steps of 0.01. The four must add up to exactly 1.00 (checked by Zod).
       properties:
         time: { type: number, minimum: 0, maximum: 1, multipleOf: 0.01, default: 0.25 }
         edits: { type: number, minimum: 0, maximum: 1, multipleOf: 0.01, default: 0.25 }
@@ -2217,12 +2403,13 @@ components:
         deadline: { type: string, format: date-time, description: Must be in the future }
         weights: { $ref: '#/components/schemas/RubricWeights' }
         timeCapMinutes: { type: [integer, 'null'], minimum: 1, maximum: 10000 }
-        groupSize: { type: [integer, 'null'], minimum: 1, maximum: 20 }
+        groupCount: { type: integer, minimum: 1, maximum: 60, description: Set when it is made. More can be added one at a time }
+        groupSize: { type: integer, minimum: 1, maximum: 10 }
     AssignmentCreate:
       allOf:
         - $ref: '#/components/schemas/AssignmentFields'
         - type: object
-          required: [title, brief, deadline]
+          required: [title, brief, deadline, groupCount, groupSize]
       unevaluatedProperties: false
     AssignmentUpdate:
       allOf:
@@ -2255,17 +2442,18 @@ components:
               description: Students only; includes their group's extension
 
     # ── Groups ──
-    WorkspaceCreate:
+    AssignmentGroup:
       type: object
-      additionalProperties: false
-      required: [name]
+      required: [id, name, assignmentId, assignmentTitle, status, members]
       properties:
-        name: { type: string, minLength: 1, maxLength: 100 }
-        memberIds:
+        id: { $ref: '#/components/schemas/WorkspaceIdValue' }
+        name: { type: string }
+        assignmentId: { type: string, format: uuid }
+        assignmentTitle: { type: string }
+        status: { type: string, enum: [open, submitted, locked] }
+        members:
           type: array
-          maxItems: 20
-          uniqueItems: true
-          items: { $ref: '#/components/schemas/Uid' }
+          items: { $ref: '#/components/schemas/UserRef' }
     Workspace:
       allOf:
         - $ref: '#/components/schemas/Timestamps'

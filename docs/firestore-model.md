@@ -1,0 +1,123 @@
+# Firestore data model
+
+Firestore is the only database of Peerlytics. PostgreSQL was removed on purpose, so there is no database server to run.
+
+**Status** below means:
+
+- **Used:** the app reads or writes it now.
+- **Planned:** documented only. No code or screen uses it.
+
+## Conventions
+
+- Times are Firestore timestamps. Some older fields hold ISO text and are kept as they are.
+- There are no joins. A document carries the names its screens show (`collegeName`, `courseCode`, `className`). The backend updates the copies when the original changes.
+- Class, course and assignment ids are UUIDs, because the API checks for them.
+- "Only one" rules use a small extra document whose id is the thing being taken, for example `joinCodes/{code}`. It is created in the same transaction, so two people can't both get it.
+- Totals use `count()` and `sum()` queries or a counter updated in a transaction. Nothing reads a whole collection to add it up.
+- What a student types while writing is never stored as tracking data (`docs/privacy-notice.md`).
+
+## Workspaces
+
+| Collection | Status | Holds | Who writes |
+|---|---|---|---|
+| `groups/{id}` | Used | name, `memberIds`, `lecturerIds`, `submittedToLecturers`, deadline fields; `ownerId` and `maxPeople`; for an assignment's group also `groupNumber`, `memberNames`, `assignmentId`, `assignmentTitle`, `courseId`, `courseCode`, `className` | the backend makes every workspace and decides who is in an assignment's group; members change the rest |
+| `groups/{id}/files`, `folders`, `versions`, `pasteEvents`, `activity`, `notifications`, `presence`, `feedback` | Used | workspace content and tracking | members, see `firestore.rules` |
+| `groups/{id}/grades/{uid}` | Used | the current grade per student | lecturer, after submission |
+| `groups/{id}/overrides` | Used | who changed a grade, when and why. **Write-once** | lecturer, after submission |
+| `remindersSent/{group_student_deadline}` | Used | which reminder emails were sent, so nobody gets one twice | backend |
+| `documents/{fileId}` | Used | document text | student members |
+| `collabDocs/{name}` | Used | live-editing state | collab server |
+| `submissions`, `reports` | Used | handed-in work and its report (create-once) | backend; a lecturer marks a submission as reviewed |
+| `analytics/{groupId}/members` | Used | activity totals | members |
+
+### Handing in
+
+Only the backend writes these (`backend/src/submissions`):
+
+| Field on `groups/{id}` | Meaning |
+|---|---|
+| `collegeId` | Made under this institution's plan, so the group can hand in and use the AI check. Empty: a free workspace, for writing only |
+| `submission` | `{ status: running or done, by, byName, at, type, itemId, name, reportId, auto }`. A group hands in once; `auto` is true when the deadline job did it |
+| `recheck` | The lecturer's one extra AI check: `{ status, by, at, reportId }` |
+| `submittedToLecturers` | The lecturers who can read the workspace, filled when it is handed in |
+
+### Deadline fields on `groups/{id}`
+
+| Field | Meaning |
+|---|---|
+| `deadline` | The original deadline as text. Kept for the screens |
+| `extendedDeadline`, `extension` | A lecturer's extension, backend only |
+| `deadlineAt` | **The deadline that counts**, as a timestamp: the extension if there is one, otherwise the deadline |
+| `locked` | `false` until the deadline job has submitted the work, then `true` |
+
+- `firestore.rules` stops student writes when `deadlineAt` passes, whether or not the job has run.
+- The deadline job asks for `locked == false` and `deadlineAt <= now`. There is no lower limit on the time, so deadlines missed while the server slept are found on the next run. Reminders use the same query for the next few hours.
+- For a module group only the backend writes `deadline` and `deadlineAt`. For a standalone workspace the browser writes them together, and members can't move them once the deadline has passed or been extended.
+- A group saved by an older version of the app has no `deadlineAt`. Saving its deadline again adds it; until then only `locked` protects it, and the job does not find it.
+
+## Classes and modules
+
+No client reads these directly. Everything goes through `/api`.
+
+| Collection | Status | Holds |
+|---|---|---|
+| `classes/{id}` | Used | `name`, `collegeId`, `ownerId`, `joinCode`, `lecturerCode`, `joinEnabled`, `lecturerIds`, `lecturers` (uid and name), `studentCount`, `createdAt` |
+| `classes/{id}/members/{uid}` | Used | `name`, `email`, `role`, `joinedAt` |
+| `courses/{id}` | Used | a module: `classId`, `className`, `code`, `title`, `description`, `ownerId`, `lecturerIds`, `lecturerName`, `createdAt` |
+| `courses/{id}/announcements/{id}` | Used | `body`, `authorId`, `authorName`, `createdAt` |
+| `assignments/{id}` | Used | `courseId`, `courseCode`, `classId`, `title`, `brief`, `deadline`, `rubric`, `groupCount`, `groupSize`, `joinCode`, `joinOpen`, `collegeId`, `createdBy` |
+
+| "Taken" record | Status | Makes sure that |
+|---|---|---|
+| `classNames/{scope and name}` | Used | a college has one 1IT (without a college, a lecturer has one) |
+| `joinCodes/{code}` | Used | a code opens one thing: a class (for students or for lecturers) or an assignment's groups (students) |
+| `studentClasses/{uid}` | Used | a student is in one class |
+| `assignments/{id}/members/{uid}` | Used | a student is in one group per assignment |
+
+## Colleges and billing
+
+| Collection | Status | Holds | Read by |
+|---|---|---|---|
+| `colleges/{id}` | Used | `name`, `type` (college, university or school), `emailDomain` (optional), `slug`, `currentLicence`, `adminUids` | super admin, that college's admin |
+| `colleges/{id}/licences/{id}` | Used | `plan`, `seats`, `monthlyAiBudgetUsd`, `startsOn`, `endsOn`. Setting a licence adds one | super admin, that college's admin |
+| `collegeSlugs/{slug}` | Used | which college has the slug | backend |
+| `collegeDomains/{domain}` | Used | which college an email domain belongs to | backend |
+| `colleges/{id}/seats/{uid}` | Used | lecturer seats, given in a transaction | super admin, that college's admin |
+| `collegeRequests/{uid}` | Used | someone asking to register their institution: `type`, `name`, `emailDomain`, `position`, `lecturers`, `students`, `note`, `status` (`pending`, `approved`, `rejected`), `reason`. One per person; approving it makes the institution and its admin | that person, super admin |
+| `lecturerInvites/{email}` | Used | `collegeId`, `collegeName`, `invitedBy`, `emailed`. One open invitation per address; deleted when accepted | super admin, that college's admin |
+| `plans`, `subscriptions/{collegeId}`, `payments`, `paymentSettings` | Used | plans and manual payments | see `firestore.rules` |
+| `usage/{collegeId}/months/{yyyy-mm}` | Used | AI checks taken (`checks`, `byLecturer`), and work handed in with and without a check (`checked`, `unchecked`). Checks are taken in a transaction before a paid service is called | super admin, that college's admin |
+| `usage/{collegeId}/periods/{start}-{n}` | Used | AI checks taken in one month of the plan, counted from the day it started. This is what the limit is compared with | nobody (backend only) |
+| `usage/{collegeId}/years/{yyyy}` and its `students/{uid}` | Used | how many students the plan covered this calendar year. Each counts once, when they first join an assignment | nobody (backend only) |
+| `auditLog/{id}` | Used | `at`, `actorUid`, `actorName`, `action`, `target`, `reason`, `details`. **Write-once**, backend only | super admin |
+
+## From the old PostgreSQL tables
+
+| Table | Firestore | Status |
+|---|---|---|
+| `users` | `users/{uid}` | Used |
+| `colleges`, `college_domains`, `licences` | `colleges`, `collegeDomains`, `colleges/{id}/licences` | Used |
+| `classes`, `class_members` | `classes`, `classes/{id}/members` | Used |
+| `courses`, `announcements`, `assignments` | the same names; announcements under their course | Used |
+| `enrolments` | no separate collection: students through `classes/{id}/members`, lecturers through `courses.lecturerIds` | Used |
+| `workspaces`, `workspace_members` | `groups/{id}` and the "taken" records above | Used |
+| `group_extensions` | `extension` on the group, with each change in `auditLog` | Used |
+| `submissions`, `grades`, `overrides` | `submissions`, `groups/{id}/grades`, `groups/{id}/overrides` | Used |
+| `analysis_results` | `reports` today; `analysisResults/{id}` for results recorded by the backend. **Write-once**, backend only | Planned |
+| `tasks` | `groups/{id}/tasks/{id}` | Planned |
+| `peer_evaluations` | `groups/{id}/peerEvaluations/{raterUid_rateeUid}` | Planned |
+| `usage`, `audit_log` | `usage/{collegeId}/months`, `auditLog` | Used |
+
+Planned collections without a rule are closed to every client, which is Firestore's default.
+
+## Composite indexes
+
+In `firestore.indexes.json`:
+
+| Collection | Fields | For |
+|---|---|---|
+| `groups` | `locked`, `deadlineAt` | the deadline job and reminders |
+| `assignments` | `courseId`, `deadline` | a module's assignments and the next one due |
+| `payments` | `status`, `reviewedAt`, `amount` | revenue per month |
+| `payments` | `status`, `amount` | the total waiting for checking |
+| `submissions`, `reports` | unchanged | existing screens |

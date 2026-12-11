@@ -5,12 +5,13 @@
 //   storage            -> { load(name), store(name, state) } (storage.js)
 import { Hocuspocus } from '@hocuspocus/server';
 import * as Y from 'yjs';
-import { decideAccess, parseDocumentName } from './access.js';
+import { deadlineMs, decideAccess, parseDocumentName } from './access.js';
 import { createSeedCoordinator } from './seed.js';
 import { createCollabMetrics } from './metrics.js';
 
 // The TipTap Collaboration extension's fragment.
 export const FIELD = 'default';
+const MAX_TIMER_MS = 2 ** 31 - 1; // setTimeout's limit, about 24 days
 const MAX_MESSAGE_BYTES = 2 * 1024 * 1024;
 
 export function createCollabServer({
@@ -29,6 +30,27 @@ export function createCollabServer({
   metrics = createCollabMetrics(),
 }) {
   const seeds = createSeedCoordinator();
+  const deadlineTimers = new Map(); // connection -> timer
+
+  /**
+   * Make an open connection read-only when the deadline passes. The group is read again at that
+   * moment, so an extension given meanwhile is respected. Firestore being down closes it too:
+   * firestore.rules would refuse the text anyway.
+   */
+  function closeAtDeadline(connection, groupId, atMs) {
+    if (atMs === Infinity || connection.readOnly) return;
+    const wait = Math.min(Math.max(atMs - Date.now(), 0), MAX_TIMER_MS);
+    const timer = setTimeout(async () => {
+      const group = await loadGroup(groupId).catch(() => null);
+      if (!deadlineTimers.has(connection)) return; // disconnected meanwhile
+      const latest = group ? deadlineMs(group) : atMs;
+      if (Date.now() < latest) return closeAtDeadline(connection, groupId, latest);
+      deadlineTimers.delete(connection);
+      connection.readOnly = true;
+    }, wait);
+    timer.unref?.();
+    deadlineTimers.set(connection, timer);
+  }
 
   const server = new Hocuspocus({
     name: 'peerlytics-collab',
@@ -86,7 +108,7 @@ export function createCollabServer({
         throw new Error(decision.reason);
       }
       connection.readOnly = decision.readOnly;
-      return { uid, role, readOnly: decision.readOnly };
+      return { uid, role, readOnly: decision.readOnly, deadlineMs: deadlineMs(group) };
     },
 
     async onLoadDocument({ documentName, document }) {
@@ -97,14 +119,20 @@ export function createCollabServer({
       return document;
     },
 
-    async connected({ documentName, connectionInstance }) {
+    async connected({ documentName, connectionInstance, context }) {
       metrics.connections.inc();
       metrics.active.inc();
+      closeAtDeadline(connectionInstance, parseDocumentName(documentName).groupId, context?.deadlineMs ?? Infinity);
       seeds.offer(documentName, connectionInstance);
     },
 
     async onDisconnect({ documentName, document, socketId }) {
       metrics.active.dec();
+      for (const [connection, timer] of deadlineTimers) {
+        if (connection.socketId !== socketId || connection.document !== document) continue;
+        clearTimeout(timer);
+        deadlineTimers.delete(connection);
+      }
       seeds.released(documentName, socketId, {
         isEmpty: document.isEmpty(FIELD),
         connections: document.getConnections().filter((c) => c.socketId !== socketId),
@@ -138,6 +166,8 @@ export function createCollabServer({
       return server.address.port;
     },
     async destroy() {
+      for (const timer of deadlineTimers.values()) clearTimeout(timer);
+      deadlineTimers.clear();
       await server.destroy();
     },
   };

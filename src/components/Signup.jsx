@@ -4,10 +4,12 @@ import Logo from './Logo';
 import AuthAlert from './AuthAlert';
 import AuthThemeToggle from './AuthThemeToggle';
 import GoogleSignInButton from './GoogleSignInButton';
+import { FieldError, PasswordInput, PasswordStrength, PrivacyNote } from './AuthFields';
 import { signUp } from '../firebase/authService';
-import ClassSectionPicker from './ClassSectionPicker';
+import { readPendingJoinCode, savePendingJoinCode } from '../courses/joinCode';
 import { useAuth } from '../context/AuthContext';
 import { mapAuthError } from '../utils/authErrors';
+import { MIN_PASSWORD_LENGTH, signupErrors } from '../utils/signupLogic';
 import {
   authPageStyle,
   authCardStyle,
@@ -18,6 +20,54 @@ import {
   authLinkStyle,
 } from './authStyles';
 import { useThemePreference } from '../hooks/useThemePreference';
+import './auth-signup.css';
+
+function Tick() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 12.5 10 17 19 7" />
+    </svg>
+  );
+}
+
+// Three people's pages flowing into one shared document, drawn for this page.
+function GroupWritingArt() {
+  return (
+    <svg className="pl-signup-art" viewBox="0 0 340 170" role="img" aria-label="Three students writing one shared document">
+      {[0, 1, 2].map((i) => (
+        <g key={i} transform={`translate(${12 + i * 10} ${18 + i * 46})`}>
+          <rect width="78" height="36" rx="7" fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.55)" />
+          <circle cx="16" cy="18" r="8" fill="rgba(255,255,255,0.85)" />
+          <rect x="30" y="12" width="36" height="4" rx="2" fill="rgba(255,255,255,0.75)" />
+          <rect x="30" y="21" width="24" height="4" rx="2" fill="rgba(255,255,255,0.5)" />
+        </g>
+      ))}
+      <path d="M100 36 C140 36 150 80 190 82 M110 82 H190 M120 128 C150 128 160 86 190 84" fill="none" stroke="rgba(255,255,255,0.6)" strokeWidth="2" strokeDasharray="4 5" />
+      <rect x="196" y="22" width="128" height="128" rx="10" fill="#ffffff" />
+      <rect x="212" y="40" width="70" height="7" rx="3" fill="#0F6E56" />
+      {[60, 74, 88, 102, 116].map((y, i) => (
+        <rect key={y} x="212" y={y} width={i % 2 ? 76 : 96} height="5" rx="2.5" fill={['#1D9E75', '#d98a1c', '#5b7fd6'][i % 3]} opacity="0.75" />
+      ))}
+      <rect x="212" y="130" width="40" height="8" rx="4" fill="#e8f5ef" />
+    </svg>
+  );
+}
+
+function WhatPeerlyticsDoes() {
+  return (
+    <aside className="pl-signup-aside" aria-label="What Peerlytics does">
+      <h2>Write together. Get credit for your own part.</h2>
+      <p>Peerlytics is a shared writing space for group assignments.</p>
+      <GroupWritingArt />
+      <ul>
+        <li><Tick />Co-write one document with your group, live.</li>
+        <li><Tick />Each member's time, edits and pastes count for that member only.</li>
+        <li><Tick />Lecturers see the work after you submit, with a suggested grade they can change.</li>
+        <li><Tick />AI detection is a signal, not proof.</li>
+      </ul>
+    </aside>
+  );
+}
 
 export default function Signup() {
   const navigate = useNavigate();
@@ -26,31 +76,27 @@ export default function Signup() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState('student');
-  // Class/Section lets lecturers group students in reports. Only shown for students.
-  const [classSection, setClassSection] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [classCode, setClassCode] = useState(() => readPendingJoinCode());
+  const [fieldErrors, setFieldErrors] = useState({});
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
-      return;
-    }
-    if (role === 'student' && !classSection.trim()) {
-      setError('Please select your class/year (and section/department).');
+    const problems = signupErrors({ name, email, password, confirm });
+    setFieldErrors(problems);
+    if (Object.keys(problems).length) {
+      setError('');
       return;
     }
     setError('');
-    setSuccess('');
     setLoading(true);
+    savePendingJoinCode(classCode); // used on the Modules tab once the email is verified
     try {
-      const sessionUser = await signUp({ email, password, name, role, classSection });
-      applyProfile(sessionUser);
-      setSuccess('Account created successfully! Redirecting to dashboard…');
-      setTimeout(() => navigate('/dashboard', { replace: true }), 600);
+      applyProfile(await signUp({ email, password, name }));
+      // The dashboard route shows "check your email" until the address is verified.
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       setError(mapAuthError(err));
     } finally {
@@ -58,83 +104,109 @@ export default function Signup() {
     }
   };
 
+  const labelGap = { ...authLabelStyle(darkMode), marginTop: 16 };
+
   return (
     <div style={authPageStyle(darkMode)}>
       <AuthThemeToggle darkMode={darkMode} onToggle={toggleTheme} />
-      <div style={authCardStyle(darkMode)}>
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '28px', gap: 10 }}>
-          <Logo variant="banner" darkMode={darkMode} width={280} height={72} />
-          <p style={{ ...authSubtitleStyle(darkMode), margin: 0 }}>Create your account</p>
-        </div>
-
-        <form onSubmit={handleSubmit}>
-          <label style={authLabelStyle(darkMode)}>Name</label>
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Your full name"
-            required
-            disabled={loading}
-            style={authInputStyle(darkMode)}
-          />
-
-          <label style={{ ...authLabelStyle(darkMode), marginTop: 16 }}>Email</label>
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="your@university.edu"
-            required
-            disabled={loading}
-            style={authInputStyle(darkMode)}
-          />
-
-          <label style={{ ...authLabelStyle(darkMode), marginTop: 16 }}>Password</label>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="At least 6 characters"
-            required
-            minLength={6}
-            disabled={loading}
-            style={authInputStyle(darkMode)}
-          />
-
-          <div style={{ margin: '20px 0' }}>
-            <label style={{ ...authLabelStyle(darkMode), display: 'inline-flex', alignItems: 'center', marginRight: 20, cursor: 'pointer' }}>
-              <input type="radio" checked={role === 'student'} onChange={() => setRole('student')} style={{ marginRight: 8 }} />
-              Student
-            </label>
-            <label style={{ ...authLabelStyle(darkMode), display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }}>
-              <input type="radio" checked={role === 'lecturer'} onChange={() => setRole('lecturer')} style={{ marginRight: 8 }} />
-              Lecturer
-            </label>
+      <div className={`pl-signup-shell${darkMode ? ' is-dark' : ''}`}>
+        <div className="pl-signup-form" style={authCardStyle(darkMode)}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: 20, gap: 10 }}>
+            <Logo variant="banner" darkMode={darkMode} width={260} height={66} />
+            <p style={{ ...authSubtitleStyle(darkMode), margin: 0 }}>Create your account</p>
           </div>
 
-          {role === 'student' && (
-            <div style={{ marginTop: 16, marginBottom: 4 }}>
-              <ClassSectionPicker value={classSection} onChange={setClassSection} darkMode={darkMode} />
-            </div>
-          )}
+          <form onSubmit={handleSubmit} noValidate>
+            <label htmlFor="signup-name" style={authLabelStyle(darkMode)}>Name</label>
+            <input
+              id="signup-name"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Your full name"
+              autoComplete="name"
+              disabled={loading}
+              aria-invalid={fieldErrors.name ? 'true' : undefined}
+              style={authInputStyle(darkMode)}
+            />
+            <FieldError id="signup-name-error" message={fieldErrors.name} />
 
-          <AuthAlert type="error" message={error} />
-          <AuthAlert type="success" message={success} />
+            <label htmlFor="signup-email" style={labelGap}>Email</label>
+            <input
+              id="signup-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="your@college.edu"
+              autoComplete="email"
+              disabled={loading}
+              aria-invalid={fieldErrors.email ? 'true' : undefined}
+              style={authInputStyle(darkMode)}
+            />
+            <FieldError id="signup-email-error" message={fieldErrors.email} />
+            <p style={{ ...authSubtitleStyle(darkMode), fontSize: 12, marginTop: 6 }}>
+              Lecturers: use the exact address your college, university or school invited.
+            </p>
 
-          <button type="submit" disabled={loading} style={{ ...authBtnStyle, marginTop: 20, opacity: loading ? 0.7 : 1 }}>
-            {loading ? 'Creating account…' : 'Sign Up'}
-          </button>
-        </form>
+            <PasswordInput
+              id="signup-password"
+              label="Password"
+              value={password}
+              onChange={setPassword}
+              darkMode={darkMode}
+              disabled={loading}
+              placeholder={`At least ${MIN_PASSWORD_LENGTH} characters`}
+              error={fieldErrors.password}
+            />
+            <PasswordStrength password={password} darkMode={darkMode} />
 
-        <GoogleSignInButton darkMode={darkMode} disabled={loading} onError={setError} />
+            <PasswordInput
+              id="signup-confirm"
+              label="Confirm password"
+              value={confirm}
+              onChange={setConfirm}
+              darkMode={darkMode}
+              disabled={loading}
+              placeholder="Type it again"
+              error={fieldErrors.confirm}
+            />
 
-        <p style={{ textAlign: 'center', color: authSubtitleStyle(darkMode).color, fontSize: 13, marginTop: 20 }}>
-          Already have an account?{' '}
-          <Link to="/login" style={authLinkStyle}>
-            Sign in
-          </Link>
-        </p>
+            <label htmlFor="signup-class-code" style={labelGap}>Code from your lecturer (optional)</label>
+            <input
+              id="signup-class-code"
+              type="text"
+              value={classCode}
+              onChange={(e) => setClassCode(e.target.value.toUpperCase())}
+              placeholder="For example K7QM2XPD"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={20}
+              disabled={loading}
+              style={authInputStyle(darkMode)}
+            />
+            <p style={{ ...authSubtitleStyle(darkMode), fontSize: 12, marginTop: 6 }}>You can also enter it later.</p>
+
+            <PrivacyNote darkMode={darkMode} />
+
+            <AuthAlert type="error" message={error} />
+
+            <button type="submit" disabled={loading} style={{ ...authBtnStyle, marginTop: 16, opacity: loading ? 0.7 : 1 }}>
+              {loading ? 'Creating account…' : 'Create account'}
+            </button>
+          </form>
+
+          <GoogleSignInButton darkMode={darkMode} disabled={loading} onError={setError} />
+
+          <p style={{ textAlign: 'center', color: authSubtitleStyle(darkMode).color, fontSize: 13, marginTop: 20 }}>
+            Already have an account?{' '}
+            <Link to="/login" style={authLinkStyle}>Sign in</Link>
+          </p>
+          <p style={{ textAlign: 'center', color: authSubtitleStyle(darkMode).color, fontSize: 13, marginTop: 8 }}>
+            For a college, university or school?{' '}
+            <Link to="/register-institution" style={authLinkStyle}>Register your institution</Link>
+          </p>
+        </div>
+        <WhatPeerlyticsDoes />
       </div>
     </div>
   );

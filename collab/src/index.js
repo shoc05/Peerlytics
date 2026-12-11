@@ -1,4 +1,4 @@
-// Start the collab server: node src/index.js (or the Docker image).
+// Start the collab server: node src/index.js.
 // Config from the environment (the repo-root .env in development):
 //   COLLAB_PORT (default 1234), FIREBASE_SERVICE_ACCOUNT, COLLAB_DEBOUNCE_MS (default 2000)
 import path from 'path';
@@ -27,7 +27,7 @@ const server = createCollabServer({
 await server.listen();
 console.log(`✓ Collab server on :${server.port} (health: /health)`);
 
-// Store every open document before stopping (Kubernetes sends SIGTERM).
+// Store every open document before stopping (hosts send SIGTERM).
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, async () => {
     await server.destroy();

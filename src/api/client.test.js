@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, createApiClient, parseRetryAfter } from './client.js';
-import { AI_UNAVAILABLE_MESSAGE, createApi } from './endpoints.js';
+import { createApi } from './endpoints.js';
 
 // A stub fetch that records calls and answers with the given status, body and headers.
 function stubFetch({ status = 200, body = {}, headers = {} } = {}) {
@@ -35,11 +35,21 @@ test('sends the ID token as a Bearer header on API calls', async () => {
 test('POST bodies are JSON and keep the token', async () => {
   const { fetchImpl, calls } = stubFetch({ body: { role: 'lecturer', collegeId: null } });
   const api = createApi(createApiClient({ fetchImpl, getUser: () => user('tok') }));
-  await api.chooseRole('lecturer');
+  await api.createWorkspace({ name: 'Team' });
   assert.equal(calls[0].init.method, 'POST');
   assert.equal(calls[0].init.headers['Content-Type'], 'application/json');
   assert.equal(calls[0].init.headers.Authorization, 'Bearer tok');
-  assert.deepEqual(JSON.parse(calls[0].init.body), { role: 'lecturer' });
+  assert.deepEqual(JSON.parse(calls[0].init.body), { name: 'Team', deadline: null });
+});
+
+test('setting up an account sends no role: the server decides', async () => {
+  const { fetchImpl, calls } = stubFetch({ body: { collegeId: 'c1', collegeName: 'CST' } });
+  const api = createApi(createApiClient({ fetchImpl, getUser: () => user('tok') }));
+  assert.deepEqual(await api.setupAccount(), { collegeId: 'c1', collegeName: 'CST' });
+  assert.equal(calls[0].url, '/api/auth/setup');
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.body, '{}');
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer tok');
 });
 
 test('the admin calls use the right paths, methods and bodies', async () => {
@@ -134,28 +144,15 @@ test('error without a JSON body falls back to the status in the message', async 
   });
 });
 
-test('submitForCheck never fails: backend down returns the AI-unavailable report', async () => {
-  const fetchImpl = async () => { throw new TypeError('Failed to fetch'); };
-  const warnings = [];
-  const api = createApi(createApiClient({ fetchImpl, getUser: () => user() }), { warn: (...a) => warnings.push(a) });
-  const out = await api.submitForCheck({
-    userId: 'u1', fileId: 'f1', groupId: 'g1', text: 'two words',
-    pasteEvents: [{ changeType: 'paste-large' }, { changeType: 'paste-small' }],
-  });
-  assert.equal(out.report.aiEvaluation, 'unavailable');
-  assert.equal(out.report.suggestedGrade, null);
-  assert.equal(out.report.feedback.summary, AI_UNAVAILABLE_MESSAGE);
-  assert.equal(out.report.audit.largePasteCount, 1);
-  assert.equal(out.extraction.wordCount, 2);
-  assert.equal(warnings.length, 1);
-});
-
-test('submitForCheck returns the backend report when the check succeeds', async () => {
+test('submitting sends only which file or folder, never its text', async () => {
   const { fetchImpl, calls } = stubFetch({ body: { report: { id: 'r1' } } });
   const api = createApi(createApiClient({ fetchImpl, getUser: () => user('tok') }));
-  assert.deepEqual(await api.submitForCheck({ text: 'x' }), { report: { id: 'r1' } });
-  assert.equal(calls[0].url, '/api/check');
-  assert.equal(calls[0].init.headers.Authorization, 'Bearer tok');
+  assert.deepEqual(await api.submitWork('g/1', { type: 'file', id: 'f1', text: 'mine' }), { report: { id: 'r1' } });
+  await api.recheckWork('g1', 'r1');
+  assert.deepEqual(calls.map((c) => [c.url, JSON.parse(c.init.body)]), [
+    ['/api/groups/g%2F1/submission', { type: 'file', id: 'f1' }],
+    ['/api/groups/g1/recheck', { reportId: 'r1' }],
+  ]);
 });
 
 test('grantExtension encodes the group id in the path', async () => {
@@ -163,4 +160,55 @@ test('grantExtension encodes the group id in the path', async () => {
   const api = createApi(createApiClient({ fetchImpl, getUser: () => user() }));
   await api.grantExtension('g/1', { deadline: '2026-10-20T00:00:00Z', reason: 'ill' });
   assert.equal(calls[0].url, '/api/groups/g%2F1/extension');
+});
+
+test('the billing and college calls use the right paths, methods and bodies', async () => {
+  const { fetchImpl, calls } = stubFetch({ body: {} });
+  const api = createApi(createApiClient({ fetchImpl, getUser: () => user('tok') }));
+  await api.setUserRole('u1', 'collegeAdmin', { collegeId: 'cst', reason: 'Head of IT' });
+  await api.approvePayment('p/1');
+  await api.rejectPayment('p1', 'Not in statement');
+  await api.grantSubscription({ collegeId: 'cst', planId: 'p', days: 14, reason: 'Pilot' });
+  await api.extendSubscription('cst');
+  await api.revokeSubscription('cst', 'Refund');
+  await api.createPlan({ name: 'X' });
+  await api.updatePlan('p1', { name: 'X' });
+  await api.savePaymentSettings({ bank: 'BoB' });
+  await api.addCollege({ name: 'CST', emailDomain: 'cst.edu.bt' });
+  await api.appointCollegeAdmin('cst', { email: 'a@cst.edu.bt', reason: 'Head' });
+  await api.setUserSuspended('u1', { suspended: true, reason: 'Left' });
+  await api.getCollegeOverview();
+  await api.getCollegeLecturers();
+  await api.inviteLecturer('n@cst.edu.bt');
+  await api.assignSeat('le1');
+  await api.removeSeat('le1');
+  await api.getCollegeCourses();
+  await api.getCollegeUsage('2026-11');
+  await api.submitPayment({ planId: 'p' });
+  assert.deepEqual(calls.map((c) => [c.init.method ?? 'GET', c.url]), [
+    ['POST', '/api/admin/users/u1/role'],
+    ['POST', '/api/billing/payments/p%2F1/approve'],
+    ['POST', '/api/billing/payments/p1/reject'],
+    ['POST', '/api/billing/subscriptions/grant'],
+    ['POST', '/api/billing/subscriptions/cst/extend'],
+    ['POST', '/api/billing/subscriptions/cst/revoke'],
+    ['POST', '/api/billing/plans'],
+    ['PUT', '/api/billing/plans/p1'],
+    ['PUT', '/api/billing/settings'],
+    ['POST', '/api/billing/colleges'],
+    ['POST', '/api/billing/colleges/cst/admins'],
+    ['POST', '/api/billing/users/u1/suspension'],
+    ['GET', '/api/college/overview'],
+    ['GET', '/api/college/lecturers'],
+    ['POST', '/api/college/invites'],
+    ['PUT', '/api/college/seats/le1'],
+    ['DELETE', '/api/college/seats/le1'],
+    ['GET', '/api/college/courses'],
+    ['GET', '/api/college/usage?month=2026-11'],
+    ['POST', '/api/college/payments'],
+  ]);
+  assert.deepEqual(JSON.parse(calls[0].init.body), { role: 'collegeAdmin', collegeId: 'cst', reason: 'Head of IT' });
+  assert.deepEqual(JSON.parse(calls[2].init.body), { reason: 'Not in statement' });
+  assert.deepEqual(JSON.parse(calls[4].init.body), {});
+  for (const call of calls) assert.equal(call.init.headers.Authorization, 'Bearer tok');
 });

@@ -1,241 +1,104 @@
-# Peerlytics AI Workspace System
+# Peerlytics
 
 [![CI](https://github.com/shoc05/Peerlytics/actions/workflows/ci.yml/badge.svg)](https://github.com/shoc05/Peerlytics/actions/workflows/ci.yml)
 
-Academic collaboration platform with Firebase auth, Firestore and PostgreSQL data, a TipTap workspace, and AI + plagiarism checks. Released as `v1.0.0`; see [Deployment](#deployment) for how it is hosted and what that limits.
+Group writing for schools, colleges and universities. Students write together, the app shows who did what, and the lecturer gets a report and a suggested grade for each student.
 
-## Features
+## What it does
 
-- **Firebase Authentication** — email/password signup and login with Student / Lecturer roles
-- **Firestore database** — users, groups (workspace = project = group), documents, versions, activity, analytics, reports, submissions, grades
-- **Invite-only projects** — new users see “No projects yet”; create a project or get invited (no default data)
-- **Lecturer gating** — lecturers only see projects after student submission
-- **Protected routes** — `/dashboard` requires login; unauthenticated users go to `/login`
-- **Workspace** — Google Docs–style TipTap editor with autosave, version history, paste detection
-- **Check & Submit** — backend analysis with Hugging Face and Virtual Writing Tutor, plus paste events (`POST /api/check`). If a provider is unavailable, the submission still goes through. AI detection is a signal, not proof
-- **Lecturer tools** — analytics, submission reports, grade overrides (existing UI preserved)
+- **Workspaces** with an editor, autosave, version history and paste detection.
+- **Classes and modules.** Lecturers make a class, its modules and assignments. Students join with a code or a link.
+- **Handing in.** A group hands in once. The work is checked for AI likelihood, writing and grammar, and every paste is listed. If a checking service is down, the work is still handed in. AI detection is a signal, not proof.
+- **Grading.** A suggested grade for each student, which the lecturer can change.
+- **Subscriptions.** An institution registers, a super admin approves it, and its college admin buys a monthly plan and invites lecturers. Handing in and the AI check need a plan.
+- **Free accounts** get 2 workspaces with 5 students in each, for writing only.
 
-## Setup
+Nobody chooses a role when signing up:
 
-You need Node.js 22, Git and [Docker Desktop](https://www.docker.com/products/docker-desktop/). All commands run from the repo root unless a step says otherwise.
-
-### 1. Install dependencies
-
-The frontend (repo root) and the backend (`backend/`) are two separate packages, so install both:
-
-```bash
-npm install
-cd backend
-npm install
-cd ..
-```
-
-The live-editing server in `collab/` is a third package and is only needed with the `yjs_enabled` flag on; see `collab/README.md`.
-
-Run this again **after every `git pull` that changes a `package.json`**. Otherwise Vite stops with errors like `Failed to resolve import "dompurify"`, and tests fail with `Cannot find package 'jsdom'`.
-
-### 2. Firebase project
-
-The team project is **peerlytics-4367c** (`.firebaserc`). Ask Sangay for access. If you are setting up a new project instead:
-
-1. Create a project at [Firebase Console](https://console.firebase.google.com/).
-2. Authentication → Sign-in method: turn on **Email/Password** and **Google**.
-3. Create a **Firestore Database**.
-4. Register a **Web app** and copy its config values into `.env` (step 3).
-5. Deploy the rules: `firebase deploy --only firestore:rules,firestore:indexes` (see `DEPLOY-FIREBASE.md`).
-
-**Service account key (backend).** The role routes, Google sign-up, the server deadline lock and the reminder emails need it.
-
-1. Firebase Console → ⚙ Project settings → **Service accounts** → **Generate new private key**.
-2. Save the file as `backend/serviceAccountKey.json`. Git ignores it; never commit it or send it in chat.
-
-The key must come from the same project as the `VITE_FIREBASE_*` values. A key from another project makes Google sign-up fail with "Your sign-in could not be verified".
-
-### 3. Environment variables
-
-Copy `.env.example` to `.env` in the repo root. One file serves the frontend and the backend.
-
-```bash
-cp .env.example .env
-```
-
-Then fill in:
-
-| Variable | Where it comes from |
+| Role | How someone gets it |
 |---|---|
-| `VITE_FIREBASE_*` | The web app config from step 2 |
-| `FIREBASE_SERVICE_ACCOUNT` | `./serviceAccountKey.json` (the path is relative to `backend/`) |
-| `CORS_ORIGIN` | `http://localhost:3000` |
-| `HF_API_KEY`, `VWT_API_KEY` | Hugging Face and Virtual Writing Tutor keys. Without them, analysis shows "unavailable" and submissions still work |
-| `SMTP_USER`, `SMTP_PASS` | Optional, for reminder emails. With Gmail, `SMTP_PASS` is an **App Password**, not your normal password |
-| `POSTGRES_PASSWORD`, `DATABASE_URL`, `TEST_DATABASE_URL` | See step 4 |
+| Student | Every new account |
+| Lecturer | A college admin invites their exact email address |
+| College admin | A super admin approves their institution, or appoints them |
+| Super admin | Set once with a script (below) |
 
-Leave the other values as they are in `.env.example`. Each one has a comment that explains it.
+## Run it on your computer
 
-### 4. PostgreSQL
+You need Node.js 22 and Git, plus Java 21 for the emulator tests. There is no database server: Firestore is the only database.
 
-Courses, assignments, the server deadline lock and grades use PostgreSQL (`docs/db-schema.md`). Without `DATABASE_URL`, the API still starts, but those features are off.
-
-1. Make a password with letters and digits only:
+1. **Install.** The website and the backend are separate packages.
 
    ```bash
-   node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
-   ```
-
-2. Put it in `.env` in three places (replace `YOURPASS`):
-
-   ```env
-   POSTGRES_PASSWORD=YOURPASS
-   DATABASE_URL=postgres://peerlytics:YOURPASS@127.0.0.1:5433/peerlytics
-   TEST_DATABASE_URL=postgres://peerlytics:YOURPASS@127.0.0.1:5433/postgres
-   ```
-
-3. Open Docker Desktop and wait for **Engine running**. Then start the database and check that it says `healthy`:
-
-   ```bash
-   docker compose up -d postgres
-   docker compose ps
-   ```
-
-4. Create the tables:
-
-   ```bash
+   npm install
    cd backend
-   npm run migrate:up
+   npm install
    cd ..
    ```
 
-**Looking inside the database.** Run `docker compose exec postgres psql -U peerlytics -d peerlytics`. Then `\dt` lists the tables, `\d workspaces` shows a table's columns, `SELECT * FROM workspaces;` shows its rows, and `\q` quits. A GUI such as pgAdmin, DBeaver or the VS Code PostgreSQL extension also works: host `127.0.0.1`, port **5433**, database and user `peerlytics`, password `YOURPASS`.
+2. **Settings.** Copy `.env.example` to `.env` and fill it in. [docs/firebase-setup.md](docs/firebase-setup.md) says where each value comes from. Never commit `.env` or a key.
 
-**Stopping and starting.** `docker compose stop postgres` stops it and keeps the data. `docker compose up -d postgres` starts it again. Don't run `docker compose down -v`: `-v` deletes the database.
-
-### 5. Run locally
-
-**Terminal 1 — frontend:**
-
-```bash
-npm run dev
-```
-
-**Terminal 2 — API:**
-
-```bash
-npm run dev:server
-```
-
-Check the API's start-up lines. With everything set up, there is no "is not set" warning, and it prints `Server deadline lock ON (… PostgreSQL deadlines for course workspaces)`. http://localhost:5000/api/health should show the database as up.
-
-- Sign up: http://localhost:3000/signup
-- Sign in: http://localhost:3000/login
-- App: http://localhost:3000/dashboard
-
-### 6. Lint and tests
-
-```bash
-npm run lint
-npm test
-cd backend
-npm run lint
-npm test
-npm run test:db
-cd ..
-```
-
-`npm run test:db` needs the database from step 4. Each run creates its own throwaway database and drops it afterwards, so your data is never touched.
-
-### After every `git pull`
-
-```bash
-npm install
-cd backend
-npm install
-npm run migrate:up
-cd ..
-```
-
-Then restart both terminals.
-
-## Firestore collections
-
-| Collection | Purpose |
-|------------|---------|
-| `users/{uid}` | Profile: name, email, role, groupId |
-| `groups/{groupId}` | Workspace metadata, memberIds, lecturerIds |
-| `groups/{id}/folders`, `files`, `versions`, `activity`, `pasteEvents`, `grades`, `overrides`, `feedback`, `notifications`, `presence` | Workspace & collaboration |
-| `analytics/{groupId}/members/{uid}` | Contribution metrics |
-| `documents/{fileId}` | HTML/text document bodies |
-| `reports/{reportId}` | AI + plagiarism reports |
-| `submissions/{fileId_uid}` | Locked submission records |
-
-New users start with no project. Students must either create a project or be invited into one by a lecturer before their workspace becomes available.
-
-## Auth flows
-
-- **Student signup** — creates user with empty workspace membership; students must create or be invited into a project before submitting.
-- **Lecturer signup** — lecturer role; can create project groups and invite students for submission review.
-- **Invite member** — Groups tab: invite by email (user must already have an account)
-
-## Branding
-
-Logo: `public/logo.png` — used on Login, Signup, navbar, and loading screen.
-
-## Production build
-
-```bash
-npm run build
-npm run preview
-```
-
-## API
-
-`POST /api/check` — body: `{ text, html, fileId, userId, groupId, fileName }` — returns structured integrity report.
-
-## Admin access
-
-There is no default admin account. To make the first `superAdmin`:
-
-1. Sign up normally, then copy your **User UID** from Firebase Console → Authentication → Users.
-2. From the repo root, with `FIREBASE_SERVICE_ACCOUNT` set in `.env`, run:
+3. **Start** the website and the API in two terminals:
 
    ```bash
-   node backend/src/auth/set-role.js <your-uid> superAdmin
+   npm run dev          # http://localhost:3000
+   npm run dev:server   # http://localhost:5000/api/health
    ```
 
-3. Sign out and back in. You now get the **Admin · Grading Oversight** screen.
+After a `git pull`, run the installs again and restart both.
 
-After that, a superAdmin changes other users' roles through `POST /api/admin/users/:uid/role`. Nobody can change their own role. See `docs/auth-contract.md`.
+**First super admin.** Sign up, copy your User UID from Firebase console → Authentication, then run this and sign in again:
 
-## College licensing
+```bash
+node backend/src/auth/set-role.js <your-uid> superAdmin
+```
 
-Licensing is not finished. What exists is the `licences` table in PostgreSQL (plan, seats, monthly AI budget, start and end dates) and the `licensing_enabled` flag, which is off by default. There is no admin screen for licences and there are no payments, so a licence can only be set by hand in the database.
+## Checks
 
-## Deployment
+```bash
+npm run lint
+npm test
+cd backend
+npm run lint
+npm test
+cd ..
+```
 
-Staging and production both run on one PC, not a cloud VM: WSL2 Ubuntu with Docker Desktop and a GitHub self-hosted runner (`DEPLOY_MODE=local`). Full steps are in `docs/deploy.md`.
+These start the Firebase emulators on your computer and never touch the live project:
 
-| | Trigger | Website | API |
-|---|---|---|---|
-| **Staging** | CI passes on `develop` | https://shoc05.github.io/Peerlytics/ | `http://staging.localhost` |
-| **Production** | A `v*.*.*` tag on `main`, then approval | https://peerlytics-4367c.web.app | `http://prod.localhost` |
+```bash
+npm run test:rules       # who may read and write what
+npm run test:stores      # classes, modules, colleges, workspaces, handing in
+npm run test:billing
+npm run test:auth
+npm run test:deadlines
+```
 
-Limits of this setup:
+## Put it online
 
-- The API addresses only exist on that PC, so features that need the backend only work there, and only while it is on.
-- A deploy waits until the PC, Docker Desktop and the runner (`cd ~/actions-runner && ./run.sh` in Ubuntu) are all running.
-- On a free GitHub plan, the repository must be public for the staging website and the production approval step to work.
-- There is one machine and no high availability. Production's blue/green switch and `infra/scripts/rollback.sh prod` cover a bad release, not the PC going down.
+The website goes to Firebase Hosting. The API needs its own host. The steps are in [docs/firebase-setup.md](docs/firebase-setup.md#7-deploy).
 
-## Direct pushes
+## Folders
 
-Every change to `develop` and `main` goes through a pull request. Two guards check this:
+| Folder | What is in it |
+|---|---|
+| `src/` | The website (React, Vite, Tailwind) |
+| `backend/` | The API (Node, Express) |
+| `collab/` | The live-editing server, only needed with the `yjs_enabled` flag |
+| `docs/` | How things work |
+| `test/`, `e2e/` | Rules tests and browser tests |
 
-- **On GitHub:** the *Push guard* workflow (`.github/workflows/push-guard.yml`) runs on every push to `develop` and `main`. If any pushed commit did not come through a merged pull request, the run fails, an issue titled "Direct push to &lt;branch&gt; by &lt;user&gt;" is opened with the `direct-push` label, and the job summary lists the commits. Bots and anyone in the repository variable `ALLOWED_DIRECT_PUSHERS` (comma-separated usernames, empty by default) are skipped.
-- **On your computer:** the `pre-push` hook in `.githooks/` refuses a push to `develop` or `main` with "Push to your feature branch and open a PR instead." `npm install` turns it on (`git config core.hooksPath .githooks`).
+## More to read
 
-The local hook can be skipped with `git push --no-verify`, but the workflow still catches the push.
+- [Firebase setup and deployment](docs/firebase-setup.md)
+- [Data model](docs/firestore-model.md)
+- [Roles and sign-in](docs/auth-contract.md), and the API in `backend/openapi.yaml`
+- [How submissions are analysed](docs/analysis.md)
+- [Feature flags](docs/feature-flags.md) and [the BlockNote editor](docs/blocknote.md)
+- [What is recorded about students](docs/privacy-notice.md)
+- [GitHub settings](scripts/github-setup.md)
 
-**If you pushed to `develop` or `main` by mistake:**
+## Changing the code
 
-1. Don't force-push. Create a branch from `develop` (or `main`) and revert the commit there: `git revert <sha>`.
-2. Push that branch and open a PR to undo the change.
-3. Redo your change on a feature branch and open a normal PR. Mention the `direct-push` issue so Sangay can close it.
+Work on a branch `feature/PEER-<n>-<name>` from `develop` and open a pull request. Commits and the title start with `PEER-<n>`. A hook on your computer and the *Push guard* workflow refuse direct pushes to `develop` and `main`.
+
+If you pushed to one of them by mistake, don't force-push: make a branch, run `git revert <sha>` there, and open a pull request.

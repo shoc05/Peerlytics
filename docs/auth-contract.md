@@ -1,21 +1,21 @@
 # Auth contract: roles, claims and tokens
 
-Step 1.2 · Owner: Kezang · Status: agreed contract, implementation in progress
+Status: in use. The code is in `backend/src/auth/`.
 
-This is the contract between the frontend, the backend, `collab/`, `notifier/` and `firestore.rules`. Build against it now; the implementation lands in `backend/src/auth/` in the next step 1.2 PR. If anything here has to change, change this file in its own PR first.
+This is the contract between the frontend, the backend, `collab/` and `firestore.rules`. If anything here has to change, change this file in the same PR.
 
 ## 1. Roles
 
 | Role | Who | How they get it |
 |---|---|---|
-| `student` | Writes in group workspaces | Chooses it once at sign-up |
-| `lecturer` | Runs courses, reads submitted workspaces, grades | Chooses it once at sign-up |
+| `student` | Writes in group workspaces | Given to every new account without a lecturer invitation, once the email is verified |
+| `lecturer` | Runs courses, reads submitted workspaces, grades | Invited by a college admin, by exact email address |
 | `collegeAdmin` | Manages one college's courses and lecturers | Set by a superAdmin |
 | `superAdmin` | Runs the whole platform | Set by a superAdmin (the first one by script, section 6) |
 
 Rules:
 
-- A new account has **no role** until it picks `student` or `lecturer`. It can do that **once**.
+- **Nobody chooses a role.** A new account has none until its email address is verified. The server then makes it a `lecturer` if a college admin invited that exact address, and a `student` (a free account) otherwise. Sharing a college's email domain is not enough, because students have those addresses too.
 - Only a superAdmin can set `collegeAdmin` or `superAdmin`, or change a role that is already set.
 - **Nobody can change their own role** after it is set, including a superAdmin. This stops self-promotion and stops the last superAdmin locking themselves out.
 - The old `admin` role becomes `superAdmin` during migration (section 6).
@@ -30,8 +30,8 @@ Roles live in Firebase Auth **custom claims**. Only the backend sets them, throu
 
 | Claim | Type | Meaning |
 |---|---|---|
-| `role` | `"superAdmin" \| "collegeAdmin" \| "lecturer" \| "student"`, or absent | Absent means the user has not picked a role yet |
-| `collegeId` | string or `null` | The user's college. `null` for everyone until the college tables in `docs/db-schema.md` exist. Required for `collegeAdmin` once they do. Always `null` for `superAdmin`. |
+| `role` | `"superAdmin" \| "collegeAdmin" \| "lecturer" \| "student"`, or absent | Absent means the account is not set up yet |
+| `collegeId` | string or `null` | The user's college. A `colleges/{id}` id (`docs/firestore-model.md`). Required for `collegeAdmin`. Always `null` for `superAdmin`. |
 
 No other custom claims. Don't put names, emails or group IDs in claims: they would go stale, and they make every token larger.
 
@@ -44,7 +44,7 @@ No other custom claims. Don't put names, emails or group IDs in claims: they wou
 
   ```js
   const { claims } = await auth.currentUser.getIdTokenResult();
-  const role = claims.role ?? null;          // null => show the role picker
+  const role = claims.role ?? null;          // null => ask the server to set the account up
   const collegeId = claims.collegeId ?? null;
   ```
 
@@ -55,7 +55,7 @@ No other custom claims. Don't put names, emails or group IDs in claims: they wou
   fetch(url, { headers: { Authorization: `Bearer ${token}` } });
   ```
 
-- After `POST /api/auth/role` succeeds, call `getIdToken(true)` once to force a refresh, because the old token doesn't contain the new claim yet.
+- After `POST /api/auth/setup` or `/accept-invite` succeeds, call `getIdToken(true)` once to force a refresh, because the old token doesn't contain the new claim yet.
 - If a call returns `401` with code `TOKEN_REVOKED`, the user's role was changed by an admin. Sign them out and ask them to sign in again.
 - Never decide what someone may do from the UI alone. The UI hides things based on the role; the backend and the rules enforce them.
 
@@ -69,7 +69,7 @@ Middleware in `backend/src/auth/`:
   3. Sets `req.user = { uid, email, role, collegeId }`, where `role` and `collegeId` come from the claims (`null` when absent).
 - `requireRole(...roles)`: runs after `requireAuth` and returns `403` unless `req.user.role` is one of `roles`.
 - Every route uses `requireAuth` except `GET /api/health`. Every route except the two `/api/auth/*` routes below also needs a role.
-- Other services (`collab/`, `notifier/`) verify tokens the same way. `collab/` receives the token in the Hocuspocus `token` field instead of a header.
+- `collab/` verifies tokens the same way. It receives the token in the Hocuspocus `token` field instead of a header.
 
 Errors are JSON with the HTTP status below. `error` is the human-readable message the existing frontend already shows; `code` is for programs to check.
 
@@ -83,10 +83,10 @@ Errors are JSON with the HTTP status below. `error` is the human-readable messag
 | 401 | `TOKEN_INVALID` | The token fails verification |
 | 401 | `TOKEN_EXPIRED` | The token has expired |
 | 401 | `TOKEN_REVOKED` | The user's tokens were revoked (role changed) |
-| 403 | `NO_ROLE` | Signed in but no role picked yet |
+| 403 | `NO_ROLE` | Signed in, but the account is not set up yet |
 | 403 | `FORBIDDEN` | The role isn't allowed on this route |
 | 400 | `INVALID_BODY` | The body fails the Zod schema |
-| 409 | `ROLE_ALREADY_SET` | Tried to pick a role a second time |
+| 409 | `ROLE_ALREADY_SET` | The account already had another role before custom claims |
 | 403 | `CANNOT_CHANGE_OWN_ROLE` | An admin tried to change their own role |
 | 404 | `USER_NOT_FOUND` | The target uid doesn't exist |
 
@@ -94,19 +94,29 @@ Errors are JSON with the HTTP status below. `error` is the human-readable messag
 
 ### `GET /api/auth/me`
 
-Requires `requireAuth` only, so it works before a role is picked.
+Requires `requireAuth` only, so it works before the account has a role.
 
-`200` `{ "uid": "…", "email": "…", "role": "student" | null, "collegeId": null }`
+`200` `{ "uid": "…", "email": "…", "role": "student" | null, "collegeId": null, "invite": { "collegeName": "…" } | null }`. `invite` is an open lecturer invitation for the caller's verified address.
 
-### `POST /api/auth/role`: pick a role at sign-up
+### `POST /api/auth/setup`: give a new account its role
 
-Requires `requireAuth` only.
+Requires `requireAuth` and a verified email address. The body is `{}`; sending a role is refused.
 
-Body: `{ "role": "student" | "lecturer" }`. No other fields are accepted.
+- `200` `{ "role": "student" | "lecturer", "collegeId": …, "collegeName": … }`. It sets the claim and the `users/{uid}` mirror. An account that already has a role keeps it. An invited address uses up its invitation (`lecturerInvites/{email}`) and writes to `auditLog`.
+- `403 EMAIL_NOT_VERIFIED`, `400 INVALID_BODY`.
 
-- `200` `{ "role": "student", "collegeId": null }`. It sets the claim and the `users/{uid}.role` mirror. The client then calls `getIdToken(true)`.
-- `409 ROLE_ALREADY_SET` if the caller already has any role.
-- `400 INVALID_BODY` for any other role, including `collegeAdmin` and `superAdmin`.
+### `POST /api/auth/accept-invite`: an existing account becomes a lecturer
+
+Same body and answer. The person is asked first, because a lecturer can no longer write in student workspaces.
+
+- `404 INVITE_NOT_FOUND`, `409 AT_ANOTHER_COLLEGE`, `403 FORBIDDEN` for admins.
+
+### `POST /api/college-requests`: ask to register an institution
+
+Only a free account (`student`). Body: `{ type, name, emailDomain, position, lecturers, students, note }`.
+
+- `201` `{ "status": "pending" }`, `409 REQUEST_PENDING`, `400 INVALID_BODY`, `429 TOO_MANY_TRIES`.
+- A super admin answers with `POST /api/billing/college-requests/:uid/approve` or `/reject` (`{ reason }`). Approving makes the institution and gives the person the `collegeAdmin` role, so they must sign in again.
 
 ### `POST /api/admin/users/:uid/role`: set anyone's role
 
@@ -117,23 +127,22 @@ Body: `{ "role": "superAdmin" | "collegeAdmin" | "lecturer" | "student", "colleg
 - `200` `{ "uid": "…", "role": "…", "collegeId": … }`. It sets the claim and the mirror, then revokes the target's refresh tokens so their old role stops working straight away.
 - `403 CANNOT_CHANGE_OWN_ROLE` if `:uid` is the caller.
 - `404 USER_NOT_FOUND` if `:uid` doesn't exist.
-- Once the PostgreSQL `audit_log` exists, every change there records who, whom, the old role, the new role and when.
+- Every change is recorded in the Firestore `auditLog`: who, whom, the old role, the new role and when.
 
 ## 6. Setup and migration
 
 - **First superAdmin:** a one-off script in `backend/src/auth/` run with `FIREBASE_SERVICE_ACCOUNT` set, for example `node backend/src/auth/set-role.js <uid> superAdmin`. It is not an HTTP route.
-- **Existing accounts:** a one-off migration copies `users/{uid}.role` into claims, mapping `admin` to `superAdmin`. Accounts without a valid role get no claim and see the role picker.
+- **Existing accounts:** a one-off migration copies `users/{uid}.role` into claims, mapping `admin` to `superAdmin`. Accounts without a valid role get no claim and are set up on their next sign-in.
 
 ## 7. Config
 
 | Variable | Used by | Purpose |
 |---|---|---|
-| `FIREBASE_SERVICE_ACCOUNT` | backend, collab, notifier | Service-account JSON for the Admin SDK (already used by the reminder emails) |
-| `CORS_ORIGIN` | backend | The website origin. No longer defaults to "any origin". |
+| `FIREBASE_SERVICE_ACCOUNT` | backend, collab | Service-account JSON for the Admin SDK (already used by the reminder emails) |
+| `CORS_ORIGIN` | backend | The website origin. Always set it on a deployed backend: when it is empty, any origin is accepted. |
 | `FIREBASE_AUTH_EMULATOR_HOST` | tests only | Points the Admin SDK at the Auth emulator |
 
 ## 8. Out of scope here
 
-- Allowed email domains per college and the domain check at sign-up: K7 (step 3.6).
 - Rules that read `request.auth.token.role` directly: K3 (step 1.8).
-- Course-level permissions (which lecturer teaches which course): they will come from PostgreSQL enrolments, not from claims.
+- Course-level permissions (which lecturer teaches which course): they come from the course's `lecturerIds` in Firestore, not from claims.

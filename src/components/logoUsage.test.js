@@ -15,12 +15,17 @@ test('no component writes the name as a text logo', () => {
 });
 
 test('the student, lecturer and admin headers all use <Logo> with the theme', () => {
-  const headers = read('peerlytics-app.jsx').match(/<Logo\b[^>]*darkMode=\{darkMode\}[^>]*>/g) ?? [];
-  assert.equal(headers.length, 2);
+  const withTheme = (text) => text.match(/<Logo\b[^>]*darkMode=\{darkMode\}[^>]*>/g) ?? [];
+  // Student and lecturer header (and its mobile variant).
+  assert.ok(withTheme(read('peerlytics-app.jsx')).length >= 1);
+  // College admin and super admin header (src/admin).
+  const admin = readFileSync(new URL('../admin/AdminShell.jsx', dir), 'utf8');
+  assert.equal(withTheme(admin).length, 1);
+  assert.doesNotMatch(admin, />\s*Peer\s*LYTICS\s*</i);
 });
 
-test('the sign-in, sign-up, role and loading screens use <Logo> with the theme', () => {
-  for (const name of ['Login.jsx', 'Signup.jsx', 'RolePicker.jsx', 'GuestRoute.jsx', 'ProtectedRoute.jsx']) {
+test('the sign-in, sign-up, set-up and loading screens use <Logo> with the theme', () => {
+  for (const name of ['Login.jsx', 'Signup.jsx', 'AccountSetup.jsx', 'GuestRoute.jsx', 'ProtectedRoute.jsx']) {
     assert.match(read(name), /<Logo\b[^>]*darkMode=\{darkMode\}/, name);
   }
 });
