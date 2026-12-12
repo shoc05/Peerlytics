@@ -1,0 +1,8 @@
+# Search engines may list the public pages; the signed-in app and join links stay out.
+User-agent: *
+Allow: /
+Disallow: /dashboard
+Disallow: /join/
+Disallow: /reset-password
+
+Sitemap: https://peerlytics-4367c.web.app/sitemap.xml
