@@ -20,7 +20,8 @@ const optionalString = z.preprocess(emptyAsUndefined, z.string().optional());
 const schema = z.object({
   NODE_ENV: z.preprocess(emptyAsUndefined, z.enum(['development', 'test', 'production']).default('development')),
   PORT: z.preprocess(emptyAsUndefined, z.coerce.number().int().min(1).max(65535).default(5000)),
-  // Unset keeps today's behaviour (reflect any origin). Step 1.4 (Tshewang) makes it required.
+  // Unset keeps today's behaviour (reflect any origin). Several origins are separated by
+  // commas; each browser gets back only its own origin, never the whole list.
   CORS_ORIGIN: optionalString,
   // "false" keeps the reminder emails and the deadline lock off in this process. When
   // two backends run at once, only one of them should run the jobs.
@@ -41,9 +42,15 @@ export function loadConfig(env = process.env) {
   return Object.freeze({
     env: e.NODE_ENV,
     port: e.PORT,
-    corsOrigin: e.CORS_ORIGIN ?? true,
+    corsOrigin: corsOrigins(e.CORS_ORIGIN),
     runJobs: e.RUN_JOBS === 'true',
   });
+}
+
+/** The allowed origins as a list, or true (any origin) when none are set. */
+function corsOrigins(value) {
+  const list = (value ?? '').split(',').map((o) => o.trim().replace(/[/]+$/, '')).filter(Boolean);
+  return list.length ? list : true;
 }
 
 /** Provider keys that are missing or still the placeholder text, as [envName, label] pairs. */

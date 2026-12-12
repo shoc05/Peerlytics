@@ -97,6 +97,31 @@ describe('the paid analysis', () => {
   });
 });
 
+test('each allowed browser origin gets back only its own origin', async () => {
+  const origins = ['https://a.web.app', 'https://a.firebaseapp.com'];
+  const app = createApp({
+    config: loadConfig({ CORS_ORIGIN: origins.join(',') }),
+    metrics: createMetrics({ registry: new client.Registry() }),
+    getClients: () => null,
+  });
+  const s = await new Promise((resolve) => {
+    const srv = app.listen(0, () => resolve(srv));
+  });
+  try {
+    const url = `http://127.0.0.1:${s.address().port}/api/health`;
+    for (const origin of origins) {
+      const pre = await fetch(url, { method: 'OPTIONS', headers: { Origin: origin, 'Access-Control-Request-Method': 'PUT' } });
+      assert.equal(pre.headers.get('access-control-allow-origin'), origin);
+      const res = await fetch(url, { headers: { Origin: origin } });
+      assert.equal(res.headers.get('access-control-allow-origin'), origin);
+    }
+    const other = await fetch(url, { headers: { Origin: 'https://evil.example' } });
+    assert.equal(other.headers.get('access-control-allow-origin'), null);
+  } finally {
+    await new Promise((resolve) => s.close(resolve));
+  }
+});
+
 test('security headers are set and Express is not named', async () => {
   const res = await fetch(`${baseUrl}/api/health`);
   assert.ok(res.headers.get('content-security-policy'));

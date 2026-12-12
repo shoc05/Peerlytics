@@ -31,9 +31,17 @@ describe('loadConfig', () => {
       NODE_ENV: 'production',
     });
     assert.equal(c.port, 8080);
-    assert.equal(c.corsOrigin, 'http://localhost:3000');
+    assert.deepEqual(c.corsOrigin, ['http://localhost:3000']);
     assert.equal(c.env, 'production');
     assert.ok(Object.isFrozen(c));
+  });
+
+  test('CORS_ORIGIN can list several origins, separated by commas', () => {
+    assert.deepEqual(
+      loadConfig({ CORS_ORIGIN: ' https://a.web.app, https://a.firebaseapp.com/ ,' }).corsOrigin,
+      ['https://a.web.app', 'https://a.firebaseapp.com']
+    );
+    assert.equal(loadConfig({ CORS_ORIGIN: ' , ' }).corsOrigin, true);
   });
 
   test('bad values fail with every variable named and no value echoed', () => {
