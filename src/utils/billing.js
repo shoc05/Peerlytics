@@ -24,7 +24,8 @@ export const CHECK_MAX_WORDS = 10_000;
 export const APPROVAL_TIME = 'about 30 minutes to 1 hour';
 export const INSTITUTION_TYPES = ['college', 'university', 'school'];
 export const REFERENCE_PATTERN = /^PL-[A-HJ-NP-Z2-9]{4}$/;
-export const PAYMENT_METHODS = ['mBoB transfer (Bank of Bhutan)', 'mBoB QR scan', 'Transfer from another bank'];
+// The app a payment was made with. Every payment goes into the one account set in Payment settings.
+export const PAYMENT_METHODS = ['mBoB (Bank of Bhutan)', 'mPAY (BNB)', 'TPay (T Bank)', 'Druk PNB mBanking', 'BDBL mBanking', 'DK Bank', 'Other'];
 export const REJECT_REASONS = [
   'Journal number not found in mBoB statement.',
   'Amount in statement does not match.',

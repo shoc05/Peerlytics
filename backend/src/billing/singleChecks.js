@@ -130,7 +130,6 @@ export function singleCheckMethods({ db, fail, auditRef, auditEntry, now }) {
           payerEmail: user.email || '',
           plan: { id: 'single-check', name: 'One AI check', price },
           ...body,
-          screenshotPath: null,
           status: 'pending',
           submittedAt: FieldValue.serverTimestamp(),
         });

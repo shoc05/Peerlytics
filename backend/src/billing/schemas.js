@@ -37,7 +37,6 @@ export const settingsBody = z
     accountName: z.string().trim().min(2).max(120),
     accountNumber: z.string().trim().regex(/^[0-9 -]{6,30}$/, 'Use digits, spaces or hyphens.'),
     bank: z.string().trim().min(2).max(120),
-    qrPath: z.string().regex(/^paymentSettings\/[A-Za-z0-9._-]{1,100}$/).nullable(),
     verificationMessage: z.string().trim().min(3).max(300),
     checkPrice: z.number().int().min(1).max(100_000).default(CHECK_PRICE), // one AI check without a plan
     graceDays: z.number().int().min(0).max(MAX_GRACE_DAYS),
@@ -91,15 +90,14 @@ export const paymentBody = z
       .string()
       .trim()
       .toUpperCase()
-      .regex(/^[A-Z0-9-]{6,30}$/, 'Use the journal number from the mBoB success screen.'),
+      .regex(/^[A-Z0-9-]{6,30}$/, "Use the journal number from your bank app's success screen."),
     amount: money,
-    method: z.enum(PAYMENT_METHODS),
+    method: z.enum(PAYMENT_METHODS), // the app it was paid with
     paidOn: isoDay,
-    screenshotPath: z.string().max(300).nullable(),
   })
   .strict();
 
-// One AI check for one document (singleChecks.js): a plan payment without the plan or screenshot.
+// One AI check for one document (singleChecks.js): a plan payment without the plan.
 const fileId = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
-export const checkPaymentBody = paymentBody.omit({ planId: true, screenshotPath: true }).extend({ fileId });
+export const checkPaymentBody = paymentBody.omit({ planId: true }).extend({ fileId });
 export const checkInfoQuery = z.object({ fileId }).strict();
