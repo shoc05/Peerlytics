@@ -1,83 +1,105 @@
-// Request bodies for the billing and college routes (Zod, strict: unknown fields are refused).
+// Request bodies for the billing and college admin routes (routes.js). Strict: unknown fields
+// are rejected.
 import { z } from 'zod';
-import { normaliseJournal } from './status.js';
+import { CHECK_PRICE, INSTITUTION_TYPES, MAX_GRACE_DAYS, PAYMENT_METHODS, REFERENCE_PATTERN, normalizeDomain } from '../../../src/utils/billing.js';
 
-const isoDate = z
+const reason = z.string().trim().min(3, 'Give a reason.').max(500);
+const optionalReason = z.string().trim().max(500).optional();
+const name = z.string().trim().min(2).max(120);
+const money = z.number().int().min(0).max(10_000_000);
+const isoDay = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use the format YYYY-MM-DD.')
-  .refine((value) => {
-    const date = new Date(`${value}T00:00:00Z`);
-    return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
-  }, 'This is not a real date.');
+  .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)), 'This is not a real date.');
 
-const money = z.number().positive().max(9_999_999_999.99).refine((n) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6, 'Use at most two decimal places.');
-const reason = z.string().trim().min(5, 'Give a reason of at least 5 characters.').max(500);
-const optionalText = (max) => z.string().trim().max(max).nullable().optional();
+export const idParam = z.string().trim().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
+// The address is also a document id, and those can't contain a slash.
+const email = z.string().trim().toLowerCase().email().max(254).refine((v) => !v.includes('/'), 'This address cannot be used.');
+export const emailBody = z.object({ email }).strict();
 
-export const uuid = z.string().uuid();
+export const reasonBody = z.object({ reason }).strict();
+export const extendBody = z.object({ reason: optionalReason }).strict();
 
-export const planCreate = z
+export const planBody = z
   .object({
-    name: z.string().trim().min(2).max(100),
-    priceNu: money,
-    durationDays: z.number().int().min(1).max(1100),
-    seats: z.number().int().min(1).max(100000),
-    maxCourses: z.number().int().min(1).max(1000).nullable().optional(),
-    monthlyAiAnalyses: z.number().int().min(0).max(10_000_000).nullable().optional(),
-    manualOnly: z.boolean().optional(),
+    name,
+    price: money,
+    days: z.number().int().min(1).max(1_000),
+    seats: z.number().int().min(1).max(10_000),
+    students: z.number().int().min(1).max(1_000_000),
+    aiPerMonth: z.number().int().min(0).max(10_000_000),
+    hidden: z.boolean().default(false),
   })
   .strict();
 
-export const planUpdate = planCreate
-  .partial()
-  .extend({ isActive: z.boolean().optional() })
-  .strict()
-  .refine((b) => Object.keys(b).length > 0, 'Change at least one field.');
-
-export const methodCreate = z.object({ name: z.string().trim().min(2).max(60) }).strict();
-export const methodUpdate = z.object({ isActive: z.boolean() }).strict();
-
-export const settingsUpdate = z
+export const settingsBody = z
   .object({
-    accountName: optionalText(200),
-    accountNumber: optionalText(60),
-    bank: optionalText(200),
-    qrImagePath: optionalText(500),
-    verificationMessage: optionalText(2000),
-    refundPolicy: optionalText(4000),
-    graceDays: z.number().int().min(0).max(60),
+    accountName: z.string().trim().min(2).max(120),
+    accountNumber: z.string().trim().regex(/^[0-9 -]{6,30}$/, 'Use digits, spaces or hyphens.'),
+    bank: z.string().trim().min(2).max(120),
+    qrPath: z.string().regex(/^paymentSettings\/[A-Za-z0-9._-]{1,100}$/).nullable(),
+    verificationMessage: z.string().trim().min(3).max(300),
+    checkPrice: z.number().int().min(1).max(100_000).default(CHECK_PRICE), // one AI check without a plan
+    graceDays: z.number().int().min(0).max(MAX_GRACE_DAYS),
+    refundPolicy: z.string().trim().min(3).max(2_000),
+    reason: optionalReason,
   })
   .strict();
 
-export const paymentRequestCreate = z
+export const collegeBody = z
   .object({
-    planId: uuid,
-    paymentMethodId: uuid,
-    amountNu: money,
-    journalNumber: z
+    name: z.string().trim().min(2).max(200),
+    type: z.enum(INSTITUTION_TYPES).default('college'),
+    // Optional: many schools share a domain or have none. Invitations go to exact addresses, so
+    // the domain is only an extra check against typing mistakes.
+    emailDomain: z
       .string()
-      .transform(normaliseJournal)
-      .pipe(z.string().regex(/^[A-Z0-9-]{4,40}$/, 'Use 4 to 40 letters, digits or hyphens.')),
-    paidOn: isoDate,
+      .refine((v) => !v.trim() || Boolean(normalizeDomain(v)), 'Use a domain such as college.edu.bt, or leave it empty.')
+      .transform((v) => normalizeDomain(v) || '')
+      .default(''),
   })
   .strict();
 
-export const requestListQuery = z
-  .object({ status: z.enum(['pending', 'approved', 'rejected', 'cancelled', 'all']).default('pending') })
-  .strict();
+// "Register my institution" (registrations.js). The numbers help to choose a plan.
+export const registrationBody = collegeBody.extend({
+  position: z.string().trim().min(2).max(120),
+  lecturers: z.number().int().min(1).max(10_000),
+  students: z.number().int().min(1).max(1_000_000),
+  note: z.string().trim().max(500).default(''),
+});
 
-export const rejectBody = z.object({ reason }).strict();
+export const appointBody = z
+  .object({ email, reason })
+  .strict();
 
 export const grantBody = z
   .object({
-    planId: uuid,
-    days: z.number().int().min(1).max(1100).optional(),
-    note: reason,
+    collegeId: idParam,
+    planId: idParam,
+    days: z.number().int().min(1).max(1_000),
+    reason,
   })
   .strict();
 
-export const extendBody = z.object({ days: z.number().int().min(1).max(1100), reason }).strict();
-export const revokeBody = z.object({ reason }).strict();
+export const suspendBody = z.object({ suspended: z.boolean(), reason }).strict();
 
-export const lecturerAdd = z.object({ email: z.string().trim().toLowerCase().email().max(254) }).strict();
-export const uidParam = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
+export const paymentBody = z
+  .object({
+    planId: idParam,
+    reference: z.string().regex(REFERENCE_PATTERN, 'Use the reference shown on the payment step.'),
+    journalNo: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9-]{6,30}$/, 'Use the journal number from the mBoB success screen.'),
+    amount: money,
+    method: z.enum(PAYMENT_METHODS),
+    paidOn: isoDay,
+    screenshotPath: z.string().max(300).nullable(),
+  })
+  .strict();
+
+// One AI check for one document (singleChecks.js): a plan payment without the plan or screenshot.
+const fileId = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
+export const checkPaymentBody = paymentBody.omit({ planId: true, screenshotPath: true }).extend({ fileId });
+export const checkInfoQuery = z.object({ fileId }).strict();

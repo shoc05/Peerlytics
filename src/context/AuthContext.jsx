@@ -9,7 +9,7 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Login/Signup/RolePicker pass the session user they already loaded.
+  // Login/Signup/AccountSetup pass the session user they already loaded.
   const applyProfile = useCallback((sessionUser) => {
     if (sessionUser) setUser(sessionUser);
     return sessionUser;

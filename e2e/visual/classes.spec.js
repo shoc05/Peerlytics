@@ -1,0 +1,206 @@
+// Classes and modules end to end, on the Firebase emulators:
+//   npm run test:visual
+// A lecturer sets an assignment with its groups; a student signs up from its one link without
+// choosing a role, verifies their email, takes a place in a group and opens its workspace. Then
+// an individual assignment: no groups, and the student starts their own workspace.
+import { test, expect } from '@playwright/test';
+
+const PASSWORD = 'visual-check-only';
+const OUT = `visual-shots/${process.env.SHOT_DIR || 'latest'}`;
+const shot = (page, name) => page.screenshot({ path: `${OUT}/classes-${name}.png`, fullPage: true, animations: 'disabled' });
+
+test('an assignment, from its link to a place in a group', async ({ page: lecturer, browser, request }) => {
+  await lecturer.setViewportSize({ width: 1400, height: 900 });
+  await lecturer.goto('/login');
+  await lecturer.getByPlaceholder('your@email.com').fill('lecturer@college.test');
+  await lecturer.getByPlaceholder('Enter password').fill(PASSWORD);
+  await lecturer.locator('button[type="submit"]').click();
+  await lecturer.getByRole('button', { name: 'Modules' }).click();
+  await lecturer.getByLabel('Class name').fill('1 it');
+  await lecturer.getByRole('button', { name: 'Create class' }).click();
+  await expect(lecturer.getByRole('heading', { name: '1IT' })).toBeVisible();
+  await lecturer.getByLabel('Class name').fill('4EE');
+  await lecturer.getByRole('button', { name: 'Create class' }).click();
+  await expect(lecturer.getByRole('heading', { name: '4EE' })).toBeVisible();
+
+  await lecturer.getByLabel('Class', { exact: true }).selectOption({ label: '1IT' });
+  await lecturer.getByLabel('Module code').fill('cte101');
+  await lecturer.getByLabel('Module title').fill('Programming');
+  await lecturer.getByRole('button', { name: 'Add module' }).click();
+  await lecturer.getByRole('button', { name: 'Open Programming (1IT)' }).click();
+  await lecturer.getByRole('tab', { name: 'Assignments' }).click();
+  await lecturer.getByLabel('Assignment title').fill('Group report');
+  await lecturer.getByLabel('Instructions').fill('Write a report together.');
+  await lecturer.getByLabel('Deadline date').fill(`01/12/${new Date().getFullYear() + 1}`);
+  await lecturer.getByLabel('Time (24-hour').fill('17:00');
+  await lecturer.getByLabel('Number of groups').fill('12');
+  await lecturer.getByLabel('Students in each group').fill('2');
+  await expect(lecturer.getByText('12 groups of 2: 24 places.')).toBeVisible();
+  await lecturer.getByRole('button', { name: 'Create assignment' }).click();
+  await expect(lecturer.getByRole('heading', { name: 'Group report' })).toBeVisible();
+  await expect(lecturer.getByText('0 of 24 places taken')).toBeVisible();
+  await shot(lecturer, 'lecturer-module');
+  const code = (await lecturer.locator('.font-mono').first().textContent()).trim();
+  await lecturer.getByRole('button', { name: 'All modules' }).click();
+  await expect(lecturer.getByText('Next: Group report')).toBeVisible();
+  await shot(lecturer, 'lecturer');
+
+
+  // ── The student, in another browser ──
+  const student = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
+  const email = `new-${Date.now()}@visual.test`;
+  await student.goto(`/join/${code}`);
+  await expect(student.getByLabel('Code from your lecturer (optional)')).toHaveValue(code);
+  await student.getByLabel('Name', { exact: true }).fill('New Student');
+  await student.getByLabel('Email', { exact: true }).fill(email);
+  await student.getByLabel('Password', { exact: true }).fill(PASSWORD);
+  await student.getByLabel('Confirm password', { exact: true }).fill(PASSWORD);
+  await shot(student, 'signup');
+  await student.getByRole('button', { name: 'Create account' }).click();
+  await expect(student.getByRole('heading', { name: 'Check your email' })).toBeVisible({ timeout: 20_000 });
+  await expect(student.getByRole('button', { name: /Resend email .[0-9]+s.$/ })).toBeDisabled();
+  await shot(student, 'check-email');
+  await student.getByRole('button', { name: "I've verified my email" }).click();
+  await expect(student.getByText('not verified yet')).toBeVisible();
+
+  await expect(async () => {
+    const { oobCodes } = await (await request.get('http://127.0.0.1:9099/emulator/v1/projects/demo-peerlytics/oobCodes')).json();
+    const link = oobCodes.filter((c) => c.email === email && c.requestType === 'VERIFY_EMAIL').at(-1)?.oobLink;
+    expect(link).toBeTruthy();
+    await request.get(link);
+  }).toPass();
+  await student.getByRole('button', { name: "I've verified my email" }).click();
+
+  // No role to choose: the account is set up and the code is waiting.
+  await expect(student.getByLabel('Code from your lecturer')).toHaveValue(code, { timeout: 20_000 });
+  await shot(student, 'join');
+  await student.getByRole('button', { name: 'Join', exact: true }).click();
+  await expect(student.getByRole('heading', { name: 'Group report' })).toBeVisible();
+  await shot(student, 'pick-group');
+  await student.getByRole('button', { name: 'Join Group 10', exact: true }).click();
+  await expect(student.getByText('Group 10').first()).toBeVisible();
+  await shot(student, 'workspace');
+  await student.reload();
+  await expect(student.getByText(/made 0 of 2 free workspaces/)).toBeVisible();
+  await expect(student.getByText('Group 10').first()).toBeVisible();
+
+  // The lecturer sees the place taken and moves the student, but has no way into the workspace.
+  await lecturer.reload();
+  await lecturer.getByRole('button', { name: 'Modules' }).click();
+  await lecturer.getByRole('button', { name: 'Open Programming (1IT)' }).click();
+  await lecturer.getByRole('tab', { name: 'Assignments' }).click();
+  await expect(lecturer.getByText('1 of 24 places taken')).toBeVisible();
+  await lecturer.getByRole('tab', { name: 'Groups' }).click();
+  await lecturer.getByLabel('Move New Student to').selectOption({ label: 'Group 3' });
+  await expect(lecturer.getByText('New Student was moved.')).toBeVisible();
+  const group3 = lecturer.getByRole('listitem').filter({ hasText: 'Group 3' }).first();
+  await expect(group3.getByText('New Student')).toBeVisible();
+  await shot(lecturer, 'lecturer-groups');
+  await expect(lecturer.getByRole('button', { name: 'Open workspace' })).toHaveCount(0);
+
+  // ── The student writes in Group 3 and hands it in; the server takes it from there ──
+  await student.reload();
+  await student.getByText('Group 3').first().click();
+  await student.getByRole('button', { name: '+ New file' }).click();
+  await student.locator('input[placeholder]').last().fill('Group essay');
+  await student.keyboard.press('Enter');
+  await student.locator('.ProseMirror').first().click();
+  await student.keyboard.type('Hydropower gives Bhutan most of its electricity and much of its income.');
+  await student.getByRole('button', { name: 'Submit', exact: true }).click();
+  await expect(student.getByText('Your group submits once.')).toBeVisible();
+  await shot(student, 'submit');
+  await student.getByRole('button', { name: 'Submit for the group' }).click();
+  // No AI service is set up in this check, so the work goes through without one.
+  await expect(student.getByText('Submission Analysis Report')).toBeVisible({ timeout: 30_000 });
+  await student.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(student.getByRole('button', { name: 'Submitted', exact: true })).toBeDisabled();
+  await shot(student, 'submitted');
+
+  await lecturer.getByRole('button', { name: /Submitted Work/ }).click();
+  await lecturer.getByText('Group essay').first().click();
+  await lecturer.getByRole('button', { name: 'AI Report' }).first().click();
+  await expect(lecturer.getByText('AI Evaluation Unavailable').or(lecturer.getByText(/AI evaluation unavailable/i)).first()).toBeVisible();
+  await shot(lecturer, 'report');
+  await lecturer.getByRole('button', { name: 'Grading' }).first().click();
+  await expect(lecturer.getByText('no grade is suggested')).toBeVisible();
+  await lecturer.getByRole('button', { name: 'Set grade' }).first().click();
+  await lecturer.locator('input[type="number"]').last().fill('8');
+  await lecturer.getByRole('button', { name: 'Save', exact: true }).last().click();
+  await expect(lecturer.getByText('Grade saved')).toBeVisible();
+  await shot(lecturer, 'graded');
+
+  // ── Individual work: no groups to set or pick; each student gets their own workspace ──
+  await lecturer.getByRole('button', { name: 'Modules' }).click();
+  await lecturer.getByRole('button', { name: 'Open Programming (1IT)' }).click();
+  await lecturer.getByRole('tab', { name: 'Assignments' }).click();
+  await lecturer.getByLabel('Assignment title').fill('Solo essay');
+  await lecturer.getByLabel('Instructions').fill('Write your own essay.');
+  await lecturer.getByLabel('Deadline date').fill(`01/12/${new Date().getFullYear() + 1}`);
+  await lecturer.getByLabel('Time (24-hour').fill('17:00');
+  await lecturer.getByLabel('Individual', { exact: true }).check();
+  await expect(lecturer.getByLabel('Number of groups')).toHaveCount(0);
+  await expect(lecturer.getByText('Each student works alone in their own workspace')).toBeVisible();
+  await lecturer.getByRole('button', { name: 'Create assignment' }).click();
+  const soloCard = lecturer.getByRole('listitem').filter({ has: lecturer.getByRole('heading', { name: 'Solo essay' }) });
+  await expect(soloCard.getByText('Students started: 0')).toBeVisible();
+  await expect(soloCard.getByRole('button', { name: 'Add a group' })).toHaveCount(0);
+  await shot(lecturer, 'individual-lecturer');
+  const soloCode = (await soloCard.locator('.font-mono').first().textContent()).trim();
+
+  await student.getByRole('button', { name: 'Modules' }).click();
+  await student.getByLabel('Code from your lecturer').fill(soloCode);
+  await student.getByRole('button', { name: 'Join', exact: true }).click();
+  await expect(student.getByRole('heading', { name: 'Solo essay' })).toBeVisible();
+  await expect(student.getByText('This is individual work. You get your own workspace')).toBeVisible();
+  await shot(student, 'individual-start');
+  await student.getByRole('button', { name: 'Start my work' }).click();
+  await expect(student.getByText('Your workspace for this assignment is ready.')).toBeVisible();
+  await student.getByRole('button', { name: '+ New file' }).click();
+  await student.locator('input[placeholder]').last().fill('My essay');
+  await student.keyboard.press('Enter');
+  await student.locator('.ProseMirror').first().click();
+  await student.keyboard.type('Rivers in Bhutan feed farms, towns and the hydropower plants.');
+  await student.getByRole('button', { name: 'Submit', exact: true }).click();
+  await expect(student.getByText('You submit once.')).toBeVisible();
+  await shot(student, 'individual-submit');
+  await student.getByRole('button', { name: 'Submit my work' }).click();
+  await expect(student.getByText('Submission Analysis Report')).toBeVisible({ timeout: 30_000 });
+
+  await lecturer.reload();
+  await lecturer.getByRole('button', { name: 'Modules' }).click();
+  await lecturer.getByRole('button', { name: 'Open Programming (1IT)' }).click();
+  await lecturer.getByRole('tab', { name: 'Assignments' }).click();
+  await expect(soloCard.getByText('Students started: 1 · 1 of 1 submitted')).toBeVisible();
+});
+
+test('modules in dark mode', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.addInitScript(() => localStorage.setItem('peerlytics-theme', 'dark'));
+  await page.goto('/login');
+  await page.getByPlaceholder('your@email.com').fill('lecturer@college.test');
+  await page.getByPlaceholder('Enter password').fill(PASSWORD);
+  await page.locator('button[type="submit"]').click();
+  await page.getByRole('button', { name: 'Modules' }).click();
+  await page.getByRole('heading', { name: 'My classes' }).waitFor();
+  await page.waitForTimeout(800);
+  await shot(page, 'lecturer-dark');
+});
+
+for (const [who, email] of [['student', 'student@visual.test'], ['admin', 'sadmin@visual.test']]) {
+  test(`change password: ${who}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.goto('/login');
+    await page.getByPlaceholder('your@email.com').fill(email);
+    await page.getByPlaceholder('Enter password').fill(PASSWORD);
+    await page.locator('button[type="submit"]').click();
+    if (who === 'student') await page.getByRole('button', { name: /SO Student/ }).click(); // the avatar opens the profile
+    await page.getByRole('button', { name: 'Change password' }).first().click();
+    const form = page.getByRole('form', { name: 'Change password' });
+    await form.getByLabel('Current password', { exact: true }).fill('wrong-one');
+    await form.getByLabel('New password', { exact: true }).fill('Another-one-22');
+    await form.getByLabel('Confirm new password', { exact: true }).fill('Another-one-22');
+    await form.getByRole('button', { name: 'Change password' }).click();
+    await expect(form.getByText('Your current password is not right.')).toBeVisible();
+    await shot(page, `password-${who}`);
+  });
+}

@@ -12,7 +12,7 @@ let analyzeSubmission;
 before(async () => {
   delete process.env.HF_API_KEY;
   delete process.env.VWT_API_KEY;
-  ({ analyzeSubmission } = await import('../../routes/check.js'));
+  ({ analyzeSubmission } = await import('../submissions/analyze.js'));
 });
 
 test('valid tab lists are kept, extra fields dropped', () => {
@@ -28,7 +28,7 @@ test('missing or invalid tab lists become null instead of failing', () => {
   assert.equal(reportTabs(Array.from({ length: 51 }, (_, i) => ({ id: `t${i}`, title: 't', depth: 0, wordCount: 0 }))), null);
 });
 
-test('/api/check keeps tab titles on the report', async () => {
+test('the analysis keeps tab titles on the report', async () => {
   const { report } = await analyzeSubmission({ text: TEXT, userId: 'u', fileId: 'f', groupId: 'g', fileName: 'Doc', tabs: TABS });
   assert.deepEqual(report.tabs, TABS);
   const plain = await analyzeSubmission({ text: TEXT, userId: 'u', fileId: 'f', groupId: 'g', fileName: 'Doc', tabs: 'junk' });

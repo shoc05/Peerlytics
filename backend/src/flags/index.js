@@ -8,15 +8,15 @@ import { getAdmin } from '../auth/firebaseAdmin.js';
 export const FLAG_DEFAULTS = Object.freeze({
   ai_provider: 'legacy',
   ai_detection_enabled: true,
+  ai_checks_available: false,
   yjs_enabled: false,
   doc_tabs_enabled: false,
   offline_enabled: false,
+  blocknote_enabled: false,
   push_enabled: false,
   csv_invite_enabled: false,
   docx_export_enabled: false,
-  courses_v2: false,
   licensing_enabled: false,
-  billing_enabled: false,
   peer_eval_enabled: false,
   course_dashboard_enabled: false,
   dzongkha_enabled: false,
@@ -24,7 +24,7 @@ export const FLAG_DEFAULTS = Object.freeze({
 
 export const FLAG_NAMES = Object.freeze(Object.keys(FLAG_DEFAULTS));
 const STRING_CHOICES = { ai_provider: ['openai', 'legacy'] };
-const REQUIRES = { doc_tabs_enabled: 'yjs_enabled', offline_enabled: 'yjs_enabled' };
+const REQUIRES = { doc_tabs_enabled: 'yjs_enabled', offline_enabled: 'yjs_enabled', blocknote_enabled: 'yjs_enabled' };
 export const CACHE_MS = 60_000;
 
 export function parseFlagValue(name, raw) {

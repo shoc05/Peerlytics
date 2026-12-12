@@ -1,0 +1,51 @@
+# Peerlytics privacy notice
+
+Peerlytics is a shared writing space for group assignments. To suggest a fair grade for each
+member of a group, it records some facts about how each person works. This page says what it
+records, what it never records, and who can see it. The same text is shown in the app at
+`/privacy` (`src/components/PrivacyNotice.jsx`); change both together.
+
+## What we record
+
+- **Your account:** name, email address, role (student or lecturer), the class or classes you
+  joined and, for lecturers, the college that invited you. If you register an institution: its name,
+  size and your position there.
+- **Time:** how long you spend working in a workspace document.
+- **Edits:** how many edits you make, and the saved versions of the document (version history).
+- **Pastes:** when you paste text into a document: when it happened, how long the pasted text
+  was, where it went in the document and the pasted text itself (up to 20,000 characters), so the
+  lecturer can see what was pasted.
+- **Presence:** which document you have open and when you were last seen, so your group can see
+  who is online.
+- **Submissions:** the submitted document, its analysis report and the suggested grade.
+
+## What we never record
+
+- **Your keystrokes.** We never log which keys you press or what you type letter by letter.
+  We only count edits and measure time.
+- Anything outside Peerlytics, such as other tabs, apps or your clipboard when you are not
+  pasting into a Peerlytics document.
+
+## How the analysis works
+
+When a group submits, the document text is sent to two outside companies: Pangram, which
+estimates how likely it is that AI wrote it, and OpenAI, which reviews the writing quality.
+Grammar is checked by LanguageTool on our own server. We send only the text, not your name, email
+or account, but any name written in the document is part of the text. If the college turns these
+services off, Hugging Face and Virtual Writing Tutor are used instead. **AI detection is a
+signal, not proof.** The lecturer always sees the details and makes the final grade.
+Penalties apply only to the student who caused them, never to the whole group.
+
+## Who can see it
+
+- You see your own data.
+- Classmates see your name and which group you are in. Lecturers of your class also see your
+  email address.
+- Members of your group see the shared documents, version history and who is online.
+- Lecturers see a workspace only after it is submitted to them.
+- College administrators manage seats and licences; they do not read your documents.
+
+## Your choices
+
+You can change your name and password in the app under your profile. To have your account
+removed, ask your college administrator.

@@ -191,7 +191,9 @@ const WorkspaceEditor = forwardRef(function WorkspaceEditor(
   }, [editor, storageKey, initialHtml, updatePages, collab]);
 
   useEffect(() => {
-    if (editor) editor.setEditable(!readOnly && (!collab || collab.synced));
+    // false: no 'update' event. It would count as typing and autosave the page as it is now,
+    // which is still empty while the document's text is loading.
+    if (editor) editor.setEditable(!readOnly && (!collab || collab.synced), false);
   }, [editor, readOnly, collab]);
 
   // First open of a file under live editing: the collab server asks one client to copy the

@@ -1,27 +1,23 @@
 import React, { useState } from 'react';
 import { getInitials, getAvatarColor } from '../utils/avatarHelpers';
-import ClassSectionPicker from './ClassSectionPicker';
+import { Link } from 'react-router-dom';
+import ChangePasswordForm from './ChangePasswordForm';
 
 export default function ProfilePanel({ user, onSave, onClose, saving = false, darkMode = true }) {
   const [name, setName] = useState(user?.name || '');
-  const isStudent = user?.role === 'student';
-  // Email and role are not editable. Students may also edit their class/section.
+  const [showPassword, setShowPassword] = useState(false);
+  // Email and role are not editable.
   const email = user?.email || '';
-  const initialClass = user?.classSection || '';
-  const [classSection, setClassSection] = useState(initialClass);
 
   const initials = getInitials(name || user?.name);
   const bgColor = getAvatarColor(initials);
 
-  const nameDirty = name.trim() !== (user?.name || '');
-  const classDirty = isStudent && classSection !== initialClass;
-  const dirty = nameDirty || classDirty;
+  const dirty = name.trim() !== (user?.name || '');
 
   const handleSave = (e) => {
     e.preventDefault();
     if (!dirty || saving) return;
-    if (isStudent && !classSection) return; // require a class for students
-    onSave?.({ name: name.trim(), ...(isStudent ? { classSection } : {}) });
+    onSave?.({ name: name.trim() });
   };
 
   const roleLabel = user?.role ? user.role.charAt(0).toUpperCase() + user.role.slice(1) : '—';
@@ -40,11 +36,11 @@ export default function ProfilePanel({ user, onSave, onClose, saving = false, da
       onClick={onClose}
       className="fixed inset-0 z-[1000] bg-black/55 backdrop-blur-sm flex items-center justify-center animate-[fadeIn_0.15s_ease-out]"
     >
-      <form
+      <div
         onClick={(e) => e.stopPropagation()}
-        onSubmit={handleSave}
-        className={`relative w-[min(420px,92vw)] rounded-2xl border p-6 shadow-panel transition ${panel}`}
+        className={`relative w-[min(420px,92vw)] max-h-[92vh] overflow-y-auto rounded-2xl border p-6 shadow-panel transition ${panel}`}
       >
+      <form onSubmit={handleSave}>
         <div className="flex items-center justify-between mb-5">
           <h2 className="m-0 text-lg font-bold">Profile</h2>
           <button
@@ -87,19 +83,6 @@ export default function ProfilePanel({ user, onSave, onClose, saving = false, da
           />
         </label>
 
-        {isStudent && (
-          <div className="mb-3.5">
-            <ClassSectionPicker
-              value={classSection}
-              onChange={setClassSection}
-              darkMode={darkMode}
-              selectClassName={`w-full px-3 py-2.5 rounded-lg border outline-none transition cursor-pointer focus:ring-4 focus:ring-brand-500/15 ${inputCls}`}
-              inputClassName={`w-full px-3 py-2.5 rounded-lg border outline-none transition focus:ring-4 focus:ring-brand-500/15 ${inputCls}`}
-              labelClassName={labelCls}
-            />
-          </div>
-        )}
-
         <label className="block mb-6">
           <span className={labelCls}>Role</span>
           <input
@@ -135,6 +118,26 @@ export default function ProfilePanel({ user, onSave, onClose, saving = false, da
           </button>
         </div>
       </form>
+
+      <section className={`mt-6 pt-5 border-t ${darkMode ? 'border-ink-700' : 'border-slate-200'}`}>
+        <button
+          type="button"
+          onClick={() => setShowPassword((v) => !v)}
+          aria-expanded={showPassword}
+          className="w-full flex items-center justify-between text-sm font-bold bg-transparent border-0 p-0 cursor-pointer text-current"
+        >
+          Change password
+          <span aria-hidden="true" className={sub}>{showPassword ? '−' : '+'}</span>
+        </button>
+        {showPassword && <ChangePasswordForm user={user} darkMode={darkMode} />}
+      </section>
+      {user?.role === 'student' && (
+        <p className={`mt-5 text-xs ${sub}`}>
+          Do you run a college, university or school?{' '}
+          <Link to="/register-institution" className="font-semibold underline">Register your institution</Link>
+        </p>
+      )}
+      </div>
     </div>
   );
 }

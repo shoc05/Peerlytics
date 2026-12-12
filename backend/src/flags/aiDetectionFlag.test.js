@@ -1,4 +1,4 @@
-// ai_detection_enabled = false: /api/check never calls Hugging Face, and the report says AI
+// ai_detection_enabled = false: the analysis never calls Hugging Face, and the report says AI
 // detection was not available instead of showing a score. Hugging Face is stubbed through
 // the axios adapter, so nothing leaves the machine.
 import assert from 'node:assert/strict';
@@ -18,7 +18,7 @@ before(async () => {
     calls.push(config.url);
     return { data: [[{ label: 'Real', score: 0.9 }, { label: 'Fake', score: 0.1 }]], status: 200, statusText: 'OK', headers: {}, config };
   };
-  ({ analyzeSubmission } = await import('../../routes/check.js'));
+  ({ analyzeSubmission } = await import('../submissions/analyze.js'));
 });
 
 after(() => {

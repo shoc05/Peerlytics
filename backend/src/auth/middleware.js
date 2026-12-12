@@ -33,7 +33,7 @@ export function createRequireAuth(getAuthClient) {
     } catch (err) {
       return sendError(res, 401, TOKEN_ERRORS[err?.code] || 'TOKEN_INVALID');
     }
-    req.user = { uid: decoded.uid, email: decoded.email ?? null, ...claimsToRole(decoded) };
+    req.user = { uid: decoded.uid, email: decoded.email ?? null, emailVerified: decoded.email_verified === true, ...claimsToRole(decoded) };
     req[AUTHENTICATED] = true;
     return next();
   };

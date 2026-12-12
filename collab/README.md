@@ -7,7 +7,6 @@ cd collab && npm install
 npm run dev        # ws://localhost:1234, health check at http://localhost:1234/health
 npm run lint
 npm test           # real server + real providers; Firebase is faked, storage in memory
-docker build -t peerlytics-collab .
 ```
 
 Configuration comes from the repo-root `.env`: `FIREBASE_SERVICE_ACCOUNT`, `COLLAB_PORT` (default 1234) and `COLLAB_DEBOUNCE_MS` (default 2000).

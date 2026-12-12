@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useRef, useEffect, lazy, Suspense } from 'react';
 import {
   APA_STYLE,
   createVersionEntry,
@@ -12,7 +12,9 @@ import WorkspaceEditor from './WorkspaceEditor';
 import ReportCard from './ReportCard';
 import SheetsEditor from './SheetsEditor';
 import SlidesEditor from './SlidesEditor';
-import { submitForCheck } from '../services/api';
+import { submitWork } from '../api';
+import { useFlag } from '../flags/FlagsProvider';
+import AiCheckModal, { AI_OFF_TITLE, AiOffNotice } from './AiCheckModal';
 import {
   getReportByFileId,
   subscribeWorkspace,
@@ -33,26 +35,25 @@ import {
   incrementMemberMetric,
   savePasteEvent,
   bumpMemberActivity,
-  notifyLecturersSubmission,
   subscribeDocumentContent,
   savePresence,
   subscribePresence,
   removePresence,
-  saveFullSubmission,
-  getAnalyticsSnapshot,
   getUserProfile,
-  getGroup,
   inviteMemberByEmail,
   inviteLecturerByEmail,
 } from '../firebase/firestoreService';
 import { classifyPasteDelta, buildPasteRanges } from '../utils/pasteDetection';
 import { detectContentDifficulty } from '../utils/difficultyDetection';
-import { gradeSubmission, writingFromReport } from '../utils/behaviorGrade';
+import { gradeSubmission, writingChecked, writingFromReport } from '../utils/behaviorGrade';
 import { logger } from '../utils/logger';
-import { useFlag } from '../flags/FlagsProvider';
+import { deadlineStage } from '../deadlines/effectiveDeadline';
 import { liveCollab, useCollab } from '../collab/useCollab';
 import { useDocumentTabs } from '../collab/useDocumentTabs';
 import { useTrackingQueue } from '../collab/useTrackingQueue';
+
+// Loaded only when the blocknote_enabled flag is on (BlockNote and Mantine are large).
+const BlockNoteWorkspaceEditor = lazy(() => import('./BlockNoteWorkspaceEditor'));
 
 const PASTE_MSG = 'Large content pasted in short time';
 
@@ -174,7 +175,6 @@ function VersionHistoryPanel({ versions, darkMode, selectedId, onSelect }) {
 }
 
 export default function WorkspacePanel({
-  canShare = true,
   darkMode,
   currentUser,
   groupId,
@@ -188,6 +188,16 @@ export default function WorkspacePanel({
   submissions = [],
   workspaceSubmissions = [],
   lecturerIds = [],
+  // Made under a plan: the group can hand in. Free workspaces are for writing only.
+  canSubmit = false,
+  // False in an assignment's group: its lecturer decides who is in it.
+  canInvite = true,
+  // Paid AI checks by document id, set by the server: { [fileId]: { status, ... } } or null.
+  paidChecks = null,
+  // An individual assignment: one student, who submits their own work.
+  individual = false,
+  // What the server stored when the group handed in: { status, name, byName, at }.
+  submission = null,
   initialFile = null,
   // When true: editor renders inline (no fixed modal overlay) — used by the
   // 'editor' tab in the main dashboard to keep the sidebar/layout visible.
@@ -217,10 +227,12 @@ export default function WorkspacePanel({
   const [submittedHtml, setSubmittedHtml] = useState('');
   const [showReportModal, setShowReportModal] = useState(false);
   const [pasteEvents, setPasteEvents] = useState([]);
-  const autoSubmitFiredRef = useRef(false);
-  const autoSubmitDismissedRef = useRef(false); // user chose "Keep working" at the 30-min prompt
   const sessionStartRef = useRef(null);
   const remoteUpdateRef = useRef(false);
+  // True once this user changed the open document. Until then there is nothing to save, and the
+  // editor may still be empty because the text is loading: saving it would wipe the document.
+  const docChangedRef = useRef(false);
+  const bodyFileIdRef = useRef(null); // the file whose text is on screen or loading
   const isTypingRef = useRef(false);
   const typingTimerRef = useRef(null);
   // Timestamp of the last keystroke — used so time only accrues during ACTIVE writing.
@@ -231,15 +243,11 @@ export default function WorkspacePanel({
   const IDLE_MS = 30000; // pause counting after 30s with no typing
   const [presenceUsers, setPresenceUsers] = useState([]);
   const [docPage, setDocPage] = useState({ current: 1, total: 1 });
-  // Auto-submit confirmation (shown only when the user is present at the 30-min mark).
-  const [autoSubmitCountdown, setAutoSubmitCountdown] = useState(null); // seconds remaining, or null
-  const lastInteractionRef = useRef(Date.now());
   const [showSubmitModal, setShowSubmitModal] = useState(false);
+  const [showAiCheck, setShowAiCheck] = useState(false);
+  const aiAvailable = useFlag('ai_checks_available');
   const [submitType, setSubmitType] = useState('file'); // 'file' | 'folder'
-  const [submitLecturerEmail, setSubmitLecturerEmail] = useState('');
-  const [submitLoading, setSubmitLoading] = useState(false);
   const [submitTargetId, setSubmitTargetId] = useState(null);
-  const submitBtnRef = useRef(null);
   // Google-Docs-style "Share" (add member) from the editor.
   const [showShareModal, setShowShareModal] = useState(false);
   const [shareEmail, setShareEmail] = useState('');
@@ -248,7 +256,15 @@ export default function WorkspacePanel({
   const userName = currentUser?.name || 'You';
   const readOnly = currentUser?.role === 'lecturer';
   const isStudent = !readOnly;
-  const editingLocked = readOnly || locked;
+  const [deadlinePassed, setDeadlinePassed] = useState(() => deadlineStage(deadline) === 'closed');
+  useEffect(() => {
+    const check = () => setDeadlinePassed(deadlineStage(deadline) === 'closed');
+    check();
+    if (!deadline) return undefined;
+    const id = setInterval(check, 1000);
+    return () => clearInterval(id);
+  }, [deadline]);
+  const editingLocked = readOnly || locked || deadlinePassed;
 
   // Live editing (step 2.2): student members on an open document, when yjs_enabled is on.
   // Anything else, or a collab server that can't be reached, keeps the old Firestore sync.
@@ -266,6 +282,10 @@ export default function WorkspacePanel({
   const collab = liveCollab(collabState);
   // Document tabs (step 2.3): the data and actions for the tabs panel (N5).
   const documentTabs = useDocumentTabs(collab, { enabled: useFlag('doc_tabs_enabled') });
+  // BlockNote (docs/blocknote.md): only for a live document this student can edit. Read-only
+  // and submitted views, and every document without live editing, stay on WorkspaceEditor.
+  const blockNoteEnabled = useFlag('blocknote_enabled');
+  const DocEditor = blockNoteEnabled && collab && !(editingLocked || openFile?.submitted) ? BlockNoteWorkspaceEditor : WorkspaceEditor;
   // Inline feedback (step 4.6): lecturer comments on a submitted document; the group reads them.
   const [inlineFeedback, setInlineFeedback] = useState([]);
   useEffect(() => {
@@ -319,11 +339,11 @@ export default function WorkspacePanel({
     code: { label: 'Code', titleBg: '#202124', titleColor: '#e8eaed', barBg: '#303134', accent: '#8ab4f8', canvasBg: '#1e1e1e', statusBg: '#202124', statusColor: '#9aa0a6' },
   };
 
-  // Sync initialFile prop → openFile state when it changes
+  // A file opened from the Files page arrives as initialFile: show it with its saved text.
   useEffect(() => {
-    if (initialFile && initialFile.id !== openFile?.id) {
-      setOpenFile(initialFile);
-    }
+    if (!initialFile) return;
+    if (initialFile.id !== openFile?.id) setOpenFile(initialFile);
+    loadFileBody(initialFile);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialFile?.id]);
 
@@ -463,90 +483,32 @@ export default function WorkspacePanel({
     };
   }, [groupId, openFile?.id, currentUser?.uid, userName]);
 
-  // Track recent user interaction so we can tell if they're actually present at the
-  // 30-min mark (vs. tab left open & walked away).
+  // Remind before the deadline and save one last time just before it. After it firestore.rules
+  // refuse every write, and the server hands in what is saved (backend/src/jobs/deadlines).
+  const remindedRef = useRef(new Set());
   useEffect(() => {
-    if (readOnly) return undefined;
-    const mark = () => { lastInteractionRef.current = Date.now(); };
-    const evts = ['mousemove', 'keydown', 'mousedown', 'scroll', 'touchstart'];
-    evts.forEach((e) => window.addEventListener(e, mark, { passive: true }));
-    return () => evts.forEach((e) => window.removeEventListener(e, mark));
-  }, [readOnly]);
-
-  // "Present" = tab is visible AND the user interacted within the last 2 minutes.
-  const isUserPresent = useCallback(() => {
-    const recent = Date.now() - lastInteractionRef.current < 2 * 60 * 1000;
-    const visible = typeof document === 'undefined' || document.visibilityState === 'visible';
-    return recent && visible;
-  }, []);
-
-  // Auto-submit around the deadline.
-  // • At the 30-min mark, if the user is PRESENT → show a confirmation dialog with a
-  //   countdown. They can "Submit now" or "Keep working" (dismiss). If AWAY → submit
-  //   silently right away.
-  // • If they dismissed, they keep editing freely; at the ACTUAL deadline (msLeft ≤ 0)
-  //   it force-submits no matter what, so the work is never late.
-  useEffect(() => {
-    if (!deadline || !openFile || readOnly || autoSubmitFiredRef.current) return undefined;
-    const warnedRef = { hour: false };
-    const id = setInterval(() => {
-      if (openFile.submitted || autoSubmitFiredRef.current) { clearInterval(id); return; }
-      const msLeft = new Date(deadline) - Date.now();
-
-      // Hard deadline reached → force-submit regardless of dismissal/presence.
-      if (msLeft <= 0) {
-        autoSubmitFiredRef.current = true;
-        clearInterval(id);
-        setAutoSubmitCountdown(null);
-        pushToast?.('Deadline reached — submitting now.');
-        handleCheckSubmit();
-        return;
-      }
-
-      // 30-min heads-up (only once, unless dismissed).
-      if (msLeft <= 30 * 60 * 1000 && !autoSubmitDismissedRef.current && autoSubmitCountdown == null) {
-        if (isUserPresent()) {
-          setAutoSubmitCountdown(60); // present → confirmation dialog
-        } else {
-          autoSubmitFiredRef.current = true;
-          clearInterval(id);
-          pushToast?.('Auto-submitting — 30 minutes until deadline.');
-          handleCheckSubmit();
-        }
-      } else if (msLeft <= 60 * 60 * 1000 && !warnedRef.hour) {
-        warnedRef.hour = true;
-        pushToast?.('Deadline in under 1 hour — auto-submit will trigger at the deadline.');
-      }
-    }, 15000);
-    return () => clearInterval(id);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deadline, openFile?.id, readOnly]);
-
-  // Drive the auto-submit confirmation countdown. When it hits 0, submit automatically.
-  useEffect(() => {
-    if (autoSubmitCountdown == null) return undefined;
-    if (autoSubmitCountdown <= 0) {
-      setAutoSubmitCountdown(null);
-      pushToast?.('Auto-submitting — deadline approaching.');
-      handleCheckSubmit();
-      return undefined;
-    }
-    const t = setTimeout(() => setAutoSubmitCountdown((s) => (s == null ? null : s - 1)), 1000);
-    return () => clearTimeout(t);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoSubmitCountdown]);
-
-  // Keyboard for the auto-submit dialog: Enter = submit now, Esc = keep working.
-  useEffect(() => {
-    if (autoSubmitCountdown == null) return undefined;
-    const onKey = (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); setAutoSubmitCountdown(null); pushToast?.('Submitting now…'); handleCheckSubmit(); }
-      else if (e.key === 'Escape') { e.preventDefault(); autoSubmitDismissedRef.current = true; autoSubmitFiredRef.current = false; setAutoSubmitCountdown(null); pushToast?.('Okay — keep working. It will submit at the deadline.'); }
+    if (!deadline || !openFile || readOnly) return undefined;
+    const what = canSubmit ? 'What is saved is submitted automatically at the deadline.' : 'After it, this workspace is read-only.';
+    const remind = (key, text) => {
+      if (remindedRef.current.has(key)) return;
+      remindedRef.current.add(key);
+      pushToast?.(text);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoSubmitCountdown]);
+    const check = () => {
+      if (openFile.submitted || submission?.status === 'done') return;
+      const stage = deadlineStage(deadline);
+      const left = new Date(deadline) - Date.now();
+      if (stage === 'closed') return;
+      if (stage === 'save') {
+        remind(`save ${deadline}`, `The deadline is in a moment. Saving your work. ${what}`);
+        window.dispatchEvent(new Event('peerlytics:flush'));
+      } else if (left <= 30 * 60_000) remind(`30 ${deadline}`, `The deadline is in less than 30 minutes. ${what}`);
+      else if (left <= 60 * 60_000) remind(`60 ${deadline}`, `The deadline is in less than an hour. ${what}`);
+    };
+    check();
+    const id = setInterval(check, 15_000);
+    return () => clearInterval(id);
+  }, [deadline, openFile, readOnly, canSubmit, submission?.status, pushToast]);
 
   const persistFile = useCallback(
     async (file, contentOverride) => {
@@ -588,6 +550,7 @@ export default function WorkspacePanel({
 
   const saveOpenFileNow = useCallback(async () => {
     if (!openFile || readOnly || !groupId) return;
+    if (openFile.type === 'document' && !docChangedRef.current) return;
     const html = openFile.type === 'document' ? (editorRef.current?.getHTML?.() ?? editorHtml) : '';
     const text = openFile.type === 'document' ? (editorRef.current?.getText?.() ?? editorContent) : editorContent;
     await persistFile(
@@ -654,23 +617,10 @@ export default function WorkspacePanel({
     [userName, pushActivity, openFile, saveVersion, groupId, currentUser?.uid, tracking]
   );
 
-  const openFileHandler = (file) => {
-    // Allow the lecturer to open student-authored OR submitted files (mirrors the `files`
-    // filter above) so a submission they can see in the list is also openable.
-    const isOpenable =
-      isStudentWorkspaceFile(file, userName) || submittedFileIds.has(file.id) || file.submitted;
-    if (readOnly && !isOpenable) {
-      pushToast?.('You can only view student-submitted files');
-      return;
-    }
-    setOpenFile(file);
-    setIsMinimized(false);
-    setIsMaximized(false);
-    setPasteAlert(false);
-    setShowVersionHistory(false);
-    setSelectedVersionId(null);
-    setApaEnabled(false);
-    changeRef.current = { at: Date.now(), len: 0 };
+  // Put a file's saved text on screen. Returns the text stored on the file itself.
+  const loadFileBody = (file) => {
+    docChangedRef.current = false;
+    bodyFileIdRef.current = file.id;
     const initial = file.content ?? getDefaultFileContent(file.type);
     const initialHtml =
       file.contentHtml ||
@@ -692,6 +642,8 @@ export default function WorkspacePanel({
       if (submittedSnap.html) { setEditorHtml(submittedSnap.html); editorRef.current?.setContent?.(submittedSnap.html); }
     } else if (file.type === 'document') {
       getDocumentContent(file.id).then((doc) => {
+        // Another file was opened meanwhile, or the user already started writing.
+        if (bodyFileIdRef.current !== file.id || docChangedRef.current) return;
         if (doc?.text) {
           setEditorContent(doc.text);
           contentBeforeEditRef.current = doc.text;
@@ -702,6 +654,27 @@ export default function WorkspacePanel({
         }
       }).catch(() => {});
     }
+    return initial;
+  };
+
+  const openFileHandler = (file) => {
+    // Allow the lecturer to open student-authored OR submitted files (mirrors the `files`
+    // filter above) so a submission they can see in the list is also openable.
+    const isOpenable =
+      isStudentWorkspaceFile(file, userName) || submittedFileIds.has(file.id) || file.submitted;
+    if (readOnly && !isOpenable) {
+      pushToast?.('You can only view student-submitted files');
+      return;
+    }
+    setOpenFile(file);
+    setIsMinimized(false);
+    setIsMaximized(false);
+    setPasteAlert(false);
+    setShowVersionHistory(false);
+    setSelectedVersionId(null);
+    setApaEnabled(false);
+    changeRef.current = { at: Date.now(), len: 0 };
+    const initial = loadFileBody(file);
     pushActivity?.(userName, readOnly ? `viewed ${file.name}` : `opened ${file.name}`);
     if (!readOnly) {
       saveVersion(file.id, 'Opened file', { changeType: 'open', content: initial, previousContent: '' });
@@ -718,6 +691,7 @@ export default function WorkspacePanel({
     setEditorContent(text);
     // Another member's live edit: their own client records and saves it.
     if (remote) return;
+    docChangedRef.current = true;
     if (openFile?.id) {
       setLastEditedMeta((m) => ({ ...m, [openFile.id]: { user: userName, timestamp: Date.now() } }));
     }
@@ -744,185 +718,40 @@ export default function WorkspacePanel({
     if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
   }, []);
 
-  const runFullSubmission = useCallback(async ({ lecturerId = null, lecturerEmail = null } = {}) => {
-    if (readOnly || !openFile || openFile.submitted || submitting) return null;
-    const isDocument = openFile.type === 'document';
-    const html = isDocument ? (editorRef.current?.getHTML?.() ?? editorHtml) : '';
-    const text = isDocument ? (editorRef.current?.getText?.() ?? editorContent) : editorContent;
-    if ((text || '').trim().length < 10) {
-      pushToast?.('Add more content before submitting');
-      return null;
-    }
-    const wsId = groupId || currentUser?.groupId;
-    // Block submission when the workspace has no lecturer to receive it — otherwise the
-    // submission would be saved but invisible to every lecturer (orphaned). A submission
-    // must target a specific lecturer (email) OR the workspace must already have one.
-    if (!lecturerId && !lecturerEmail) {
-      const g = await getGroup(wsId).catch(() => null);
-      if (!g || !(g.lecturerIds || []).length) {
-        pushToast?.('No lecturer in this workspace — invite a lecturer before submitting.');
-        return null;
-      }
-    }
-    await saveOpenFileNow().catch(() => {});
-    const uid = currentUser?.uid || currentUser?.email || userName;
-    const difficulty = detectContentDifficulty({ text, html, type: openFile.type });
-    const versions = versionHistory[openFile.id] || [];
-    const filePasteEvents = pasteEvents.filter((p) => p.fileId === openFile.id);
-    const analytics = await getAnalyticsSnapshot(wsId).catch(() => []);
+  const saveBeforeCheck = async () => {
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    await saveOpenFileNow();
+  };
 
-    const tabs = isDocument ? editorRef.current?.getTabs?.() ?? null : null;
-    const { report } = await submitForCheck({
-      text,
-      html,
-      userId: uid,
-      fileId: openFile.id,
-      groupId: wsId,
-      fileName: openFile.name,
-      studentName: userName,
-      difficulty,
-      versions,
-      pasteEvents: filePasteEvents,
-      ...(tabs ? { tabs } : {}),
-    });
-    // Keep tab titles on the report even when the analysis service was unavailable.
-    if (tabs && !report.tabs) report.tabs = tabs;
+  const handedIn = openFile?.submitted || submission?.status === 'done';
 
-    const { report: saved } = await saveFullSubmission({
-      report,
-      userId: uid,
-      fileId: openFile.id,
-      groupId: wsId,
-      submittedByName: userName,
-      lecturerId,
-      lecturerEmail,
-      type: 'file',
-      fileName: openFile.name,
-      documentContent: { html, text },
-      versionHistory: versions,
-      pasteEvents: filePasteEvents,
-      analytics,
-      classSection: currentUser?.classSection || '',
-    });
-
-    setSubmissionReport(saved);
-    setSubmittedHtml(html);
-    const submittedFile = {
-      ...openFile,
-      submitted: true,
-      content: text,
-      contentHtml: html,
-      lastEditedBy: userName,
-      lastEditedAt: Date.now(),
-    };
-    setOpenFile(submittedFile);
-    await persistFile(submittedFile, { html, text });
-    saveVersion(openFile.id, 'Submitted for review', { changeType: 'import', content: text, previousContent: '' });
-    pushActivity?.(userName, `submitted ${openFile.name} for AI + plagiarism check`);
-
-    const notify = await notifyLecturersSubmission(wsId, {
-      fileName: openFile.name,
-      studentName: userName,
-      reportId: saved.id,
-    }).catch(() => ({ emailed: 0 }));
-
-    return { saved, notify, html, text };
-  }, [
-    readOnly, openFile, submitting, editorHtml, editorContent, groupId, currentUser,
-    userName, versionHistory, pasteEvents, saveOpenFileNow, persistFile, saveVersion, pushActivity,
-  ]);
-
-  /**
-   * Folder submission: extract & concatenate the contents of every file in the folder,
-   * run the AI/plagiarism check (which never blocks — falls back to "AI unavailable"),
-   * then deliver the folder + report to the lecturer.
-   */
-  const runFolderSubmission = useCallback(async ({ folder, lecturerId = null, lecturerEmail = null }) => {
-    if (!folder) return null;
-    const wsId = groupId || currentUser?.groupId;
-    const uid = currentUser?.uid || currentUser?.email || userName;
-    const files = folder.files || [];
-
-    // Pull the freshest stored content for each file, falling back to the cached copy.
-    const parts = await Promise.all(
-      files.map(async (f) => {
-        let text = f.content || '';
-        let html = f.contentHtml || '';
-        try {
-          const doc = await getDocumentContent(f.id);
-          if (doc?.text) text = doc.text;
-          if (doc?.html) html = doc.html;
-        } catch { /* use cached */ }
-        return { name: f.name, type: f.type, text, html };
-      })
-    );
-
-    const combinedText = parts
-      .map((p) => `# ${p.name}\n${p.text || ''}`)
-      .join('\n\n')
-      .trim();
-    const combinedHtml = parts
-      .map((p) => `<h3>${p.name}</h3>${p.html || ''}`)
-      .join('<hr/>');
-
-    const analytics = await getAnalyticsSnapshot(wsId).catch(() => []);
-
-    // Never blocks: returns an "AI unavailable" report on any failure.
-    const { report } = await submitForCheck({
-      text: combinedText,
-      html: combinedHtml,
-      userId: uid,
-      fileId: folder.id,
-      groupId: wsId,
-      fileName: folder.name,
-      studentName: userName,
-      difficulty: detectContentDifficulty({ text: combinedText, html: combinedHtml, type: 'document' }),
-      versions: [],
-      pasteEvents: [],
-    });
-
-    const { report: saved } = await saveFullSubmission({
-      report,
-      userId: uid,
-      fileId: folder.id,
-      groupId: wsId,
-      submittedByName: userName,
-      lecturerId,
-      lecturerEmail,
-      type: 'folder',
-      folderId: folder.id,
-      folderName: folder.name,
-      documentContent: { html: combinedHtml, text: combinedText },
-      versionHistory: [],
-      pasteEvents: [],
-      analytics,
-      classSection: currentUser?.classSection || '',
-    });
-
-    pushActivity?.(userName, `submitted folder "${folder.name}" (${files.length} file(s)) for review`);
-
-    const notify = await notifyLecturersSubmission(wsId, {
-      fileName: folder.name,
-      studentName: userName,
-      reportId: saved.id,
-    }).catch(() => ({ emailed: 0 }));
-
-    return { saved, notify };
-  }, [groupId, currentUser, userName, pushActivity]);
-
-  const handleCheckSubmit = async () => {
+  // Hand in this file, or a folder with several. The server reads the saved text, so it is saved
+  // first; it decides whether the group may submit and answers with the report.
+  const handIn = async () => {
+    const isFolder = submitType === 'folder';
+    const folder = isFolder ? folders.find((f) => f.id === submitTargetId) : null;
+    if (isFolder && !folder) { pushToast?.('Choose a folder first'); return; }
+    const isOpenDocument = openFile?.type === 'document';
+    const html = isOpenDocument ? (editorRef.current?.getHTML?.() ?? editorHtml) : '';
     setSubmitting(true);
     try {
-      const result = await runFullSubmission();
-      if (!result) return;
+      if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+      await saveOpenFileNow();
+      const { report } = await submitWork(groupId, {
+        type: submitType,
+        id: isFolder ? folder.id : openFile.id,
+        tabs: !isFolder && isOpenDocument ? editorRef.current?.getTabs?.() ?? null : null,
+      });
+      setSubmissionReport(report);
+      setSubmittedHtml(isFolder ? report.documentContent?.html || '' : html);
+      if (!isFolder || (folder.files || []).some((f) => f.id === openFile.id)) setOpenFile((cur) => ({ ...cur, submitted: true }));
+      setShowSubmitModal(false);
       setShowReportModal(true);
-      pushToast?.(
-        result.notify?.emailed
-          ? `Submitted — ${result.notify.emailed} lecturer(s) can now review`
-          : 'Submitted — lecturers unlocked for review'
-      );
+      pushToast?.(report.aiEvaluation === 'unavailable'
+        ? 'Submitted. The AI check was not available, so your lecturer grades it by hand.'
+        : 'Submitted. Your lecturer can review it now.');
     } catch (err) {
-      pushToast?.(err.message || 'Submission check failed');
+      pushToast?.(err.message || 'Your work could not be submitted. It is saved; try again.');
     } finally {
       setSubmitting(false);
     }
@@ -932,7 +761,7 @@ export default function WorkspacePanel({
   // the lecturer's Grading tab, so the number shown here matches what the lecturer sees
   // (instead of the backend's stale suggestedGrade).
   const myReportGrade = useCallback((report) => {
-    if (!report) return null;
+    if (!writingChecked(report)) return null;
     const uid = currentUser?.uid;
     const mine = (report.analytics || []).find((a) => (a.uid || a.id) === uid) || {};
     const attribution = report.authorAttribution?.[uid] || null;
@@ -1018,6 +847,7 @@ export default function WorkspacePanel({
 
   const onBlurSave = () => {
     if (!openFile || readOnly) return;
+    if (openFile.type === 'document' && !docChangedRef.current) return;
     const prev = contentBeforeEditRef.current;
     if (editorContent !== prev) {
       saveVersion(openFile.id, `Saved (${editorContent.length} characters)`, {
@@ -1539,21 +1369,33 @@ export default function WorkspacePanel({
                 Paste & Version Review
               </button>
               )}
-              {!readOnly && (
+              {!readOnly && !canSubmit && (
+                <span style={{ fontSize: 12, color: darkMode ? '#9a9a9a' : '#666' }} title="To submit, join your lecturer's assignment with its code. A paid AI check only checks a document; it does not submit it.">
+                  Free workspace: writing only
+                </span>
+              )}
+              {!readOnly && canSubmit && (
                 <button
                   type="button"
-                  disabled={openFile?.submitted || submitting}
-                  onClick={() => { setSubmitType('file'); setSubmitTargetId(openFile?.id); setShowSubmitModal(true); }}
+                  disabled={handedIn || submitting}
+                  title={submission?.status === 'done' ? `${submission.byName} submitted "${submission.name || 'the work'}"` : undefined}
+                  onClick={() => { setSubmitType('file'); setSubmitTargetId(selectedFolder?.id ?? null); setShowSubmitModal(true); }}
                   style={{
                     padding: '4px 12px', fontSize: 12, border: 'none', borderRadius: 3,
-                    background: (openFile?.submitted || submitting) ? '#9aa0a6' : 'linear-gradient(135deg, #1D9E75 0%, #0F6E56 100%)',
+                    background: (handedIn || submitting) ? '#9aa0a6' : 'linear-gradient(135deg, #1D9E75 0%, #0F6E56 100%)',
                     color: '#fff', fontWeight: 600,
-                    cursor: (openFile?.submitted || submitting) ? 'not-allowed' : 'pointer',
+                    cursor: (handedIn || submitting) ? 'not-allowed' : 'pointer',
                     display: 'inline-flex', alignItems: 'center', gap: 6,
                   }}
                 >
                   {submitting && <span className="pl-spinner" style={{ width: 12, height: 12 }} />}
-                  {openFile?.submitted ? 'Submitted' : submitting ? 'Submitting…' : 'Submit'}
+                  {handedIn ? 'Submitted' : submitting ? 'Submitting…' : 'Submit'}
+                </button>
+              )}
+              {!readOnly && openFile?.id && (
+                <button type="button" onClick={() => setShowAiCheck(true)} title={aiAvailable ? 'Check the writing and AI of this document' : AI_OFF_TITLE}
+                  style={{ padding: '4px 10px', fontSize: 12, border: `1px solid ${aiAvailable ? '#1D9E75' : '#d97706'}`, borderRadius: 3, background: 'transparent', color: aiAvailable ? (darkMode ? '#5fd3ab' : '#0F6E56') : (darkMode ? '#fbbf24' : '#92400e'), cursor: 'pointer' }}>
+                  {aiAvailable ? 'AI check' : 'AI check: unavailable'}
                 </button>
               )}
               {submissionReport && (
@@ -1598,8 +1440,9 @@ export default function WorkspacePanel({
                   {presenceUsers.length === 0 && (
                     <span style={{ fontSize: 10, color: '#9aa0a6' }}>only you</span>
                   )}
-                  {/* Google-Docs-style Share / add member. A course workspace's people come from the course. */}
-                  {canShare && <button
+                  {/* Google-Docs-style Share / add member */}
+                  {canInvite && (
+                  <button
                     type="button"
                     onClick={() => { setShareEmail(''); setShareRole('member'); setShowShareModal(true); }}
                     title="Add people to this workspace"
@@ -1615,7 +1458,8 @@ export default function WorkspacePanel({
                       <circle cx="9" cy="7" r="4" /><path d="M19 8v6M22 11h-6" />
                     </svg>
                     Share
-                  </button>}
+                  </button>
+                  )}
                 </div>
               )}
               <span style={{ marginLeft: 'auto', fontSize: 11, color: '#888' }}>
@@ -1662,8 +1506,10 @@ export default function WorkspacePanel({
               }}
             >
               {isDoc ? (
-                <WorkspaceEditor
-                  key={collab ? `live-${openFile.id}-${documentTabs.activeField}` : 'classic'}
+                <Suspense fallback={null}>
+                <DocEditor
+                  key={collab ? `${DocEditor === WorkspaceEditor ? 'live' : 'bn'}-${openFile.id}-${documentTabs.activeField}` : 'classic'}
+                  darkMode={darkMode}
                   collab={collab}
                   tabField={documentTabs.activeField}
                   tabsEnabled={documentTabs.enabled}
@@ -1716,6 +1562,7 @@ export default function WorkspacePanel({
                     triggerPaste(null, text, changeType, pastedText);
                   }}
                 />
+                </Suspense>
               ) : openFile.type === 'spreadsheet' ? (
                 <SheetsEditor
                   fileId={openFile.id}
@@ -1812,58 +1659,6 @@ export default function WorkspacePanel({
         </div>
       )}
 
-      {/* ── Auto-submit confirmation (shown when the user is present at the 30-min mark) ── */}
-      {autoSubmitCountdown != null && (
-        <div className="pl-fade-in" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-          <div className="pl-modal-enter" style={{
-            background: darkMode ? '#161616' : '#fff',
-            color: darkMode ? '#ededed' : '#1a1a1a',
-            border: `1px solid ${darkMode ? '#2e2e2e' : '#e0e0e0'}`,
-            borderRadius: 16, padding: 28, width: 400, maxWidth: '92vw', textAlign: 'center',
-            boxShadow: '0 24px 70px rgba(0,0,0,0.5)',
-          }}>
-            <div style={{ fontSize: 34, marginBottom: 10 }}>⏰</div>
-            <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>Deadline in ~30 minutes</div>
-            <p style={{ fontSize: 14, color: darkMode ? '#9a9a9a' : '#666', lineHeight: 1.6, margin: '0 0 18px' }}>
-              Your work for <strong style={{ color: darkMode ? '#ededed' : '#1a1a1a' }}>{openFile?.name}</strong> will be
-              submitted automatically. Submit now, or it will be sent in:
-            </p>
-            <div style={{ fontSize: 40, fontWeight: 800, color: '#1D9E75', marginBottom: 18, fontVariantNumeric: 'tabular-nums' }}>
-              {Math.floor(autoSubmitCountdown / 60)}:{String(autoSubmitCountdown % 60).padStart(2, '0')}
-            </div>
-            <div style={{ display: 'flex', gap: 10 }}>
-              <button
-                type="button"
-                onClick={() => { autoSubmitDismissedRef.current = true; autoSubmitFiredRef.current = false; setAutoSubmitCountdown(null); pushToast?.('Okay — keep working. It will submit at the deadline.'); }}
-                style={{
-                  flex: 1, padding: '12px', borderRadius: 10,
-                  border: `1px solid ${darkMode ? '#2e2e2e' : '#d0d0d0'}`,
-                  background: 'transparent', color: darkMode ? '#ededed' : '#1a1a1a',
-                  fontSize: 14, fontWeight: 600, cursor: 'pointer',
-                }}
-              >
-                Keep working
-              </button>
-              <button
-                type="button"
-                onClick={() => { setAutoSubmitCountdown(null); pushToast?.('Submitting now…'); handleCheckSubmit(); }}
-                style={{
-                  flex: 1.4, padding: '12px', borderRadius: 10, border: 'none',
-                  background: 'linear-gradient(135deg, #1D9E75 0%, #0F6E56 100%)',
-                  color: '#fff', fontSize: 15, fontWeight: 700, cursor: 'pointer',
-                }}
-              >
-                Submit now
-              </button>
-            </div>
-            <div style={{ fontSize: 11, color: darkMode ? '#777' : '#999', marginTop: 12 }}>
-              You can keep editing — but your work <strong>will be submitted automatically at the deadline</strong>.
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── Submit Modal ── */}
       {/* ── Share / Add member modal (Google-Docs style) ── */}
       {showShareModal && (
         <div className="pl-fade-in" onClick={() => setShowShareModal(false)}
@@ -1906,6 +1701,18 @@ export default function WorkspacePanel({
         </div>
       )}
 
+      {showAiCheck && (
+        <AiCheckModal
+          groupId={groupId}
+          file={openFile}
+          status={paidChecks?.[openFile?.id]?.status}
+          darkMode={darkMode}
+          saveFirst={saveBeforeCheck}
+          pushToast={pushToast}
+          onClose={() => setShowAiCheck(false)}
+        />
+      )}
+
       {showSubmitModal && (
         <div className="pl-fade-in" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 500, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
           <div className="pl-modal-enter" style={{ background: darkMode ? '#1c1c1c' : '#fff', border: `1px solid ${darkMode ? '#2e2e2e' : '#e0e0e0'}`, borderRadius: 16, padding: 28, width: '100%', maxWidth: 460, boxShadow: '0 20px 60px rgba(0,0,0,0.4)' }}>
@@ -1942,65 +1749,18 @@ export default function WorkspacePanel({
               </div>
             )}
 
-            {/* Lecturer email */}
-            <div style={{ marginBottom: 20 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: darkMode ? '#9a9a9a' : '#666', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Lecturer Email</div>
-              <input value={submitLecturerEmail} onChange={e => setSubmitLecturerEmail(e.target.value)}
-                placeholder="lecturer@university.edu"
-                onKeyDown={(e) => { if (e.key === 'Enter' && !submitLoading && submitLecturerEmail.trim()) { e.preventDefault(); submitBtnRef.current?.click(); } }}
-                style={{ width: '100%', padding: '10px 12px', borderRadius: 8, border: `1px solid ${darkMode ? '#2e2e2e' : '#ddd'}`, background: darkMode ? '#121212' : '#fafafa', color: darkMode ? '#ededed' : '#111', fontSize: 13, boxSizing: 'border-box' }} />
-            </div>
+            {!aiAvailable && <AiOffNotice darkMode={darkMode} />}
 
-            <button ref={submitBtnRef} type="button" disabled={submitLoading || !submitLecturerEmail.trim()}
-              onClick={async () => {
-                if (!submitLecturerEmail.trim()) { pushToast?.('Enter lecturer email'); return; }
-                if (submitType === 'file' && !openFile) { pushToast?.('Open a file to submit'); return; }
-                setSubmitLoading(true);
-                try {
-                  const { getDocs, query, collection, where } = await import('firebase/firestore');
-                  const { getFirestoreDb } = await import('../firebase/config');
-                  const q = query(collection(getFirestoreDb(), 'users'), where('email', '==', submitLecturerEmail.trim().toLowerCase()));
-                  const snap = await getDocs(q);
-                  if (snap.empty) { pushToast?.('No lecturer found with that email'); return; }
-                  const lecturerDoc = snap.docs[0];
-                  if (submitType === 'file') {
-                    const result = await runFullSubmission({
-                      lecturerId: lecturerDoc.id,
-                      lecturerEmail: submitLecturerEmail.trim().toLowerCase(),
-                    });
-                    if (result) {
-                      setShowReportModal(true);
-                      pushToast?.('Full submission sent to lecturer with AI report');
-                    }
-                  } else {
-                    const folder = folders.find(f => f.id === submitTargetId);
-                    if (!folder || !(folder.files || []).length) {
-                      pushToast?.('That folder has no files to submit');
-                      return;
-                    }
-                    const result = await runFolderSubmission({
-                      folder,
-                      lecturerId: lecturerDoc.id,
-                      lecturerEmail: submitLecturerEmail.trim().toLowerCase(),
-                    });
-                    if (result) {
-                      const aiNote = result.saved?.aiEvaluation === 'unavailable'
-                        ? ' (AI evaluation unavailable — delivered for manual review)'
-                        : '';
-                      pushToast?.(`Folder submitted to lecturer${aiNote}`);
-                    }
-                  }
-                  setShowSubmitModal(false);
-                  setSubmitLecturerEmail('');
-                } catch (err) {
-                  pushToast?.(err.message || 'Submission failed');
-                } finally {
-                  setSubmitLoading(false);
-                }
-              }}
-              style={{ width: '100%', padding: '12px', borderRadius: 10, border: 'none', background: submitLoading || !submitLecturerEmail.trim() ? '#9aa0a6' : 'linear-gradient(135deg, #1D9E75 0%, #0F6E56 100%)', color: '#fff', fontSize: 14, fontWeight: 700, cursor: submitLoading || !submitLecturerEmail.trim() ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-              {submitLoading && <span className="pl-spinner" />}
-              {submitLoading ? 'Submitting & analyzing…' : 'Submit Now'}
+            <p style={{ margin: '0 0 20px', fontSize: 13, lineHeight: 1.5, color: darkMode ? '#bdbdbd' : '#555' }}>
+              {individual
+                ? <><strong>You submit once.</strong> It goes to your lecturer, and nobody can change it after that.</>
+                : <><strong>Your group submits once.</strong> Check with the others first. It goes to your lecturer, and nobody can change it after that.</>}
+            </p>
+
+            <button type="button" disabled={submitting} onClick={handIn}
+              style={{ width: '100%', padding: '12px', borderRadius: 10, border: 'none', background: submitting ? '#9aa0a6' : 'linear-gradient(135deg, #1D9E75 0%, #0F6E56 100%)', color: '#fff', fontSize: 14, fontWeight: 700, cursor: submitting ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+              {submitting && <span className="pl-spinner" />}
+              {submitting ? 'Submitting and checking…' : individual ? 'Submit my work' : 'Submit for the group'}
             </button>
           </div>
         </div>

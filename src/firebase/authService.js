@@ -5,10 +5,18 @@ import {
   signInWithPopup,
   signOut,
   onAuthStateChanged,
+  sendPasswordResetEmail,
+  verifyPasswordResetCode,
+  confirmPasswordReset,
+  applyActionCode,
+  sendEmailVerification,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  updatePassword,
 } from 'firebase/auth';
 import { getFirebaseAuth } from './config';
-import { createUserProfile, getUserProfile, updateUserProfile } from './firestoreService';
-import { chooseRole } from '../services/api';
+import { createUserProfile, getUserProfile } from './firestoreService';
+import { acceptInvite, setupAccount } from '../services/api';
 import { buildSessionUser } from '../utils/authRole';
 
 function auth() {
@@ -19,7 +27,7 @@ function auth() {
 
 /**
  * The signed-in user as the app sees it. The role comes from the ID token's custom claim
- * (docs/auth-contract.md); role null means the user still has to pick one.
+ * (docs/auth-contract.md); role null means the account is not set up yet (AccountSetup.jsx).
  */
 export async function loadSessionUser(fbUser, { forceRefresh = false } = {}) {
   const [{ claims }, profile] = await Promise.all([
@@ -29,21 +37,85 @@ export async function loadSessionUser(fbUser, { forceRefresh = false } = {}) {
   return buildSessionUser({ fbUser, claims, profile });
 }
 
-/**
- * Pick student or lecturer, once. The backend sets the custom claim; the client only stores
- * the class/section. Then the token is refreshed so it carries the new claim.
- */
-export async function pickRole({ role, classSection }) {
+/** Run a backend call that changes this user's role, then refresh the token so it carries it. */
+async function changeRole(action) {
   const fbUser = auth().currentUser;
   if (!fbUser) throw new Error('Please sign in first.');
-  await chooseRole(role);
-  if (role === 'student') {
-    await updateUserProfile(fbUser.uid, { classSection: (classSection || '').trim() });
-  }
+  await action();
   return loadSessionUser(fbUser, { forceRefresh: true });
 }
 
-export async function signUp({ email, password, name, role, classSection }) {
+/** Give a new account its role. The server decides: invited lecturer, or a free account. */
+export const setUpAccount = () => changeRole(setupAccount);
+
+/** Say yes to a college admin's invitation and become a lecturer there. */
+export const acceptLecturerInvite = () => changeRole(acceptInvite);
+
+/** Where the verification link returns to: this site's dashboard. */
+function verifyContinueUrl() {
+  if (typeof window === 'undefined') return null;
+  const base = import.meta.env?.BASE_URL || '/';
+  return `${window.location.origin}${base}dashboard`;
+}
+
+/** When the last verification email went out (VerifyEmail's resend cooldown). */
+export const VERIFY_SENT_KEY = 'peerlytics.verifySentAt';
+
+function markVerificationSent() {
+  try { sessionStorage.setItem(VERIFY_SENT_KEY, String(Date.now())); } catch { /* no storage */ }
+}
+
+/** Send (or resend) the "verify your email" message to the signed-in user. */
+export async function resendVerificationEmail() {
+  const fbUser = auth().currentUser;
+  if (!fbUser) throw new Error('Please sign in first.');
+  const url = verifyContinueUrl();
+  try {
+    await sendEmailVerification(fbUser, url ? { url } : undefined);
+  } catch (err) {
+    // The site's address is not in Firebase's authorized domains: send without the return link.
+    if (url && (err?.code === 'auth/unauthorized-continue-uri' || err?.code === 'auth/invalid-continue-uri')) {
+      await sendEmailVerification(fbUser);
+      markVerificationSent();
+      return;
+    }
+    throw err;
+  }
+  markVerificationSent();
+}
+
+/**
+ * After the user clicked the link: reload the account and refresh the token, which now says
+ * email_verified. A new account is then set up by AccountSetup.jsx. Returns the session user; emailVerified stays false while the link is not yet clicked.
+ */
+export async function confirmEmailVerified() {
+  const fbUser = auth().currentUser;
+  if (!fbUser) throw new Error('Please sign in first.');
+  await fbUser.reload();
+  const current = auth().currentUser || fbUser;
+  if (!current.emailVerified) return loadSessionUser(current);
+  return loadSessionUser(current, { forceRefresh: true });
+}
+
+/**
+ * Apply the code from a verification email opened on this site (Firebase sends all its email
+ * links to one action URL). Returns the refreshed session user when someone is signed in here.
+ */
+export async function applyVerificationCode(oobCode) {
+  await applyActionCode(auth(), oobCode);
+  return auth().currentUser ? confirmEmailVerified() : null;
+}
+
+/** Change the password of a signed-in email/password account. */
+export async function changePassword(currentPassword, newPassword) {
+  const fbUser = auth().currentUser;
+  if (!fbUser?.email) throw new Error('Please sign in first.');
+  const credential = EmailAuthProvider.credential(fbUser.email, currentPassword);
+  await reauthenticateWithCredential(fbUser, credential);
+  await updatePassword(fbUser, newPassword);
+}
+
+export async function signUp({ email, password, name }) {
   const authClient = auth();
   const credential = await createUserWithEmailAndPassword(authClient, email.trim(), password);
   const uid = credential.user.uid;
@@ -54,8 +126,6 @@ export async function signUp({ email, password, name, role, classSection }) {
     uid,
     email: email.trim().toLowerCase(),
     name: displayName,
-    // Students choose a class/section so lecturer reports can group them.
-    classSection: role === 'student' ? (classSection || '').trim() : '',
   });
 
   const profile = await getUserProfile(uid);
@@ -63,12 +133,12 @@ export async function signUp({ email, password, name, role, classSection }) {
     throw new Error('Account created but profile could not be loaded. Check Firestore rules.');
   }
   try {
-    return await pickRole({ role, classSection });
+    await resendVerificationEmail();
   } catch {
-    // The account exists; without the backend the role can't be set yet. The role picker
-    // appears on the dashboard so the user can try again.
-    return loadSessionUser(credential.user);
+    // The verification screen has a "Resend email" button.
   }
+  // No role yet: the server gives one after the address is verified (AccountSetup.jsx).
+  return loadSessionUser(credential.user);
 }
 
 export async function signIn(email, password) {
@@ -84,7 +154,7 @@ export async function signIn(email, password) {
 
 /**
  * Google sign-in (Firebase Auth's OpenID Connect provider). A first-time Google user gets a
- * profile without a role and picks one on the role picker.
+ * profile without a role, and AccountSetup.jsx gets them one.
  */
 export async function signInWithGoogle() {
   const provider = new GoogleAuthProvider();
@@ -99,6 +169,35 @@ export async function signInWithGoogle() {
     });
   }
   return loadSessionUser(user);
+}
+
+/**
+ * Send Firebase's password reset email. Unknown addresses look the same as known ones to the
+ * caller (the page shows one neutral message). The link returns to this site's /login.
+ */
+export async function requestPasswordReset(email, continueUrl) {
+  const address = email.trim();
+  try {
+    await sendPasswordResetEmail(auth(), address, continueUrl ? { url: continueUrl } : undefined);
+  } catch (err) {
+    if (err?.code === 'auth/user-not-found') return;
+    // The site's address is not in Firebase's authorized domains: send without the return link.
+    if (continueUrl && (err?.code === 'auth/unauthorized-continue-uri' || err?.code === 'auth/invalid-continue-uri')) {
+      await sendPasswordResetEmail(auth(), address);
+      return;
+    }
+    throw err;
+  }
+}
+
+/** The email address a reset link is for; throws when the link is expired or used. */
+export async function checkPasswordResetCode(oobCode) {
+  return verifyPasswordResetCode(auth(), oobCode);
+}
+
+/** Set the new password from a reset link. */
+export async function completePasswordReset(oobCode, newPassword) {
+  await confirmPasswordReset(auth(), oobCode, newPassword);
 }
 
 export async function logOut() {

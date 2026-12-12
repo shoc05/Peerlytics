@@ -10,6 +10,11 @@
       "valueType": "BOOLEAN",
       "description": "Run AI-likelihood detection on submissions. Off: reports say AI detection was not run."
     },
+    "ai_checks_available": {
+      "defaultValue": { "value": "false" },
+      "valueType": "BOOLEAN",
+      "description": "The paid AI services work. Off: no AI check runs or is sold, and the app says so."
+    },
     "yjs_enabled": {
       "defaultValue": { "value": "false" },
       "valueType": "BOOLEAN",
@@ -24,6 +29,11 @@
       "defaultValue": { "value": "false" },
       "valueType": "BOOLEAN",
       "description": "Keep editing without internet (y-indexeddb); changes merge on reconnect. Needs yjs_enabled."
+    },
+    "blocknote_enabled": {
+      "defaultValue": { "value": "false" },
+      "valueType": "BOOLEAN",
+      "description": "Students edit live documents in BlockNote instead of the TipTap editor. Needs yjs_enabled."
     },
     "push_enabled": {
       "defaultValue": { "value": "false" },
@@ -40,20 +50,10 @@
       "valueType": "BOOLEAN",
       "description": "Export documents as .docx."
     },
-    "courses_v2": {
-      "defaultValue": { "value": "false" },
-      "valueType": "BOOLEAN",
-      "description": "Courses: the Courses tab and API, and workspaces created only inside a course project."
-    },
     "licensing_enabled": {
       "defaultValue": { "value": "false" },
       "valueType": "BOOLEAN",
       "description": "College licences and usage limits."
-    },
-    "billing_enabled": {
-      "defaultValue": { "value": "false" },
-      "valueType": "BOOLEAN",
-      "description": "College subscriptions: plans, manual mBoB payments approved by a superAdmin, lecturer seats and read-only when a plan ends."
     },
     "peer_eval_enabled": {
       "defaultValue": { "value": "false" },

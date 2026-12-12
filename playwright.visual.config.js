@@ -1,0 +1,67 @@
+// Screenshot check against the Firebase emulators (e2e/visual). Run it with
+// `npm run test:visual`, which starts the emulators and writes the test accounts first.
+// The website and the API run on their own ports (3100, 5055) so a running dev setup or
+// Docker stack on 3000/5000 is left alone.
+import { defineConfig, devices } from '@playwright/test';
+
+const BLOCKNOTE = process.env.VISUAL_BLOCKNOTE === 'true';
+
+// VISUAL_AI=false shows the app while AI checking is switched off.
+const AI = String(process.env.VISUAL_AI !== 'false');
+
+const emulatorEnv = {
+  VITE_USE_EMULATORS: 'true',
+  VITE_FIREBASE_API_KEY: 'demo-key',
+  VITE_FIREBASE_AUTH_DOMAIN: 'demo-peerlytics.firebaseapp.com',
+  VITE_FIREBASE_PROJECT_ID: 'demo-peerlytics',
+  VITE_FIREBASE_STORAGE_BUCKET: 'demo-peerlytics.appspot.com',
+  VITE_FIREBASE_MESSAGING_SENDER_ID: '0',
+  VITE_FIREBASE_APP_ID: 'demo-app',
+  VITE_API_URL: 'http://127.0.0.1:5055',
+  // blocknote.spec.js: VISUAL_BLOCKNOTE=true turns on live editing (needs `cd collab && npm ci`).
+  VITE_COLLAB_URL: BLOCKNOTE ? 'ws://127.0.0.1:1255' : '',
+  VITE_FLAG_YJS_ENABLED: String(BLOCKNOTE),
+  VITE_FLAG_BLOCKNOTE_ENABLED: String(BLOCKNOTE),
+  VITE_FLAG_AI_CHECKS_AVAILABLE: AI,
+  BROWSER: 'none',
+};
+
+export default defineConfig({
+  testDir: './e2e/visual',
+  workers: 1,
+  timeout: 180_000,
+  reporter: [['list']],
+  use: { ...devices['Desktop Chrome'], baseURL: 'http://127.0.0.1:3100', trace: 'retain-on-failure' },
+  webServer: [
+    {
+      command: 'npx vite --port 3100 --strictPort --host 127.0.0.1',
+      url: 'http://127.0.0.1:3100',
+      env: emulatorEnv,
+      reuseExistingServer: false,
+      timeout: 120_000,
+    },
+    {
+      command: 'node backend/server.js',
+      url: 'http://127.0.0.1:5055/api/health',
+      env: {
+        PORT: '5055',
+        CORS_ORIGIN: 'http://127.0.0.1:3100',
+        RUN_JOBS: 'false',
+        FLAG_AI_PROVIDER: 'legacy',
+        FLAG_AI_CHECKS_AVAILABLE: AI,
+        PANGRAM_API_KEY: '',
+        OPENAI_API_KEY: '',
+        LANGUAGETOOL_URL: '',
+        HF_API_KEY: '',
+        VWT_API_KEY: '',
+        SMTP_USER: '',
+        SMTP_PASS: '',
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    ...(BLOCKNOTE
+      ? [{ command: 'node collab/src/index.js', url: 'http://127.0.0.1:1255/health', env: { COLLAB_PORT: '1255', COLLAB_DEBOUNCE_MS: '300' }, reuseExistingServer: false, timeout: 60_000 }]
+      : []),
+  ],
+});

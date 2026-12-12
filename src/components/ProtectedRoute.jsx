@@ -2,7 +2,9 @@ import React from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import Logo from './Logo';
-import RolePicker from './RolePicker';
+import AccountSetup from './AccountSetup';
+import VerifyEmail from './VerifyEmail';
+import { needsEmailVerification } from '../utils/signupLogic';
 import { useThemePreference } from '../hooks/useThemePreference';
 import { pageBackground } from './authStyles';
 
@@ -33,9 +35,14 @@ export default function ProtectedRoute({ children }) {
     return <Navigate to="/login" replace />;
   }
 
-  // Signed in without a role yet (e.g. first Google sign-in): pick one before the dashboard.
+  // Email/password accounts verify their address first (Google and admin accounts skip this).
+  if (needsEmailVerification(user)) {
+    return <VerifyEmail />;
+  }
+
+  // A new account: the server gives it a role before the dashboard.
   if (user.role === null) {
-    return <RolePicker />;
+    return <AccountSetup />;
   }
 
   return children;

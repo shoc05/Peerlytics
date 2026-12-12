@@ -1,9 +1,8 @@
-// Prometheus metrics for the backend (step 5.3). GET /metrics is scraped by the
-// kube-prometheus-stack ServiceMonitor in infra/k8s/monitoring/. The route label is the
+// Prometheus metrics for the backend (step 5.3). The route label is the
 // Express route pattern (/api/groups/:groupId/extension), never the raw URL, so ids don't
 // create a new time series each.
 //
-// /metrics is meant for Prometheus inside the cluster (the Ingress doesn't route it). If
+// GET /metrics is for a Prometheus server. If
 // METRICS_TOKEN is set, scrapes must send "Authorization: Bearer <token>", or "X-Metrics-Token:
 // <token>" where Authorization already carries a Firebase ID token (src/app.js).
 import express from 'express';

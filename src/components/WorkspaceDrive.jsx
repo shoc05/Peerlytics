@@ -303,7 +303,10 @@ export default function WorkspaceDrive({
       {/* MEMBERS */}
       {tab === 'members' && (
         <div style={{ flex: 1, overflowY: 'auto', padding: 22 }}>
-          {!isReadOnly && (
+          {!isReadOnly && workspace?.assignmentId && (
+            <p style={{ margin: '0 0 14px', fontSize: 13, color: sub }}>Your lecturer decides who is in this group.</p>
+          )}
+          {!isReadOnly && !workspace?.assignmentId && (
             <div style={{ padding: 14, border: `1px solid ${border}`, borderRadius: 10, background: panel, marginBottom: 18 }}>
               <div style={{ fontSize: 12, fontWeight: 700, color: txt, marginBottom: 8 }}>Invite</div>
               <div style={{ display: 'flex', gap: 8 }}>
@@ -346,11 +349,11 @@ export default function WorkspaceDrive({
               <input
                 type="datetime-local"
                 value={deadlineInput}
-                disabled={isReadOnly}
+                disabled={isReadOnly || Boolean(workspace?.assignmentId)}
                 onChange={(e) => setDeadlineInput(e.target.value)}
                 style={{ padding: '8px 10px', borderRadius: 6, border: `1px solid ${border}`, background: bg, color: txt, fontSize: 13 }}
               />
-              {!isReadOnly && (
+              {!isReadOnly && !workspace?.assignmentId && (
                 <>
                   <button type="button" onClick={doSaveDeadline} disabled={savingDeadline}
                     style={{ background: savingDeadline ? '#9aa0a6' : 'linear-gradient(135deg, #1D9E75 0%, #0F6E56 100%)', color: '#fff', border: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, padding: '8px 16px', cursor: savingDeadline ? 'not-allowed' : 'pointer' }}>
@@ -365,7 +368,11 @@ export default function WorkspaceDrive({
                 </>
               )}
             </div>
-            <div style={{ fontSize: 11, color: sub, marginTop: 8 }}>Auto-submit triggers around this deadline; leaving it empty disables auto-submit.</div>
+            <div style={{ fontSize: 11, color: sub, marginTop: 8 }}>{workspace?.assignmentId
+              ? `This is the deadline of "${workspace.assignmentTitle}" (${workspace.courseCode}). Only your lecturer can change it.`
+              : workspace?.collegeId
+                ? 'Saved work is submitted automatically at this deadline. Leave it empty for no deadline.'
+                : 'After this deadline the workspace is read-only. Leave it empty for no deadline.'}</div>
           </div>
 
           {!isReadOnly && (

@@ -1,25 +1,21 @@
-// requireActiveSubscription for the course routes (spec section 2, D3). With billing_enabled off
-// it does nothing, so courses work exactly as before. With it on, creating courses, projects and
-// groups, adding members, submitting and new AI analysis need the course owner to hold a seat on
-// a college subscription that is active or in grace. Viewing and export are never blocked.
-import { fail } from '../../routes/http.js';
-import { lecturerCoverage } from './store.js';
+// Is this lecturer covered by a running plan? They need a seat at their own college, and the
+// college's subscription must be active or in its grace period.
+import { isCovered, subscriptionState } from '../../../src/utils/billing.js';
 
-/**
- * @param {{ db, isEnabled: (name: string) => Promise<boolean>, now?: () => number }} deps
- * @returns {(q, lecturerId: string, opts?: { newCourse?: boolean }) => Promise<object|null>}
- *   Resolves to the coverage (or null when billing is off); throws 403 NO_SEAT,
- *   SUBSCRIPTION_INACTIVE or COURSE_LIMIT.
- */
-export function createCoverageCheck({ isEnabled, now = Date.now }) {
-  return async function requireCovered(q, lecturerId, { newCourse = false } = {}) {
-    if (!(await isEnabled('billing_enabled'))) return null;
-    const coverage = await lecturerCoverage(q, lecturerId, { now: new Date(now()) });
-    if (!coverage.covered) throw fail(403, coverage.reason);
-    if (newCourse && coverage.maxCourses != null) {
-      const { rows } = await q.query('SELECT count(*)::int AS n FROM courses WHERE owner_id = $1 AND archived_at IS NULL', [lecturerId]);
-      if (rows[0].n >= coverage.maxCourses) throw fail(403, 'COURSE_LIMIT');
-    }
-    return coverage;
-  };
+export async function graceDays(db) {
+  const snap = await db.collection('paymentSettings').doc('current').get();
+  return snap.exists ? Number(snap.get('graceDays')) || 0 : 0;
+}
+
+/** True when the plan in this `subscriptions` snapshot is running. */
+export const planRuns = (sub, grace, now) => sub.exists && isCovered(subscriptionState(sub.data(), { graceDays: grace, now }));
+
+export async function lecturerCovered(db, { uid, role, collegeId }, now = Date.now()) {
+  if (role !== 'lecturer' || !collegeId) return false;
+  const [seat, sub, grace] = await Promise.all([
+    db.collection('colleges').doc(collegeId).collection('seats').doc(uid).get(),
+    db.collection('subscriptions').doc(collegeId).get(),
+    graceDays(db),
+  ]);
+  return seat.exists && planRuns(sub, grace, now);
 }

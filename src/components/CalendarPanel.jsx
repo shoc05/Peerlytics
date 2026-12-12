@@ -2,7 +2,7 @@ import React, { useMemo, useState, useEffect } from 'react';
 import { formatDateTime } from '../utils/workspaceHelpers';
 
 const MS_DAY = 24 * 60 * 60 * 1000;
-const AUTO_SUBMIT_WINDOW_MS = 30 * 60 * 1000;
+const LAST_MINUTES_MS = 30 * 60 * 1000;
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -37,7 +37,7 @@ function deadlineStatus(d, now) {
   if (!d) return 'none';
   const ms = d.getTime() - now;
   if (ms <= 0) return 'overdue';
-  if (ms <= AUTO_SUBMIT_WINDOW_MS) return 'autosubmit';
+  if (ms <= LAST_MINUTES_MS) return 'lastMinutes';
   if (ms <= MS_DAY) return 'today';
   if (ms <= 7 * MS_DAY) return 'soon';
   return 'future';
@@ -45,7 +45,7 @@ function deadlineStatus(d, now) {
 
 const STATUS_CLS = {
   overdue:    { bg: 'bg-rose-500/20',  fg: 'text-rose-500',  dot: 'bg-rose-500',  label: 'Overdue' },
-  autosubmit: { bg: 'bg-amber-400/20', fg: 'text-amber-400', dot: 'bg-amber-400', label: 'Auto-submit window' },
+  lastMinutes: { bg: 'bg-amber-400/20', fg: 'text-amber-400', dot: 'bg-amber-400', label: 'Last 30 minutes' },
   today:      { bg: 'bg-sky-400/20',   fg: 'text-sky-400',   dot: 'bg-sky-400',   label: 'Due today' },
   soon:       { bg: 'bg-brand-500/15', fg: 'text-brand-500', dot: 'bg-brand-500', label: 'This week' },
   future:     { bg: 'bg-slate-400/15', fg: 'text-slate-400', dot: 'bg-slate-400', label: 'Upcoming' },
@@ -97,7 +97,7 @@ export default function CalendarPanel({
     <div className={`p-8 overflow-auto ${txt}`}>
       <h1 className="m-0 mb-1.5 text-[26px] font-bold tracking-tight">Calendar</h1>
       <p className={`m-0 mb-5 text-[13px] ${sub}`}>
-        Deadlines across all your projects. Auto-submit triggers 30 minutes before each due time.
+        Deadlines across all your projects. Saved work for an assignment is submitted automatically when it is due.
       </p>
 
       {nextDeadline && (

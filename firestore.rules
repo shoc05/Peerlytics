@@ -29,6 +29,18 @@
         return role() in ['superAdmin', 'admin'];
       }
 
+      // College admins (docs/firebase-setup.md). The backend gives every collegeAdmin a custom
+      // claim with their collegeId, so these read the token only (no extra document reads).
+      // A college admin runs seats, plans and usage for one college and never reads student
+      // documents, reports, submissions or grades.
+      function isCollegeAdmin() {
+        return signedIn() && request.auth.token.get('role', null) == 'collegeAdmin';
+      }
+
+      function isCollegeAdminOf(collegeId) {
+        return isCollegeAdmin() && request.auth.token.get('collegeId', null) == collegeId;
+      }
+
       function groupData(groupId) {
         return get(/databases/$(database)/documents/groups/$(groupId)).data;
       }
@@ -42,48 +54,77 @@
       // A student member: the only people who write workspace content.
       function isStudentMemberOfGroup(groupId) {
         let g = groupData(groupId);
-        return signedIn() && g != null && request.auth.uid in g.memberIds && !isLecturer();
+        return signedIn() && g != null && request.auth.uid in g.memberIds && !isLecturer() && !isCollegeAdmin();
       }
 
-      // Set by the server deadline job (backend/src/jobs/deadlines) once the deadline passes.
-      // A locked workspace is read-only for everyone using the client SDK.
+      // deadlineAt is the deadline that counts (the extension when there is one) as a timestamp,
+      // because rules can't read the text in `deadline`. Groups without it rely on `locked`.
+      function deadlinePassed(g) {
+        return g.get('deadlineAt', null) is timestamp && request.time >= g.deadlineAt;
+      }
+
+      // Read-only for everyone using the client SDK: the deadline has passed, or the server job
+      // (backend/src/jobs/deadlines) has locked it. The clock alone is enough, so students can't
+      // write late while the job or its server is down.
       function groupLocked(groupId) {
         let g = groupData(groupId);
-        return g != null && g.get('locked', false) == true;
+        return g != null && (g.get('locked', false) == true || deadlinePassed(g));
       }
 
-      // Fields only the backend (Admin SDK) may write on a group.
+      // Fields only the backend (Admin SDK) may write on a group. `locked` is separate: see lockKept.
       function serverOnlyGroupFields() {
-        return ['locked', 'lockedAt', 'lockedBy', 'lockedDeadline', 'autoSubmit', 'extendedDeadline', 'extension', 'courseId', 'assignmentId'];
+        return ['lockedAt', 'lockedBy', 'lockedDeadline', 'autoSubmit', 'extendedDeadline', 'extension',
+          'assignmentId', 'assignmentTitle', 'courseId', 'courseCode', 'className', 'ownerId', 'maxPeople',
+          'memberNames', 'groupNumber', 'collegeId', 'individual',
+          // Handing in and unlocking for lecturers: backend/src/submissions.
+          'submittedToLecturers', 'submission', 'recheck',
+          // A document's paid AI check: backend/src/billing/singleChecks.js.
+          'paidChecks', 'openChecks'];
       }
 
-      // The courses_v2 flag, copied here by the backend because rules can't read Remote Config.
-      // On: workspaces are created only by the backend, inside a course project.
-      function coursesV2() {
-        let path = /databases/$(database)/documents/config/flags;
-        return exists(path) && get(path).data.get('courses_v2', false) == true;
+      // Places in an assignment's groups are given by the backend (backend/src/courses), so
+      // nobody adds, removes or swaps people from the browser.
+      function membershipKept() {
+        return !('assignmentId' in resource.data) ||
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['memberIds', 'lecturerIds']);
       }
 
-      // A course workspace's people, name and deadline follow PostgreSQL, so only the backend
-      // changes them. Standalone workspaces have no courseId and stay as they were.
-      function courseGroupFieldsUntouched() {
-        return resource.data.get('courseId', null) == null ||
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['memberIds', 'lecturerIds', 'name', 'deadline']);
+      // How many students a workspace may have: 5 on a free account (backend/src/workspaces).
+      // One that is already over the limit can still lose people.
+      function peopleWithinLimit() {
+        let count = request.resource.data.memberIds.size();
+        return count <= resource.data.get('maxPeople', 5) || count <= resource.data.memberIds.size();
+      }
+
+      // The deadline job finds groups with locked == false, so a client may write that one value
+      // on a group that has no lock field yet. It can never lock or unlock a group.
+      function lockKept() {
+        return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['locked']) ||
+          (!('locked' in resource.data) && request.resource.data.locked == false);
+      }
+
+      // A deadline is always saved with its timestamp and locked == false, or the deadline job
+      // and groupLocked would miss it.
+      function deadlineComplete(g) {
+        return g.get('deadline', null) == null
+          ? g.get('deadlineAt', null) == null
+          : g.get('deadlineAt', null) is timestamp && g.get('locked', null) == false;
+      }
+
+      // Members may move a standalone workspace's deadline until it passes. A module group's
+      // deadline is the assignment's, and after an extension only the backend changes it.
+      function deadlineChangeAllowed() {
+        return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['deadline', 'deadlineAt']) || (
+          !('assignmentId' in resource.data) &&
+          !('extendedDeadline' in resource.data) &&
+          resource.data.get('locked', false) != true &&
+          !deadlinePassed(resource.data) &&
+          deadlineComplete(request.resource.data)
+        );
       }
 
       function touchesServerOnlyGroupFields() {
         return request.resource.data.diff(resource.data).affectedKeys().hasAny(serverOnlyGroupFields());
-      }
-
-      // submittedToLecturers is how a student hands the workspace to a lecturer. Only student
-      // members change it, and only by adding: a lecturer can't unlock a workspace for
-      // themselves, and a student can't take back work after submitting it.
-      function submittedToLecturersChangeAllowed() {
-        let was = resource.data.get('submittedToLecturers', []);
-        let now = request.resource.data.get('submittedToLecturers', []);
-        return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['submittedToLecturers']) || (
-          request.auth.uid in resource.data.memberIds && !isLecturer() && now.hasAll(was)
-        );
       }
 
       function isLecturerOfGroup(groupId) {
@@ -92,7 +133,7 @@
       }
 
       // True when a student has submitted work to this lecturer on this group.
-      // createWorkspaceSubmission() adds the lecturer uid via arrayUnion(submittedToLecturers).
+      // The backend adds the lecturer's uid to submittedToLecturers when it takes the work.
       function submissionUnlockedForLecturer(groupId) {
         let g = groupData(groupId);
         return g != null &&
@@ -106,7 +147,7 @@
       // Students: full workspace access. Lecturers: only after submission unlock.
       function canReadWorkspaceContent(groupId) {
         let g = groupData(groupId);
-        return g != null && (
+        return !isCollegeAdmin() && g != null && (
           (g.memberIds != null && request.auth.uid in g.memberIds && !isLecturer()) ||
           submissionUnlockedForLecturer(groupId)
         );
@@ -121,18 +162,17 @@
       // ——— Users (profiles) ———
       match /users/{userId} {
         allow read: if signedIn();
-        // `role` mirrors the custom claim and only the backend (Admin SDK) writes it, so a
-        // client can neither create a profile with a role nor change or remove it later.
-        // collegeId is the same: a server-written copy of the claim, shown in the admin's Users tab.
+        // `role`, `collegeId` and `suspended` mirror what the backend (Admin SDK) set, so a
+        // client can neither create a profile with them nor change or remove them later.
         allow create: if signedIn() && request.auth.uid == userId &&
-          !('role' in request.resource.data) && !('collegeId' in request.resource.data);
-        // Own updates may change any field except role and collegeId. Any signed-in user may set only the groupId field,
+          !request.resource.data.keys().hasAny(['role', 'collegeId', 'suspended']);
+        // Own updates may change any field except role. Any signed-in user may set only the groupId field,
         // and only to a group they are themselves a member/lecturer of — this is the
         // invite flow (addGroupMember sets the invited user's groupId pointer; the inviter
         // is always an existing member of that group).
         allow update: if signedIn() && (
           (request.auth.uid == userId &&
-            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'collegeId'])) ||
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'collegeId', 'suspended'])) ||
           (
             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['groupId']) &&
             isMemberOfGroup(request.resource.data.groupId)
@@ -164,28 +204,27 @@
           request.auth.uid in resource.data.lecturerIds ||
           isAdmin()
         );
-        // The creator must be in the group, nothing starts submitted, and the lock fields are
-        // the server's.
-        allow create: if signedIn() &&
-          !coursesV2() &&
-          (request.auth.uid in request.resource.data.memberIds ||
-            request.auth.uid in request.resource.data.lecturerIds) &&
-          request.resource.data.get('submittedToLecturers', []).size() == 0 &&
-          !request.resource.data.keys().hasAny(serverOnlyGroupFields());
+        // The backend makes every workspace (POST /api/workspaces, or a group for an assignment),
+        // because rules can't count how many a free account already has.
+        allow create: if false;
         // Only members update a group. Members may add lecturers (invites, "submit to a
-        // lecturer"), but see submittedToLecturersChangeAllowed for the unlock itself.
+        // lecturer"), but only the backend unlocks it for them.
         allow update: if signedIn() &&
           (request.auth.uid in resource.data.memberIds || request.auth.uid in resource.data.lecturerIds) &&
           !touchesServerOnlyGroupFields() &&
-          courseGroupFieldsUntouched() &&
-          submittedToLecturersChangeAllowed();
+          lockKept() &&
+          peopleWithinLimit() &&
+          membershipKept() &&
+          deadlineChangeAllowed();
         // Use resource.data directly to avoid a circular get() on the same doc being deleted.
-        // Any member may delete a standalone workspace until it is locked at the deadline. A
-        // course workspace is removed only through the backend.
+        // Any member may delete their own workspace until its deadline. An assignment's groups stay.
         allow delete: if signedIn() &&
           (request.auth.uid in resource.data.memberIds || request.auth.uid in resource.data.lecturerIds) &&
-          resource.data.get('courseId', null) == null &&
-          resource.data.get('locked', false) != true;
+          !('assignmentId' in resource.data) &&
+          // Someone paid for an AI check that is not used yet.
+          resource.data.get('openChecks', 0) <= 0 &&
+          resource.data.get('locked', false) != true &&
+          !deadlinePassed(resource.data);
 
         match /folders/{folderId} {
           allow read: if canReadWorkspaceContent(groupId);
@@ -194,10 +233,16 @@
 
         match /files/{fileId} {
           allow read: if canReadWorkspaceContent(groupId);
-          allow create: if isStudentMemberOfGroup(groupId) && !groupLocked(groupId);
-          // Marking a file submitted is its last client write.
-          allow update, delete: if isStudentMemberOfGroup(groupId) && !groupLocked(groupId) &&
-            resource.data.get('submitted', false) != true;
+          // Only the backend marks a file submitted; after that nobody changes it.
+          allow create: if isStudentMemberOfGroup(groupId) && !groupLocked(groupId) &&
+            request.resource.data.get('submitted', false) != true;
+          allow update: if isStudentMemberOfGroup(groupId) && !groupLocked(groupId) &&
+            resource.data.get('submitted', false) != true &&
+            request.resource.data.get('submitted', false) != true;
+          allow delete: if isStudentMemberOfGroup(groupId) && !groupLocked(groupId) &&
+            resource.data.get('submitted', false) != true &&
+            // Someone paid for an AI check of this document that is not used yet.
+            !(groupData(groupId).get(['paidChecks', fileId, 'status'], '') in ['pending', 'ready', 'running']);
         }
 
         // Version history is append-only.
@@ -225,7 +270,7 @@
         // The current grade per member. Every change that differs from the suggested grade is
         // also appended to overrides/ (who, when, why).
         match /grades/{gradeId} {
-          allow read: if isAdmin() ||
+          allow read: if isAdmin() || !isCollegeAdmin() &&
             (isMemberOfGroup(groupId) && (canReadWorkspaceContent(groupId) || !isLecturer()));
           allow create, update: if submissionUnlockedForLecturer(groupId) &&
             request.resource.data.lecturerId == request.auth.uid;
@@ -234,7 +279,7 @@
 
         // Lecturer overrides: a separate, append-only log. Nobody edits or removes an entry.
         match /overrides/{overrideId} {
-          allow read: if isAdmin() ||
+          allow read: if isAdmin() || !isCollegeAdmin() &&
             (isMemberOfGroup(groupId) && (canReadWorkspaceContent(groupId) || !isLecturer()));
           allow create: if submissionUnlockedForLecturer(groupId) &&
             request.resource.data.keys().hasOnly(['memberId', 'grade', 'suggestedGrade', 'reason', 'lecturerId', 'lecturerName', 'createdAt']) &&
@@ -296,7 +341,7 @@
       // Analytics: any group member can read (lecturers see aggregated metrics; file content
       // is still gated by the files/folders rules). Students and lecturers can update their own entry.
       match /analytics/{groupId}/members/{memberId} {
-        allow read: if signedIn() && isMemberOfGroup(groupId);
+        allow read: if signedIn() && !isCollegeAdmin() && isMemberOfGroup(groupId);
         allow create: if signedIn() && isMemberOfGroup(groupId);
         allow update: if signedIn() &&
           (request.auth.uid == memberId || isLecturerOfGroup(groupId));
@@ -324,32 +369,123 @@
           !fileSubmitted(resource.data.groupId, docId);
       }
 
-      // Reports hold the analysis results of a submission and are create-once: written by the
-      // submitting student (or the server job with the Admin SDK), then never changed or removed.
+      // Reports hold the analysis results of a submission. Only the backend writes them, once:
+      // a report made in a browser could be forged, and a free workspace has none.
       // A lecturer querying by groupId will only see reports for groups they are in.
       match /reports/{reportId} {
-        allow read: if signedIn() && (
+        allow read: if signedIn() && !isCollegeAdmin() && (
           resource.data.groupId == null ||
           (isMemberOfGroup(resource.data.groupId) &&
             (!isLecturer() || submissionUnlockedForLecturer(resource.data.groupId)))
         );
-        allow create: if signedIn() &&
-          request.resource.data.groupId is string &&
-          request.resource.data.userId == request.auth.uid &&
-          isMemberOfGroup(request.resource.data.groupId) &&
-          !groupLocked(request.resource.data.groupId);
-        allow update, delete: if false;
+        allow write: if false;
       }
 
-      // Settings the backend copies here for these rules (see coursesV2). No client access.
-      match /config/{docId} {
-        allow read, write: if false;
+      // Analysis results recorded by the backend (planned, docs/firestore-model.md; the app uses
+      // reports today). Write-once, and no client can create one: a result made in a browser
+      // could be forged. Read like a report.
+      match /analysisResults/{resultId} {
+        allow read: if signedIn() && !isCollegeAdmin() &&
+          isMemberOfGroup(resource.data.groupId) &&
+          (!isLecturer() || submissionUnlockedForLecturer(resource.data.groupId));
+        allow write: if false;
       }
 
-      // Who did what, when and why (deadline extensions, step 4.6). Written by the backend
-      // only, until the PostgreSQL audit_log takes over.
+      // Who did what, when and why: deadline extensions, payment approvals and rejections,
+      // grants, revokes, role changes and settings changes. Written once by the backend
+      // (Admin SDK) and never changed; super admins read it on the Audit log screen.
       match /auditLog/{entryId} {
+        allow read: if isAdmin();
+        allow write: if false;
+      }
+
+      // ——— Classes and modules (backend/src/courses). No client access: everything goes through
+      // /api, which checks who is in the class. The last four only hold "this is taken" records,
+      // so two people can't take the same name, code or place. ———
+      match /classes/{document=**} {
         allow read, write: if false;
+      }
+      match /courses/{document=**} {
+        allow read, write: if false;
+      }
+      match /assignments/{document=**} {
+        allow read, write: if false;
+      }
+      match /classNames/{key} {
+        allow read, write: if false;
+      }
+      match /joinCodes/{code} {
+        allow read, write: if false;
+      }
+      match /studentClasses/{uid} {
+        allow read, write: if false;
+      }
+      match /collegeSlugs/{slug} {
+        allow read, write: if false;
+      }
+
+      // ——— Billing and colleges (backend/src/billing). Clients read; only the backend writes. ———
+      // Holds an email domain for one college. Only the backend uses it.
+      match /collegeDomains/{domain} {
+        allow read, write: if false;
+      }
+
+      // Open lecturer invitations, one per address (backend/src/auth/accountSetup.js). People see
+      // their own through GET /api/auth/me; college admins see theirs.
+      match /lecturerInvites/{email} {
+        allow read: if isAdmin() || isCollegeAdminOf(resource.data.collegeId);
+        allow write: if false;
+      }
+
+      // "Register my institution": sent and answered through the backend (billing/registrations.js).
+      match /collegeRequests/{uid} {
+        allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+        allow write: if false;
+      }
+
+      match /colleges/{collegeId} {
+        allow read: if isAdmin() || isCollegeAdminOf(collegeId);
+        allow write: if false;
+
+        match /seats/{uid} {
+          allow read: if isAdmin() || isCollegeAdminOf(collegeId) || (signedIn() && request.auth.uid == uid);
+          allow write: if false;
+        }
+
+        // Licence history (backend/src/admin): setting a licence adds one.
+        match /licences/{licenceId} {
+          allow read: if isAdmin() || isCollegeAdminOf(collegeId);
+          allow write: if false;
+        }
+      }
+
+      // Plans: college admins see only the ones on sale (their queries filter hidden == false).
+      match /plans/{planId} {
+        allow read: if isAdmin() || (isCollegeAdmin() && resource.data.hidden == false);
+        allow write: if false;
+      }
+
+      // One document per college, keyed by its id.
+      match /subscriptions/{collegeId} {
+        allow read: if isAdmin() || isCollegeAdminOf(collegeId);
+        allow write: if false;
+      }
+
+      // Payments sent for checking. College admins read their own college's (queries filter
+      // collegeId); the screenshot itself is in Storage (storage.rules).
+      match /payments/{paymentId} {
+        allow read: if isAdmin() || isCollegeAdminOf(resource.data.collegeId);
+        allow write: if false;
+      }
+
+      match /paymentSettings/{settingId} {
+        allow read: if isAdmin() || isCollegeAdmin();
+        allow write: if false;
+      }
+
+      match /usage/{collegeId}/months/{month} {
+        allow read: if isAdmin() || isCollegeAdminOf(collegeId);
+        allow write: if false;
       }
 
       // Yjs state of each live document. Only the collab server (Admin SDK) reads or writes it;
@@ -359,7 +495,7 @@
       }
 
       match /submissions/{submissionId} {
-        allow read: if signedIn() && (
+        allow read: if signedIn() && !isCollegeAdmin() && (
           resource.data.submittedBy == request.auth.uid ||
           resource.data.userId == request.auth.uid ||
           resource.data.lecturerId == request.auth.uid ||
@@ -367,21 +503,11 @@
             isMemberOfGroup(resource.data.workspaceId) &&
             canReadWorkspaceContent(resource.data.workspaceId))
         );
-        // A submission may only be created/updated by its own author (the student who
-        // submitted) and only for a workspace they belong to. Two write shapes exist:
-        // saveSubmissionReport keys by userId; saveFullSubmission keys by submittedBy.
-        allow create: if signedIn() &&
-          (request.resource.data.workspaceId != null
-            ? isMemberOfGroup(request.resource.data.workspaceId) && !groupLocked(request.resource.data.workspaceId)
-            : isMemberOfGroup(request.resource.data.groupId) && !groupLocked(request.resource.data.groupId)) &&
-          (request.resource.data.submittedBy == request.auth.uid ||
-            request.resource.data.userId == request.auth.uid);
-        allow update: if signedIn() && (
-          resource.data.submittedBy == request.auth.uid ||
-          resource.data.userId == request.auth.uid ||
-          // Lecturers reviewing a submission flip its status (reviewedAt/status only).
-          resource.data.lecturerId == request.auth.uid
-        );
+        // The backend takes the work (backend/src/submissions). After that nobody changes it, except
+        // the lecturer marking it as reviewed.
+        allow create: if false;
+        allow update: if signedIn() && resource.data.lecturerId == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedAt']);
         // The assigned lecturer (or a lecturer of the submission's workspace) may delete it.
         allow delete: if signedIn() && (
           resource.data.lecturerId == request.auth.uid ||

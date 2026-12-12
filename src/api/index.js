@@ -1,14 +1,11 @@
 // The app's API client: every backend call goes through here with the user's Firebase ID token.
 import { signOut } from 'firebase/auth';
-import { logger } from '../utils/logger';
 import { getFirebaseAuth } from '../firebase/config';
 import { createApiClient } from './client';
-import { createBillingApi } from './billingEndpoints';
-import { createCourseApi } from './courseEndpoints';
 import { createApi } from './endpoints';
+import { COURSE_API_METHODS } from '../courses/courseApi';
 
 export { ApiError } from './client';
-export { AI_UNAVAILABLE_MESSAGE } from './endpoints';
 
 const client = createApiClient({
   baseUrl: import.meta.env.VITE_API_URL || '',
@@ -21,10 +18,38 @@ const client = createApiClient({
 });
 
 export const { authHeaders, request } = client;
-export const { addLicence, chooseRole, createCollege, getMe, grantExtension, listColleges, setUserRole, submitForCheck, healthCheck } = createApi(client, { warn: logger.warn });
+const api = createApi(client);
+export const { acceptInvite, addLicence, createCollege, createWorkspace, getAiCheck, getMe, grantExtension, listColleges, payAiCheck, runAiCheck, setupAccount, recheckWork, requestCollege, setUserRole, submitWork, healthCheck } = api;
 
-// Course site: the methods in COURSE_API_METHODS (src/courses/courseApi.js) over the real routes.
-export const courseApi = createCourseApi(client);
+// Admin screens (src/admin): billing for super admins, the college for college admins.
+export const billingApi = {
+  approvePayment: api.approvePayment,
+  rejectPayment: api.rejectPayment,
+  grantSubscription: api.grantSubscription,
+  extendSubscription: api.extendSubscription,
+  revokeSubscription: api.revokeSubscription,
+  createPlan: api.createPlan,
+  updatePlan: api.updatePlan,
+  savePaymentSettings: api.savePaymentSettings,
+  addCollege: api.addCollege,
+  approveCollegeRequest: api.approveCollegeRequest,
+  rejectCollegeRequest: api.rejectCollegeRequest,
+  appointCollegeAdmin: api.appointCollegeAdmin,
+  setUserSuspended: api.setUserSuspended,
+  setUserRole: api.setUserRole,
+};
+export const collegeApi = {
+  getCollegeOverview: api.getCollegeOverview,
+  getCollegeLecturers: api.getCollegeLecturers,
+  inviteLecturer: api.inviteLecturer,
+  withdrawInvite: api.withdrawInvite,
+  removeLecturer: api.removeLecturer,
+  assignSeat: api.assignSeat,
+  removeSeat: api.removeSeat,
+  getCollegeCourses: api.getCollegeCourses,
+  getCollegeUsage: api.getCollegeUsage,
+  submitPayment: api.submitPayment,
+};
 
-// Plans, payments, seats and the college admin's page (docs/billing.md).
-export const billingApi = createBillingApi(client);
+// Classes and modules (src/courses). The methods are listed in src/courses/courseApi.js.
+export const courseApi = Object.fromEntries(COURSE_API_METHODS.map((name) => [name, api[name]]));

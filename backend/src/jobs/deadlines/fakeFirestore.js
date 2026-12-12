@@ -11,6 +11,22 @@ function setPath(obj, dotted, value) {
   cur[keys.at(-1)] = value;
 }
 
+const isMap = (v) => v != null && Object.getPrototypeOf(v) === Object.prototype;
+
+/** What set() stores: FieldValue.increment is added up, and maps inside a merge are merged. */
+function merged(prev, data) {
+  const out = { ...prev };
+  for (const [k, v] of Object.entries(data)) {
+    if (v?.constructor?.name === 'NumericIncrementTransform') out[k] = (prev[k] || 0) + v.operand;
+    else out[k] = isMap(v) ? merged(prev[k] || {}, v) : structuredClone(v);
+  }
+  return out;
+}
+
+// Dates and Firestore Timestamps compare as milliseconds.
+const ms = (v) => (typeof v?.toMillis === 'function' ? v.toMillis() : v instanceof Date ? v.getTime() : v);
+const OPS = { '==': (a, b) => a === b, '<=': (a, b) => a != null && a <= b, '>': (a, b) => a != null && a > b };
+
 export function fakeFirestore(seed = {}) {
   const store = new Map(); // 'groups/g1/files/f1' -> data
   for (const [path, data] of Object.entries(seed)) store.set(path, structuredClone(data));
@@ -18,6 +34,7 @@ export function fakeFirestore(seed = {}) {
 
   const snapshot = (path) => ({
     id: path.split('/').at(-1),
+    ref: docRef(path),
     exists: store.has(path),
     data: () => (store.has(path) ? structuredClone(store.get(path)) : undefined),
     get: (field) => store.get(path)?.[field],
@@ -31,8 +48,14 @@ export function fakeFirestore(seed = {}) {
       return snapshot(path);
     },
     async set(data, opts) {
-      const prev = opts?.merge ? store.get(path) || {} : {};
-      store.set(path, { ...prev, ...structuredClone(data) });
+      store.set(path, merged((opts?.merge && store.get(path)) || {}, data));
+    },
+    async create(data) {
+      if (store.has(path)) throw Object.assign(new Error(`Already exists: ${path}`), { code: 6 });
+      store.set(path, structuredClone(data));
+    },
+    async delete() {
+      store.delete(path);
     },
     async update(data) {
       if (!store.has(path)) throw Object.assign(new Error(`No document to update: ${path}`), { code: 5 });
@@ -45,7 +68,7 @@ export function fakeFirestore(seed = {}) {
   const isDirectChild = (path, col) =>
     path.startsWith(`${col}/`) && !path.slice(col.length + 1).includes('/');
 
-  const collectionRef = (col, filters = []) => ({
+  const collectionRef = (col, filters = [], order = null) => ({
     // doc() with no id gets a fresh one, like the Admin SDK.
     doc: (id) => docRef(`${col}/${id ?? `auto${(autoId += 1)}`}`),
     async add(data) {
@@ -55,13 +78,15 @@ export function fakeFirestore(seed = {}) {
       return ref;
     },
     where: (field, op, value) => {
-      if (op !== '==') throw new Error(`fakeFirestore supports only ==, got ${op}`);
-      return collectionRef(col, [...filters, [field, value]]);
+      if (!OPS[op]) throw new Error(`fakeFirestore supports only ${Object.keys(OPS).join(' ')}, got ${op}`);
+      return collectionRef(col, [...filters, [field, op, value]], order);
     },
+    orderBy: (field) => collectionRef(col, filters, field),
     async get() {
       const docs = [...store.keys()]
         .filter((p) => isDirectChild(p, col))
-        .filter((p) => filters.every(([f, v]) => store.get(p)[f] === v))
+        .filter((p) => filters.every(([f, op, v]) => OPS[op](ms(store.get(p)[f]), ms(v))))
+        .sort((a, b) => (order ? ms(store.get(a)[order]) - ms(store.get(b)[order]) : 0))
         .map(snapshot);
       return { docs, size: docs.length };
     },
@@ -71,10 +96,20 @@ export function fakeFirestore(seed = {}) {
     store,
     collection: (name) => collectionRef(name),
     doc: (path) => docRef(path),
+    batch() {
+      const writes = [];
+      return {
+        set: (ref, data, opts) => writes.push(() => ref.set(data, opts)),
+        async commit() {
+          for (const w of writes) await w();
+        },
+      };
+    },
     async runTransaction(fn) {
       const writes = [];
       const tx = {
         get: (ref) => ref.get(),
+        getAll: (...refs) => Promise.all(refs.map((ref) => ref.get())),
         update: (ref, data) => writes.push(() => ref.update(data)),
         set: (ref, data, opts) => writes.push(() => ref.set(data, opts)),
       };

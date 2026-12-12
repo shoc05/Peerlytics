@@ -1,14 +1,12 @@
-// Entry point: load settings, connect to PostgreSQL, start the app and the background jobs.
+// Entry point: load settings, start the app and the background jobs.
 // The routes themselves are in app.js.
 import { loadDotenv, loadConfig, missingProviderKeys } from './config/index.js';
 // Before anything reads process.env, so it works from any working directory.
 loadDotenv();
 
 const { createApp } = await import('./app.js');
-const { createDb } = await import('./db/pool.js');
 const { startDeadlineReminders } = await import('./services/reminderService.js');
 const { startServerDeadlines } = await import('./src/jobs/deadlines/index.js');
-const { startFlagMirror } = await import('./src/flags/firestoreMirror.js');
 
 const config = loadConfig();
 
@@ -17,20 +15,16 @@ const config = loadConfig();
 // analysis falls back gracefully ("AI checker not available") on any provider error.
 const missing = missingProviderKeys();
 if (missing.length) {
-  console.warn('⚠ Analysis API keys not configured:');
+  console.warn('⚠ Analysis services not configured:');
   for (const [k, label] of missing) {
     console.warn(`  • ${k} (${label}) is missing or a placeholder — that provider will show "unavailable".`);
   }
   console.warn('  Submissions still work; affected scores are hidden with a notice.');
 } else {
-  console.log('✓ Analysis API keys present (Hugging Face + VWT).');
-}
-if (!config.databaseUrl) {
-  console.warn('⚠ DATABASE_URL is not set: PostgreSQL features are off and /api/health leaves out "db".');
+  console.log(`✓ Analysis services configured (${process.env.FLAG_AI_PROVIDER === 'openai' ? 'Pangram + OpenAI + LanguageTool' : 'Hugging Face + VWT'}).`);
 }
 
-const db = createDb({ databaseUrl: config.databaseUrl, max: config.databasePoolMax });
-const app = createApp({ config, db });
+const app = createApp({ config });
 const PORT = config.port;
 
 const server = app.listen(PORT, () => {
@@ -43,9 +37,7 @@ const server = app.listen(PORT, () => {
   // (with a one-line log) unless FIREBASE_SERVICE_ACCOUNT + SMTP creds are configured.
   startDeadlineReminders();
   // Every minute: submit and lock workspaces past their deadline (dormant without the Admin SDK key).
-  startServerDeadlines({ pool: db.pool });
-  // Copies courses_v2 to Firestore for the rules (dormant without the Admin SDK key).
-  startFlagMirror();
+  startServerDeadlines();
 });
 
 server.on('error', (err) => {
@@ -61,10 +53,10 @@ server.on('error', (err) => {
   throw err;
 });
 
-// docker stop / Kubernetes send SIGTERM: finish open requests, close the pool, then exit.
+// Hosts send SIGTERM before stopping the process: finish open requests, then exit.
 for (const signal of ['SIGTERM', 'SIGINT']) {
   process.once(signal, () => {
-    server.close(() => db.close().finally(() => process.exit(0)));
+    server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 10_000).unref();
   });
 }

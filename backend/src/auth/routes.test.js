@@ -86,7 +86,7 @@ describe('GET /api/auth/me', () => {
   test('works before a role is picked', async () => {
     const r = await call('GET', '/api/auth/me', { token: 'newTok' });
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body, { uid: 'new-1', email: 'new@example.com', role: null, collegeId: null });
+    assert.deepEqual(r.body, { uid: 'new-1', email: 'new@example.com', role: null, collegeId: null, invite: null });
   });
 
   test('returns the role from the claims and ignores unknown roles', async () => {
@@ -96,64 +96,69 @@ describe('GET /api/auth/me', () => {
   });
 });
 
-describe('POST /api/auth/role', () => {
-  beforeEach(() => standardSetup());
+describe('account setup: nobody chooses a role', () => {
+  const invited = { uid: 'lec-v', email: 'Tashi@cst.edu.bt', email_verified: true };
+  const docs = () => ({ 'lecturerInvites/tashi@cst.edu.bt': { email: 'tashi@cst.edu.bt', collegeId: 'col-cst', collegeName: 'CST' } });
+  const person = (uid, email, extra = {}) => ({ uid, email, email_verified: true, ...extra });
+  const start = (token, users = {}) => setup({ users: { [token.uid]: {}, ...users }, tokens: { t: token }, docs: docs() });
+  const post = (path, body = {}) => call('POST', `/api/auth/${path}`, { token: 't', body });
 
-  for (const role of ['student', 'lecturer']) {
-    test(`a new user can pick ${role} once`, async () => {
-      const r = await call('POST', '/api/auth/role', { token: 'newTok', body: { role } });
-      assert.equal(r.status, 200);
-      assert.deepEqual(r.body, { role, collegeId: null });
-      assert.deepEqual(clients.auth.users['new-1'].customClaims, { role, collegeId: null });
-      assert.equal(clients.db.store.get('users/new-1').role, role);
-    });
-  }
-
-  for (const role of ['collegeAdmin', 'superAdmin', 'admin', '']) {
-    test(`400 INVALID_BODY for role "${role}"`, async () => {
-      const r = await call('POST', '/api/auth/role', { token: 'newTok', body: { role } });
-      assert.deepEqual([r.status, r.body.code], [400, 'INVALID_BODY']);
-      assert.equal(clients.auth.calls.setCustomUserClaims.length, 0);
-    });
-  }
-
-  test('400 INVALID_BODY for extra fields such as collegeId', async () => {
-    const r = await call('POST', '/api/auth/role', { token: 'newTok', body: { role: 'student', collegeId: 'c1' } });
-    assert.deepEqual([r.status, r.body.code], [400, 'INVALID_BODY']);
+  test('a verified address that was not invited gets a free student account', async () => {
+    const c = start(person('new-1', 'new@example.com'));
+    const r = await post('setup');
+    assert.deepEqual([r.status, r.body], [200, { role: 'student', collegeId: null, collegeName: null }]);
+    assert.deepEqual(c.auth.users['new-1'].customClaims, { role: 'student', collegeId: null });
+    assert.equal(c.db.store.get('users/new-1').role, 'student');
   });
 
-  test('409 ROLE_ALREADY_SET when the token already has a role', async () => {
-    const r = await call('POST', '/api/auth/role', { token: 'stuTok', body: { role: 'lecturer' } });
-    assert.deepEqual([r.status, r.body.code], [409, 'ROLE_ALREADY_SET']);
-    assert.equal(clients.auth.calls.setCustomUserClaims.length, 0);
+  test('another address at the same college is still a student', async () => {
+    start(person('stu-9', 'someone.else@cst.edu.bt'));
+    assert.equal((await post('setup')).body.role, 'student');
   });
 
-  test('409 when the live record has a role the token does not show yet', async () => {
-    clients.auth.users['new-1'].customClaims = { role: 'student', collegeId: null };
-    const r = await call('POST', '/api/auth/role', { token: 'newTok', body: { role: 'lecturer' } });
-    assert.equal(r.status, 409);
+  test('the invited address becomes a lecturer there, once, with an audit entry', async () => {
+    const c = start(invited);
+    const r = await post('setup');
+    assert.deepEqual(r.body, { role: 'lecturer', collegeId: 'col-cst', collegeName: 'CST' });
+    assert.deepEqual(c.auth.users['lec-v'].customClaims, { role: 'lecturer', collegeId: 'col-cst' });
+    assert.equal(c.db.store.has('lecturerInvites/tashi@cst.edu.bt'), false);
+    const audit = [...c.db.store].filter(([k]) => k.startsWith('auditLog/')).map(([, v]) => v.action);
+    assert.deepEqual(audit, ['Lecturer joined']);
   });
 
-  test('409 when a different role is already mirrored in users/{uid} (legacy account)', async () => {
-    clients.db.store.set('users/new-1', { role: 'student' });
-    const r = await call('POST', '/api/auth/role', { token: 'newTok', body: { role: 'lecturer' } });
-    assert.equal(r.status, 409);
-    assert.equal(clients.auth.calls.setCustomUserClaims.length, 0);
+  test('an unverified address gets nothing, even when it was invited', async () => {
+    const c = start({ ...invited, email_verified: false });
+    for (const path of ['setup', 'accept-invite']) assert.ok((await post(path)).status >= 400);
+    assert.equal((await post('setup')).body.code, 'EMAIL_NOT_VERIFIED');
+    assert.equal((await call('GET', '/api/auth/me', { token: 't' })).body.invite, null);
+    assert.equal(c.auth.calls.setCustomUserClaims.length, 0);
   });
 
-  test('finishes a half-done pick when the mirror matches and the claim is missing', async () => {
-    clients.db.store.set('users/new-1', { role: 'lecturer', name: 'N' });
-    const r = await call('POST', '/api/auth/role', { token: 'newTok', body: { role: 'lecturer' } });
-    assert.equal(r.status, 200);
-    assert.equal(clients.auth.users['new-1'].customClaims.role, 'lecturer');
-    assert.equal(clients.db.store.get('users/new-1').name, 'N');
+  test('a role sent in the body is refused', async () => {
+    const c = start(person('new-1', 'new@example.com'));
+    for (const role of ['lecturer', 'collegeAdmin', 'superAdmin']) assert.equal((await post('setup', { role })).body.code, 'INVALID_BODY');
+    assert.equal(c.auth.calls.setCustomUserClaims.length, 0);
   });
 
-  test('a second pick after the first one is refused', async () => {
-    assert.equal((await call('POST', '/api/auth/role', { token: 'newTok', body: { role: 'student' } })).status, 200);
-    const r = await call('POST', '/api/auth/role', { token: 'newTok', body: { role: 'lecturer' } });
-    assert.equal(r.status, 409);
-    assert.equal(clients.auth.users['new-1'].customClaims.role, 'student');
+  test('an account that has a role keeps it', async () => {
+    const c = start(person('lec-v', invited.email), { 'lec-v': { customClaims: { role: 'student', collegeId: null } } });
+    assert.equal((await post('setup')).body.role, 'student');
+    assert.equal(c.auth.calls.setCustomUserClaims.length, 0);
+  });
+
+  test('a student with an account sees the invitation and accepts it', async () => {
+    const c = start(person('lec-v', invited.email, { role: 'student' }), { 'lec-v': { customClaims: { role: 'student', collegeId: null } } });
+    assert.deepEqual((await call('GET', '/api/auth/me', { token: 't' })).body.invite, { collegeName: 'CST' });
+    assert.equal((await post('accept-invite')).body.role, 'lecturer');
+    assert.equal(c.auth.users['lec-v'].customClaims.collegeId, 'col-cst');
+    assert.equal((await post('accept-invite')).body.code, 'INVITE_NOT_FOUND');
+  });
+
+  test('admins and lecturers of another college cannot accept', async () => {
+    start(person('lec-v', invited.email), { 'lec-v': { customClaims: { role: 'collegeAdmin', collegeId: 'x' } } });
+    assert.equal((await post('accept-invite')).status, 403);
+    start(person('lec-v', invited.email), { 'lec-v': { customClaims: { role: 'lecturer', collegeId: 'other' } } });
+    assert.equal((await post('accept-invite')).body.code, 'AT_ANOTHER_COLLEGE');
   });
 });
 
@@ -176,21 +181,13 @@ describe('POST /api/admin/users/:uid/role', () => {
   test('a superAdmin sets any role, writes the mirror and revokes the old tokens', async () => {
     const r = await call('POST', '/api/admin/users/stu-1/role', {
       token: 'adminTok',
-      body: { role: 'collegeAdmin', collegeId: '0b5c1f9e-2a71-4c8e-9d3b-6e0f4a2c7b11' },
+      body: { role: 'collegeAdmin', collegeId: 'cst' },
     });
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body, { uid: 'stu-1', role: 'collegeAdmin', collegeId: '0b5c1f9e-2a71-4c8e-9d3b-6e0f4a2c7b11' });
-    assert.deepEqual(clients.auth.users['stu-1'].customClaims, { role: 'collegeAdmin', collegeId: '0b5c1f9e-2a71-4c8e-9d3b-6e0f4a2c7b11' });
+    assert.deepEqual(r.body, { uid: 'stu-1', role: 'collegeAdmin', collegeId: 'cst' });
+    assert.deepEqual(clients.auth.users['stu-1'].customClaims, { role: 'collegeAdmin', collegeId: 'cst' });
     assert.equal(clients.db.store.get('users/stu-1').role, 'collegeAdmin');
-    assert.equal(clients.db.store.get('users/stu-1').collegeId, '0b5c1f9e-2a71-4c8e-9d3b-6e0f4a2c7b11', 'mirrored for the Users tab');
     assert.deepEqual(clients.auth.calls.revokeRefreshTokens, ['stu-1']);
-  });
-
-  test('a collegeAdmin needs a college, and a college must be one from the list', async () => {
-    const none = await call('POST', '/api/admin/users/stu-1/role', { token: 'adminTok', body: { role: 'collegeAdmin' } });
-    assert.deepEqual([none.status, none.body.code], [400, 'INVALID_BODY']);
-    const bad = await call('POST', '/api/admin/users/stu-1/role', { token: 'adminTok', body: { role: 'lecturer', collegeId: 'cst' } });
-    assert.deepEqual([bad.status, bad.body.code], [400, 'INVALID_BODY']);
   });
 
   test('collegeId defaults to null', async () => {
@@ -209,11 +206,40 @@ describe('POST /api/admin/users/:uid/role', () => {
     assert.deepEqual([r.status, r.body.code], [404, 'USER_NOT_FOUND']);
   });
 
+  test('writes a write-once audit entry with who, what and why', async () => {
+    const r = await call('POST', '/api/admin/users/stu-1/role', {
+      token: 'adminTok',
+      body: { role: 'lecturer', reason: 'Teaches CTE412' },
+    });
+    assert.equal(r.status, 200);
+    const entries = [...clients.db.store.entries()].filter(([k]) => k.startsWith('auditLog/')).map(([, v]) => v);
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].action, 'Role changed');
+    assert.equal(entries[0].actorUid, 'sa-1');
+    assert.equal(entries[0].reason, 'Teaches CTE412');
+    assert.deepEqual(entries[0].details, { uid: 'stu-1', from: 'student', to: 'lecturer', collegeId: null });
+  });
+
+  test('mirrors collegeId next to the role', async () => {
+    await call('POST', '/api/admin/users/stu-1/role', { token: 'adminTok', body: { role: 'collegeAdmin', collegeId: 'cst' } });
+    assert.equal(clients.db.store.get('users/stu-1').collegeId, 'cst');
+  });
+
+  test('403 SUPERADMIN_LOCKED: no one is made or unmade a superAdmin through the API', async () => {
+    standardSetup({ users: { 'sa-2': { customClaims: { role: 'superAdmin', collegeId: null } } } });
+    const demote = await call('POST', '/api/admin/users/sa-2/role', { token: 'adminTok', body: { role: 'student' } });
+    assert.deepEqual([demote.status, demote.body.code], [403, 'SUPERADMIN_LOCKED']);
+    const promote = await call('POST', '/api/admin/users/stu-1/role', { token: 'adminTok', body: { role: 'superAdmin' } });
+    assert.deepEqual([promote.status, promote.body.code], [403, 'SUPERADMIN_LOCKED']);
+    assert.equal(clients.auth.calls.setCustomUserClaims.length, 0);
+  });
+
   test('400 INVALID_BODY for an unknown role, extra fields, or a superAdmin with a college', async () => {
-    for (const body of [{ role: 'admin' }, { role: 'student', name: 'x' }, { role: 'superAdmin', collegeId: 'cst' }, {}]) {
+    for (const body of [{ role: 'admin' }, { role: 'student', name: 'x' }, { role: 'superAdmin', collegeId: 'cst' }, { role: 'collegeAdmin' }, {}]) {
       const r = await call('POST', '/api/admin/users/stu-1/role', { token: 'adminTok', body });
       assert.deepEqual([r.status, r.body.code], [400, 'INVALID_BODY'], JSON.stringify(body));
     }
     assert.equal(clients.auth.calls.setCustomUserClaims.length, 0);
   });
 });
+

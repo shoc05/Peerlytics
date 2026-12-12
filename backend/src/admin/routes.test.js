@@ -1,4 +1,4 @@
-// The admin routes with a stubbed store and Firebase. The SQL is tested in store.pg.itest.js.
+// The admin routes with a stubbed store and Firebase. The store is tested in store.emulator.itest.js.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import express from 'express';
@@ -29,7 +29,7 @@ let baseUrl;
 function listen(options) {
   const app = express();
   app.use(express.json());
-  app.use('/api', createAdminRouter({ getClients: () => clients, isEnabled: async (name) => (typeof enabled === 'object' ? Boolean(enabled[name]) : enabled), ...options }));
+  app.use('/api', createAdminRouter({ getClients: () => clients, isEnabled: async () => enabled, ...options }));
   return new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
@@ -90,7 +90,7 @@ describe('who can use the admin routes', () => {
       assert.deepEqual(calls, []);
     });
 
-    test(`${method} ${path} is off while licensing_enabled and billing_enabled are off`, async () => {
+    test(`${method} ${path} is off while licensing_enabled is off`, async () => {
       enabled = false;
       const res = await call(path, { method, body: method === 'POST' ? {} : undefined });
       assert.deepEqual([res.status, res.body.code], [404, 'FEATURE_DISABLED']);
@@ -98,15 +98,8 @@ describe('who can use the admin routes', () => {
     });
   }
 
-  test('billing_enabled alone turns colleges on, but not licences', async () => {
-    enabled = { billing_enabled: true };
-    assert.equal((await call('/admin/colleges')).status, 200);
-    const licence = await call(`/admin/colleges/${COLLEGE_ID}/licences`, { method: 'POST', body: {} });
-    assert.deepEqual([licence.status, licence.body.code], [404, 'FEATURE_DISABLED']);
-  });
-
   test('a superAdmin gets 503 when there is no database', async () => {
-    const s = await listen({ db: { pool: null } });
+    const s = await listen({});
     const res = await call('/admin/colleges', { base: `http://127.0.0.1:${s.address().port}` });
     await new Promise((resolve) => s.close(resolve));
     assert.deepEqual([res.status, res.body.code], [503, 'DATABASE_UNAVAILABLE']);
@@ -177,8 +170,8 @@ describe('licences', () => {
     assert.deepEqual(calls, []);
   });
 
-  test('a college id that is not a uuid is a 404', async () => {
-    const res = await call('/admin/colleges/nope/licences', { method: 'POST', body: LICENCE });
+  test('a college id that could not be a Firestore id is a 404', async () => {
+    const res = await call('/admin/colleges/no.pe/licences', { method: 'POST', body: LICENCE });
     assert.deepEqual([res.status, res.body.code], [404, 'NOT_FOUND']);
   });
 

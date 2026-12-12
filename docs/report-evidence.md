@@ -2,6 +2,8 @@
 
 Measured on 5 November 2026 from this repository, `gh`, test runs and the live system. Times in run data are UTC.
 
+This is a record of the system as it was then. The Docker, server, load-test, PostgreSQL and delivery-workflow files it names were removed in December 2026. They are all in the tag `v1.1.1`, for example `git show v1.1.1:infra/scripts/deploy.sh`.
+
 - **NEEDS SANGAY:** only Sangay can supply it.
 - **not measured:** nothing in the system records it yet. The row says how to get it.
 

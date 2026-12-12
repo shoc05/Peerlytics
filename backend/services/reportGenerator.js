@@ -4,6 +4,16 @@
 const AI_UNAVAILABLE_MESSAGE =
   'AI evaluation unavailable — submission received successfully. The work has been ' +
   'delivered to the lecturer; automated writing analysis could not be generated at this time.';
+// Why the AI check was not run, when that is known (billing/usage.js).
+const HANDED_IN = 'The work was handed in, and the lecturer grades it by hand.';
+const NOT_CHECKED = {
+  AI_LIMIT: `The institution has used its AI checks for this month. ${HANDED_IN}`,
+  STUDENT_LIMIT: `The institution's plan has no student places left, so the AI check was not run. ${HANDED_IN}`,
+  PLAN_ENDED: `The institution's plan is not active, so the AI check was not run. ${HANDED_IN}`,
+  NO_PLAN: `This workspace has no plan, so the AI check is off. ${HANDED_IN}`,
+  AI_OFF: `AI checking is not available right now. ${HANDED_IN}`,
+  TOO_LONG: `The group's files together are longer than one AI check allows, so this one was not checked. ${HANDED_IN}`,
+};
 
 export function buildSubmissionReport({ text, ai, plagiarism, meta = {} }) {
   const plagiarismScore = plagiarism.plagiarismScore ?? 0;
@@ -12,7 +22,7 @@ export function buildSubmissionReport({ text, ai, plagiarism, meta = {} }) {
   // Per spec: never block submission, show no AI score — just the fallback message.
   // Plagiarism (EyeSift) is independent and still reported.
   if (ai && ai.aiAvailable === false) {
-    return buildUnavailableReport({ plagiarism, plagiarismScore, meta });
+    return buildUnavailableReport({ plagiarism, plagiarismScore, meta, textLength: (text || '').length, message: NOT_CHECKED[ai.reason] || AI_UNAVAILABLE_MESSAGE });
   }
 
   const aiUsageScore = ai.aiGeneratedProbability ?? 0;
@@ -31,16 +41,26 @@ export function buildSubmissionReport({ text, ai, plagiarism, meta = {} }) {
         ? Math.round(5 + writingQuality / 25)
         : Math.max(3, Math.round(4 + writingQuality / 30));
 
+  // With neither check done there is nothing to base a recommendation or a grade on.
+  const nothingJudged = ai.aiDetectionAvailable === false && ai.writingAnalysisAvailable === false;
+  if (nothingJudged) recommendation = 'Manual review';
+
   const strengths = [];
   const weaknesses = [];
 
   if (writingQuality >= 70) strengths.push('Clear structure and readable flow');
   if (plagiarismScore < 20) strengths.push('Low similarity to external sources');
-  if (aiUsageScore < 30) strengths.push('Writing appears authentically student-authored');
+  if (aiUsageScore < 30 && ai.aiDetectionAvailable !== false) strengths.push('Writing appears authentically student-authored');
 
   if (plagiarismScore >= 35) weaknesses.push('Elevated plagiarism similarity — verify citations');
   if (aiUsageScore >= 45) weaknesses.push('Patterns consistent with AI-assisted writing');
   if (writingQuality < 55) weaknesses.push('Writing quality below cohort expectations');
+
+  // The writing review's own points come first (OpenAI; docs/analysis.md).
+  if (ai.review) {
+    strengths.unshift(...ai.review.strengths);
+    weaknesses.unshift(...ai.review.improvements);
+  }
 
   if (!strengths.length) strengths.push('Submission received and processed successfully');
   if (!weaknesses.length) weaknesses.push('No major issues detected in automated scan');
@@ -105,9 +125,9 @@ export function buildSubmissionReport({ text, ai, plagiarism, meta = {} }) {
     },
     // Writing sub-scores (0–100) used by the behavioural grading model.
     metrics: ai.metrics || {},
-    // False when GPTZero (AI detection) was unavailable — UI shows a notice instead of 0%.
+    // False when AI detection was unavailable — UI shows a notice instead of 0%.
     aiDetectionAvailable: ai.aiDetectionAvailable !== false,
-    // False when VWT (writing analysis) was unavailable — UI hides the writing score.
+    // False when the writing analysis was unavailable — UI hides the writing score.
     writingAnalysisAvailable: ai.writingAnalysisAvailable !== false,
     flaggedContent: allFlags,
     // Per-author attribution so grading can charge AI/paste penalties to the
@@ -117,7 +137,7 @@ export function buildSubmissionReport({ text, ai, plagiarism, meta = {} }) {
     feedback: {
       strengths,
       weaknesses,
-      summary: buildSummary(recommendation, plagiarismScore, aiUsageScore, writingQuality),
+      summary: ai.review?.summary || buildSummary(recommendation, ai, aiUsageScore, writingQuality),
       pasteReview:
         meta.largePasteCount > 0
           ? `${meta.largePasteCount} large paste event(s) detected — review highlights.`
@@ -132,7 +152,7 @@ export function buildSubmissionReport({ text, ai, plagiarism, meta = {} }) {
       difficulty: meta.difficulty ?? 1,
     },
     recommendation,
-    suggestedGrade,
+    suggestedGrade: nothingJudged ? null : suggestedGrade,
     status: 'completed',
     aiEvaluation: 'available',
   };
@@ -142,7 +162,7 @@ export function buildSubmissionReport({ text, ai, plagiarism, meta = {} }) {
  * Report shape when AI evaluation could not be produced. Carries the fallback
  * message and plagiarism results only — no writing/AI scores, no suggested grade.
  */
-function buildUnavailableReport({ plagiarism, plagiarismScore, meta }) {
+function buildUnavailableReport({ plagiarism, plagiarismScore, meta, textLength, message }) {
   const flaggedContent = (plagiarism.flaggedSegments || [])
     .map((f) => ({ ...f, highlight: 'yellow' }))
     .sort((a, b) => a.startIndex - b.startIndex);
@@ -157,10 +177,12 @@ function buildUnavailableReport({ plagiarism, plagiarismScore, meta }) {
       // No AI/writing scores — evaluation was unavailable.
     },
     flaggedContent,
+    // Who pasted what is still known, for a lecturer grading by hand.
+    authorAttribution: buildAuthorAttribution([], meta.pasteEvents || [], textLength),
     feedback: {
       strengths: [],
       weaknesses: [],
-      summary: AI_UNAVAILABLE_MESSAGE,
+      summary: message,
       pasteReview:
         meta.largePasteCount > 0
           ? `${meta.largePasteCount} large paste event(s) detected — review highlights.`
@@ -178,12 +200,15 @@ function buildUnavailableReport({ plagiarism, plagiarismScore, meta }) {
     suggestedGrade: null,
     status: 'completed',
     aiEvaluation: 'unavailable',
-    aiUnavailableMessage: AI_UNAVAILABLE_MESSAGE,
+    aiUnavailableMessage: message,
   };
 }
 
-function buildSummary(recommendation, plagiarismScore, aiUsageScore, writingQuality) {
-  return `Automated review complete. Recommendation: ${recommendation}. AI-likelihood: ${aiUsageScore}%, Writing quality: ${writingQuality}/100.`;
+// A service that didn't answer is named as not checked, never shown as a score.
+function buildSummary(recommendation, ai, aiUsageScore, writingQuality) {
+  const aiPart = ai.aiDetectionAvailable === false ? 'not checked' : `${aiUsageScore}%`;
+  const writingPart = ai.writingAnalysisAvailable === false ? 'not checked' : `${writingQuality}/100`;
+  return `Automated review complete. Recommendation: ${recommendation}. AI-likelihood: ${aiPart}, Writing quality: ${writingPart}.`;
 }
 
 // ─── Per-author attribution ───────────────────────────────────────────────

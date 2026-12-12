@@ -1,40 +1,45 @@
-// What the course site (step 1.7) needs from the backend. The backend has no course routes
-// yet: they come with step 2.1 (courses API and backend/openapi.yaml). Until then the app
-// passes `courseApi = null` from src/api/index.js and the Courses tab says "Not available yet".
+// What the Modules tab needs from the backend (backend/src/courses/routes.js). src/api/index.js
+// passes these methods as `courseApi`; each returns a promise and throws ApiError on failure.
 //
-// Step 2.6 builds an object with these methods on top of the real routes in
-// src/api/endpoints.js and exports it as `courseApi`. That is the only change needed to
-// switch the course site on. Each method returns a promise and throws ApiError on failure.
-//
-//   listMyCourses()                         -> Course[]       courses the user is enrolled in or teaches
-//   joinCourse(joinCode)                    -> Course         student joins with a join code
-//   getCourse(courseId)                     -> CourseDetail
-//   createCourse({ code, title, description })       -> Course
-//   postAnnouncement(courseId, { body })             -> Announcement
-//   createAssignment(courseId, { title, deadline, rubric }) -> Assignment
+//   listClasses()  createClass({ name })  useCode(code)  updateClass(id, { joinEnabled | newCodes })
+//   deleteClass(id)  listClassMembers(id)  removeClassMember(id, uid)
+//   listMyCourses()  createCourse({ classId, code, title, description })  getCourse(id)
+//   postAnnouncement(courseId, { body })
+//   createAssignment(courseId, { title, brief, deadline, rubric, groupCount, groupSize } | { ..., individual: true })
 //       deadline: ISO string; rubric: { time, edits, writing, tasks } fractions summing to 1
+//   updateAssignment(id, { joinOpen | newCode })  addGroup(assignmentId)
+//   joinGroup(assignmentId, { groupId?, code? })  (no groupId: start your own workspace in individual work)  moveStudent(assignmentId, uid, groupId | null)
 //
-// Shapes the screens render (2.6 maps the API's responses onto these):
-//   Course        { id, code, title, lecturerName }
-//   CourseDetail  Course + { description, announcements[], assignments[], groups[], members[], grades[] }
+// Shapes:
+//   Class         { id, name, lecturerNames[], studentCount } + for its lecturers { joinCode, lecturerCode, joinEnabled, isOwner }
+//   Course        { id, code, title, description, classId, className, lecturerName, nextAssignment: { title, deadline } | null }
+//   CourseDetail  Course + { announcements[], assignments[], groups[], members[], grades[] }
 //   Announcement  { id, body, authorName, createdAt }
-//   Assignment    { id, title, deadline, rubric }
-//   Group         { id, name, memberCount }
+//   Assignment    { id, title, brief, deadline, rubric, individual, groupCount, groupSize, joinOpen } + for its lecturers { joinCode }
+//   Group         { id, name, assignmentId, assignmentTitle, status, members: { uid, name }[] }   id = the workspace id; status open | locked | submitted
 //   Member        { uid, name, role }
 //   Grade         { id, studentName, assignmentTitle, grade }   grade 0-10, or null if not graded
 
 export const COURSE_API_METHODS = Object.freeze([
+  'listClasses',
+  'createClass',
+  'useCode',
+  'updateClass',
+  'deleteClass',
+  'listClassMembers',
+  'removeClassMember',
   'listMyCourses',
-  'joinCourse',
-  'getCourse',
   'createCourse',
+  'getCourse',
   'postAnnouncement',
   'createAssignment',
-  'createGroup',
-  'regenerateJoinCode',
+  'updateAssignment',
+  'addGroup',
+  'joinGroup',
+  'moveStudent',
 ]);
 
-/** True only when `api` provides every method the course site calls. */
+/** True only when `api` provides every method the Modules tab calls. */
 export function isCourseApiReady(api) {
   return api != null && COURSE_API_METHODS.every((name) => typeof api[name] === 'function');
 }

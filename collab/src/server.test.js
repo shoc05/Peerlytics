@@ -211,6 +211,26 @@ test('a submitted file or a locked workspace is read-only for students too', asy
   }
 });
 
+test('an open session stops writing at the deadline, and an extension given meanwhile counts', async () => {
+  const at = (ms) => ({ toMillis: () => ms });
+  const addTo = (c) => c.document.getXmlFragment(FIELD).insert(0, [new Y.XmlElement('paragraph')]);
+  for (const extended of [false, true]) {
+    const server = await start(makeWorld({ group: { deadlineAt: at(Date.now() + 600) } }));
+    const a = connect(server, 'tok-a');
+    const b = connect(server, 'tok-b');
+    await Promise.all([a.ready, b.ready]);
+    addTo(a);
+    await until(() => b.document.getXmlFragment(FIELD).length === 1);
+    if (extended) world.group.deadlineAt = at(Date.now() + 60_000);
+    await new Promise((r) => setTimeout(r, 900));
+    addTo(a);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(b.document.getXmlFragment(FIELD).length, extended ? 2 : 1);
+    await server.destroy();
+    open.splice(open.indexOf(server), 1);
+  }
+});
+
 test('an empty document asks exactly one writer to seed it from the old Firestore text', async () => {
   const server = await start(makeWorld());
   const seen = { a: 0, b: 0 };

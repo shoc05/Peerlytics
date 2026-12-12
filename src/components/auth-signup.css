@@ -1,0 +1,35 @@
+/* Sign-up page: two columns on large screens (form + "what Peerlytics does"), one below 900px. */
+.pl-signup-shell {
+  width: 100%;
+  max-width: 980px;
+  display: grid;
+  grid-template-columns: 1fr;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 8px 32px rgba(45, 74, 62, 0.12);
+}
+.pl-signup-shell.is-dark { box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45); }
+.pl-signup-shell > .pl-signup-form { max-width: none !important; border-radius: 0 !important; box-shadow: none !important; }
+
+.pl-signup-aside { display: none; }
+
+@media (min-width: 900px) {
+  .pl-signup-shell { grid-template-columns: 1fr 1fr; }
+  .pl-signup-aside {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 18px;
+    padding: 40px;
+    color: #ffffff;
+    background: linear-gradient(160deg, #1D9E75 0%, #0F6E56 70%, #0b5443 100%);
+  }
+}
+
+.pl-signup-aside h2 { margin: 0; font-size: 24px; line-height: 1.25; }
+.pl-signup-aside p { margin: 0; font-size: 14px; line-height: 1.55; opacity: 0.92; }
+.pl-signup-aside ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; }
+.pl-signup-aside li { display: flex; gap: 10px; font-size: 14px; line-height: 1.45; }
+.pl-signup-aside li svg { flex: 0 0 auto; margin-top: 2px; }
+.pl-signup-aside .pl-signup-art { width: 100%; max-width: 340px; height: auto; align-self: center; }
+

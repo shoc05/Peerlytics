@@ -22,12 +22,6 @@ export function fakeAuth({ users = {}, tokens = {} } = {}) {
       if (!users[uid]) throw authError('auth/user-not-found');
       return { uid, customClaims: users[uid].customClaims };
     },
-    async getUserByEmail(email) {
-      const found = Object.entries(users).find(([, u]) => u.email && u.email.toLowerCase() === String(email).toLowerCase());
-      if (!found) throw authError('auth/user-not-found');
-      const [uid, u] = found;
-      return { uid, email: u.email, displayName: u.displayName, customClaims: u.customClaims };
-    },
     async setCustomUserClaims(uid, claims) {
       calls.setCustomUserClaims.push({ uid, claims });
       users[uid] = { ...users[uid], customClaims: claims };
@@ -51,12 +45,24 @@ export function fakeDb(initial = {}) {
     async set(data, opts) {
       store.set(this.key, opts?.merge ? { ...store.get(this.key), ...data } : { ...data });
     },
+    async get() {
+      return snapshot(id, `${col}/${id}`);
+    },
   });
+  let autoId = 0;
   return {
     store,
+    batch() {
+      const writes = [];
+      return {
+        set: (ref, data, opts) => writes.push(() => ref.set(data, opts)),
+        delete: (ref) => writes.push(() => store.delete(ref.key)),
+        commit: async () => { for (const w of writes) await w(); },
+      };
+    },
     collection(col) {
       return {
-        doc: (id) => docRef(col, id),
+        doc: (id) => docRef(col, id ?? `auto-${(autoId += 1)}`),
         async get() {
           const docs = [...store.keys()]
             .filter((k) => k.startsWith(`${col}/`))

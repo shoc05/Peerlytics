@@ -25,6 +25,15 @@ export function courseTheme(darkMode) {
     noticeBadge: darkMode ? 'bg-amber-400/20 text-amber-200' : 'bg-amber-200 text-amber-900',
     error: darkMode ? 'text-rose-300' : 'text-rose-700',
     pill: darkMode ? 'bg-brand-500/15 text-brand-300' : 'bg-brand-50 text-brand-700',
-    mutedPill: darkMode ? 'bg-white/10 text-ink-100' : 'bg-slate-100 text-slate-700',
   };
+}
+
+// Banner colours for module cards. White text on any of these passes 4.5:1.
+const BANNERS = [['#0F6E56', '#0b5443'], ['#1f5f8b', '#174a6d'], ['#7a4a8c', '#5d376b'], ['#22697a', '#184d5a'], ['#3f6212', '#2f4a0d'], ['#9f3455', '#7c2641']];
+
+/** The same module code always gets the same colour. */
+export function bannerStyle(code = '') {
+  const n = [...code].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) >>> 0, 7);
+  const [from, to] = BANNERS[n % BANNERS.length];
+  return { background: `repeating-linear-gradient(135deg, rgba(255,255,255,0.05) 0 14px, transparent 14px 28px), linear-gradient(135deg, ${from}, ${to})` };
 }

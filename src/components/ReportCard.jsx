@@ -17,10 +17,15 @@ export default function ReportCard({ report, documentHtml = '', documentText = '
   // Prefer the behaviour-grader result (same source as the Grading tab) so the two
   // views always agree; fall back to the report's own suggestedGrade if not provided.
   const suggestedGrade = suggestedGradeOverride != null ? suggestedGradeOverride : report.suggestedGrade;
-  // AI detection (GPTZero) may be unavailable (e.g. no API plan). Show a notice
-  // instead of a misleading 0% score. Writing analysis (VWT) is independent.
+  // AI detection may be unavailable (no credit, service down). Show a notice instead of a
+  // misleading 0% score. Writing and grammar are separate services.
   const aiDetectionDown = report.aiDetectionAvailable === false;
   const writingDown = report.writingAnalysisAvailable === false;
+  // Filled in by the services behind ai_provider = openai; older reports don't have them.
+  const metrics = report.metrics || {};
+  const grammarChecked = metrics.providers?.grammar === 'ok';
+  const grammarDown = metrics.providers?.grammar != null && !grammarChecked;
+  const assisted = metrics.aiAssistedPercent;
   // Document source: prefer the submission's html, fall back to its plain text, then to
   // the report's stored copy. Used so the highlighted Document View is never blank when
   // content exists somewhere on the submission/report.
@@ -62,7 +67,7 @@ export default function ReportCard({ report, documentHtml = '', documentText = '
         </div>
       ) : (
         <>
-        {/* Headline: AI detection result, or an "unavailable" notice when GPTZero is down */}
+        {/* Headline: AI detection result, or an "unavailable" notice when detection is down */}
         {aiDetectionDown ? (
           <div className="mb-4 p-4 rounded-lg border border-amber-400/40 bg-amber-400/10 flex items-center gap-3">
             <span className="text-amber-400 text-lg leading-none">⚠</span>
@@ -76,7 +81,10 @@ export default function ReportCard({ report, documentHtml = '', documentText = '
           }`}>
             <div>
               <div className={`text-[11px] uppercase tracking-wide ${sub}`}>AI content detected</div>
-              <div className={`text-[13px] ${sub}`}>Estimated share of the document likely AI-generated</div>
+              <div className={`text-[13px] ${sub}`}>
+                Estimated share of the document likely AI-generated. A signal, not proof.
+                {assisted > 0 && <> Another {assisted}% looks edited with AI help.</>}
+              </div>
             </div>
             <div className={`text-[34px] font-extrabold leading-none ${scoreText(scores.aiUsageScore ?? 0, true)}`}>
               {Math.round(scores.aiUsageScore ?? 0)}<span className="text-base font-semibold">% AI</span>
@@ -88,8 +96,9 @@ export default function ReportCard({ report, documentHtml = '', documentText = '
             // AI Usage tile only when detection is available. (Plagiarism % removed —
             // there is no plagiarism provider; copy-paste is shown via flags instead.)
             ...(aiDetectionDown ? [] : [{ label: 'AI Usage', value: scores.aiUsageScore, suffix: '% AI', invert: true }]),
-            // Writing Quality only when VWT analysis succeeded (avoids a fake 100/100).
+            // Writing Quality only when the analysis succeeded (avoids a fake 100/100).
             ...(writingDown ? [] : [{ label: 'Writing Quality', value: scores.writingQualityScore, suffix: '/100' }]),
+            ...(grammarChecked ? [{ label: 'Grammar', value: metrics.grammar, suffix: '/100' }] : []),
           ].map((item) => (
             <div key={item.label} className={`p-3 rounded-lg border ${tile} transition hover:-translate-y-0.5 hover:shadow-soft`}>
               <div className={`text-[11px] mb-1.5 ${sub}`}>{item.label}</div>
@@ -102,6 +111,12 @@ export default function ReportCard({ report, documentHtml = '', documentText = '
         {writingDown && (
           <div className={`mb-5 text-xs ${sub}`}>
             Writing analysis is currently unavailable, so no writing-quality score is shown.
+          </div>
+        )}
+        {grammarDown && <div className={`mb-5 text-xs ${sub}`}>Grammar was not checked: the grammar service was not available.</div>}
+        {metrics.analysedWords && (
+          <div className={`mb-5 text-xs ${sub}`}>
+            This document is long: only its first {metrics.analysedWords.toLocaleString('en-GB')} words were analysed.
           </div>
         )}
         </>
@@ -215,6 +230,17 @@ export default function ReportCard({ report, documentHtml = '', documentText = '
             </div>
           </div>
         </div>
+      )}
+
+      {grammarChecked && metrics.feedbackSuggestions?.length > 0 && (
+        <details className="mb-4">
+          <summary className="text-[13px] font-semibold cursor-pointer">
+            Grammar suggestions ({metrics.grammarErrors} found)
+          </summary>
+          <ul className={`mt-2 mb-0 pl-4 text-xs ${sub}`}>
+            {metrics.feedbackSuggestions.map((s) => <li key={s} className="mb-1">{s}</li>)}
+          </ul>
+        </details>
       )}
 
       <div className={`flex flex-wrap gap-4 items-center justify-between pt-3 border-t ${darkMode ? 'border-ink-700' : 'border-slate-200'}`}>
