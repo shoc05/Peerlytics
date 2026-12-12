@@ -1,5 +1,6 @@
-// The AI check of one workspace, for students. Says when AI checking is down, and when no plan
-// covers the workspace: how to get one check without a plan. The server decides everything
+// The AI check of one document, for students. Says when AI checking is down, and when no plan
+// covers the workspace: how to pay for one check of this document. That check only shows the
+// writing and AI result; it never submits. The server decides everything
 // (backend/src/billing/singleChecks.js); this only shows what it answers.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getAiCheck, payAiCheck, runAiCheck } from '../api';
@@ -13,12 +14,12 @@ const today = () => new Date().toISOString().slice(0, 10);
 export function AiOffNotice({ darkMode }) {
   return (
     <div role="status" className={`mb-4 rounded-lg border border-amber-500/50 bg-amber-400/10 p-3 text-[13px] leading-relaxed ${darkMode ? 'text-amber-200' : 'text-amber-900'}`}>
-      <strong>{AI_OFF_TITLE}.</strong> You can still write. Groups that can submit can still do so, and the lecturer grades the work by hand.
+      <strong>{AI_OFF_TITLE}.</strong> You can still write. Work that can be submitted can still be submitted, and the lecturer grades it by hand.
     </div>
   );
 }
 
-export default function AiCheckModal({ groupId, file, status, canSubmit, darkMode, saveFirst, pushToast, onClose }) {
+export default function AiCheckModal({ groupId, file, status, darkMode, saveFirst, pushToast, onClose }) {
   const [info, setInfo] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState(''); // from paying or checking; a reload keeps it
@@ -31,12 +32,12 @@ export default function AiCheckModal({ groupId, file, status, canSubmit, darkMod
 
   const load = useCallback(async () => {
     try {
-      setInfo(await getAiCheck(groupId));
+      setInfo(await getAiCheck(groupId, file.id));
       setLoadError('');
     } catch (err) {
       setLoadError(err.message);
     }
-  }, [groupId]);
+  }, [groupId, file.id]);
 
   // `status` comes from the live workspace, so an approval shows without reopening this window.
   useEffect(() => { load(); }, [load, status]);
@@ -76,7 +77,7 @@ export default function AiCheckModal({ groupId, file, status, canSubmit, darkMod
     setErrors(found);
     if (Object.keys(found).length) return;
     const ok = await act(
-      () => payAiCheck(groupId, { reference, journalNo: form.journalNo.trim().toUpperCase(), amount: Number(form.amount), method: form.method, paidOn: form.paidOn }),
+      () => payAiCheck(groupId, file.id, { reference, journalNo: form.journalNo.trim().toUpperCase(), amount: Number(form.amount), method: form.method, paidOn: form.paidOn }),
       'Payment sent for checking.'
     );
     if (ok) setPaying(false);
@@ -85,7 +86,7 @@ export default function AiCheckModal({ groupId, file, status, canSubmit, darkMod
   const checkOnly = () =>
     act(async () => {
       await saveFirst();
-      await runAiCheck(groupId, { type: 'file', id: file.id });
+      await runAiCheck(groupId, file.id);
     }, 'The check is done. Nothing was submitted.');
 
   const text = darkMode ? 'text-ink-100' : 'text-slate-900';
@@ -106,7 +107,7 @@ export default function AiCheckModal({ groupId, file, status, canSubmit, darkMod
   // Shown before paying and while waiting, so nobody pays at the last minute.
   const wait = info && (
     <div className={`rounded-lg border border-amber-500/50 bg-amber-400/10 p-3 text-[13px] leading-relaxed ${darkMode ? 'text-amber-200' : 'text-amber-900'}`}>
-      <strong>Approval takes {info.approvalTime}.</strong> We check each payment by hand, so the AI check does not start straight away. Pay well before your deadline.
+      <strong>Approval takes {info.approvalTime}.</strong> We check each payment by hand, so you can't check straight away. Pay well before you need the result.
     </div>
   );
 
@@ -116,10 +117,10 @@ export default function AiCheckModal({ groupId, file, status, canSubmit, darkMod
     if (info.status === 'used') {
       body = info.report ? (
         <>
-          <p className={`m-0 ${soft}`}>"{info.report.fileName}", checked by {info.report.checkedByName} on {new Date(info.report.checkedAt).toLocaleString()}. This was a check only. {canSubmit ? 'Your group can still submit with the Submit button, without another AI check.' : ''}</p>
+          <p className={`m-0 ${soft}`}>"{info.report.fileName}", checked by {info.report.checkedByName} on {new Date(info.report.checkedAt).toLocaleString()}. This was a check only: nothing was submitted, and lecturers don't see it.</p>
           <ReportCard report={info.report} documentText="" darkMode={darkMode} compact />
         </>
-      ) : <p className={`m-0 ${soft}`}>This workspace's paid AI check was used when the work was submitted. The result is in the report.</p>;
+      ) : <p className={`m-0 ${soft}`}>This document's paid check was used. The result could not be loaded; try again.</p>;
     } else if (!info.available) {
       body = (
         <>
@@ -138,30 +139,26 @@ export default function AiCheckModal({ groupId, file, status, canSubmit, darkMod
     } else if (info.status === 'ready') {
       body = (
         <>
-          <p className={`m-0 ${text}`}><strong>One AI check is ready.</strong> Choose how to use it:</p>
+          <p className={`m-0 ${text}`}><strong>One check of "{info.fileName}" is ready.</strong></p>
           <div className={`${box} ${soft}`}>
-            <strong className={text}>Check only.</strong> You get the AI report for "{file?.name}". Nothing is submitted or locked, and lecturers don't see it.
-            <div className="mt-3"><button type="button" className={primary} disabled={busy} onClick={checkOnly}>{busy ? 'Checking…' : 'Check only, don\'t submit'}</button></div>
+            You get the writing feedback and the AI likelihood of this document as it is saved now. It is a check only: nothing is submitted or locked, and lecturers don't see it. It can be used once.
+            <div className="mt-3"><button type="button" className={primary} disabled={busy} onClick={checkOnly}>{busy ? 'Checking…' : 'Check writing and AI'}</button></div>
           </div>
-          <div className={`${box} ${soft}`}>
-            <strong className={text}>Submit.</strong> Close this window and press Submit. The check runs then, and the work is locked.
-          </div>
-          <p className={`m-0 ${soft}`}>The check can be used once for this workspace.</p>
         </>
       );
     } else if (info.covered) {
-      body = <p className={`m-0 ${soft}`}>Your institution's plan includes the AI check. It runs when your group submits, so you don't need to pay.</p>;
+      body = <p className={`m-0 ${soft}`}>Your institution's plan includes the AI check. It runs when the work is submitted, so you don't need to pay.</p>;
     } else {
       body = (
         <>
           {info.status === 'rejected' && <div role="alert" className="rounded-lg border border-rose-500/50 bg-rose-500/10 p-3 text-[13px]">Your payment was not approved: {info.reason}</div>}
           <p className={`m-0 ${text}`}>
-            <strong>The AI check needs a plan.</strong> Ask your institution to subscribe, or pay <strong>{formatNu(info.price)}</strong> for one check.
+            <strong>The AI check needs a plan.</strong> Ask your institution to subscribe, or pay <strong>{formatNu(info.price)}</strong> to check "{info.fileName}" once.
           </p>
           <ul className={`m-0 list-disc space-y-1 pl-5 ${soft}`}>
-            <li>One check for this workspace, up to {info.maxWords.toLocaleString('en-IN')} words. One member pays for the whole group.</li>
-            <li>Use it to check only, or when you submit.</li>
-            <li>If the AI service fails, you keep the check and can try again.</li>
+            <li>It checks the writing and AI of this one document, up to {info.maxWords.toLocaleString('en-IN')} words. Other documents are not checked.</li>
+            <li>It is a check only. It cannot be used to submit the work.</li>
+            <li>If the writing or AI service fails, you keep the check and can try again.</li>
             <li>The AI result is a signal, not proof.</li>
           </ul>
           {wait}

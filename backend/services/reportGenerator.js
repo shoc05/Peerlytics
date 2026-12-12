@@ -10,7 +10,7 @@ const NOT_CHECKED = {
   AI_LIMIT: `The institution has used its AI checks for this month. ${HANDED_IN}`,
   STUDENT_LIMIT: `The institution's plan has no student places left, so the AI check was not run. ${HANDED_IN}`,
   PLAN_ENDED: `The institution's plan is not active, so the AI check was not run. ${HANDED_IN}`,
-  NO_PLAN: `This workspace has no plan, and its paid AI check is already used. ${HANDED_IN}`,
+  NO_PLAN: `This workspace has no plan, so the AI check is off. ${HANDED_IN}`,
   AI_OFF: `AI checking is not available right now. ${HANDED_IN}`,
   TOO_LONG: `The group's files together are longer than one AI check allows, so this one was not checked. ${HANDED_IN}`,
 };

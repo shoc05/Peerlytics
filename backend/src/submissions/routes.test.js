@@ -44,6 +44,7 @@ async function post(token, path, body) {
 }
 
 const FILE = { type: 'file', id: 'f1' };
+const DOC = { fileId: 'f1' };
 
 test('students submit and lecturers re-check, nobody else', async () => {
   assert.equal((await post(null, 'g1/submission', FILE)).status, 401);
@@ -51,14 +52,21 @@ test('students submit and lecturers re-check, nobody else', async () => {
   for (const who of ['new', 'stu', 'ca', 'sa']) assert.equal((await post(who, 'g1/recheck', { reportId: 'r1' })).status, 403, who);
   assert.deepEqual((await post('stu', 'g1/submission', FILE)).body, { report: { id: 'r1' } });
   assert.equal((await post('lec', 'g1/recheck', { reportId: 'r1' })).status, 200);
-  for (const who of ['new', 'lec', 'ca', 'sa']) assert.equal((await post(who, 'g1/ai-check', FILE)).status, 403, who);
-  assert.equal((await post('stu', 'g1/ai-check', FILE)).status, 200);
-  assert.deepEqual(calls, [['submit', 'stu', 'Pema', 'g1', FILE], ['recheck', 'lec', 'lec', 'g1', 'r1'], ['checkOnly', 'stu', 'Pema', 'g1', FILE]]);
+  for (const who of ['new', 'lec', 'ca', 'sa']) assert.equal((await post(who, 'g1/ai-check', DOC)).status, 403, who);
+  assert.equal((await post('stu', 'g1/ai-check', DOC)).status, 200);
+  assert.deepEqual(calls, [['submit', 'stu', 'Pema', 'g1', FILE], ['recheck', 'lec', 'lec', 'g1', 'r1'], ['checkOnly', 'stu', 'Pema', 'g1', DOC]]);
 });
 
 test('the text, the report and the grade cannot be sent', async () => {
   for (const body of [{}, { type: 'file' }, { ...FILE, type: 'all' }, { ...FILE, id: '../x' }, { ...FILE, text: 'mine' }, { ...FILE, report: {} }, { ...FILE, grade: 10 }]) {
     assert.equal((await post('stu', 'g1/submission', body)).body.code, 'INVALID_BODY', JSON.stringify(body));
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('a paid check is for one document: never a folder, and never with text', async () => {
+  for (const body of [{}, FILE, { type: 'folder', id: 'fo1' }, { ...DOC, text: 'mine' }, { fileId: '../x' }]) {
+    assert.equal((await post('stu', 'g1/ai-check', body)).body.code, 'INVALID_BODY', JSON.stringify(body));
   }
   assert.equal(calls.length, 0);
 });

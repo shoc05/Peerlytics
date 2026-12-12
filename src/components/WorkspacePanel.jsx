@@ -192,8 +192,10 @@ export default function WorkspacePanel({
   canSubmit = false,
   // False in an assignment's group: its lecturer decides who is in it.
   canInvite = true,
-  // The workspace's single paid AI check, set by the server: { status, ... } or null.
-  paidCheck = null,
+  // Paid AI checks by document id, set by the server: { [fileId]: { status, ... } } or null.
+  paidChecks = null,
+  // An individual assignment: one student, who submits their own work.
+  individual = false,
   // What the server stored when the group handed in: { status, name, byName, at }.
   submission = null,
   initialFile = null,
@@ -1368,7 +1370,7 @@ export default function WorkspacePanel({
               </button>
               )}
               {!readOnly && !canSubmit && (
-                <span style={{ fontSize: 12, color: darkMode ? '#9a9a9a' : '#666' }} title="To submit, join your lecturer's assignment with its code, or pay for one AI check.">
+                <span style={{ fontSize: 12, color: darkMode ? '#9a9a9a' : '#666' }} title="To submit, join your lecturer's assignment with its code. A paid AI check only checks a document; it does not submit it.">
                   Free workspace: writing only
                 </span>
               )}
@@ -1390,8 +1392,8 @@ export default function WorkspacePanel({
                   {handedIn ? 'Submitted' : submitting ? 'Submitting…' : 'Submit'}
                 </button>
               )}
-              {!readOnly && (
-                <button type="button" onClick={() => setShowAiCheck(true)} title={aiAvailable ? 'AI check for this workspace' : AI_OFF_TITLE}
+              {!readOnly && openFile?.id && (
+                <button type="button" onClick={() => setShowAiCheck(true)} title={aiAvailable ? 'Check the writing and AI of this document' : AI_OFF_TITLE}
                   style={{ padding: '4px 10px', fontSize: 12, border: `1px solid ${aiAvailable ? '#1D9E75' : '#d97706'}`, borderRadius: 3, background: 'transparent', color: aiAvailable ? (darkMode ? '#5fd3ab' : '#0F6E56') : (darkMode ? '#fbbf24' : '#92400e'), cursor: 'pointer' }}>
                   {aiAvailable ? 'AI check' : 'AI check: unavailable'}
                 </button>
@@ -1703,8 +1705,7 @@ export default function WorkspacePanel({
         <AiCheckModal
           groupId={groupId}
           file={openFile}
-          status={paidCheck?.status}
-          canSubmit={canSubmit}
+          status={paidChecks?.[openFile?.id]?.status}
           darkMode={darkMode}
           saveFirst={saveBeforeCheck}
           pushToast={pushToast}
@@ -1751,13 +1752,15 @@ export default function WorkspacePanel({
             {!aiAvailable && <AiOffNotice darkMode={darkMode} />}
 
             <p style={{ margin: '0 0 20px', fontSize: 13, lineHeight: 1.5, color: darkMode ? '#bdbdbd' : '#555' }}>
-              <strong>Your group submits once.</strong> Check with the others first. It goes to your lecturer, and nobody can change it after that.
+              {individual
+                ? <><strong>You submit once.</strong> It goes to your lecturer, and nobody can change it after that.</>
+                : <><strong>Your group submits once.</strong> Check with the others first. It goes to your lecturer, and nobody can change it after that.</>}
             </p>
 
             <button type="button" disabled={submitting} onClick={handIn}
               style={{ width: '100%', padding: '12px', borderRadius: 10, border: 'none', background: submitting ? '#9aa0a6' : 'linear-gradient(135deg, #1D9E75 0%, #0F6E56 100%)', color: '#fff', fontSize: 14, fontWeight: 700, cursor: submitting ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
               {submitting && <span className="pl-spinner" />}
-              {submitting ? 'Submitting and checking…' : 'Submit for the group'}
+              {submitting ? 'Submitting and checking…' : individual ? 'Submit my work' : 'Submit for the group'}
             </button>
           </div>
         </div>

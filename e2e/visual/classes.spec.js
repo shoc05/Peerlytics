@@ -1,7 +1,8 @@
 // Classes and modules end to end, on the Firebase emulators:
 //   npm run test:visual
 // A lecturer sets an assignment with its groups; a student signs up from its one link without
-// choosing a role, verifies their email, takes a place in a group and opens its workspace.
+// choosing a role, verifies their email, takes a place in a group and opens its workspace. Then
+// an individual assignment: no groups, and the student starts their own workspace.
 import { test, expect } from '@playwright/test';
 
 const PASSWORD = 'visual-check-only';
@@ -127,6 +128,49 @@ test('an assignment, from its link to a place in a group', async ({ page: lectur
   await lecturer.getByRole('button', { name: 'Save', exact: true }).last().click();
   await expect(lecturer.getByText('Grade saved')).toBeVisible();
   await shot(lecturer, 'graded');
+
+  // ── Individual work: no groups to set or pick; each student gets their own workspace ──
+  await lecturer.getByRole('button', { name: 'Modules' }).click();
+  await lecturer.getByRole('button', { name: 'Open Programming (1IT)' }).click();
+  await lecturer.getByRole('tab', { name: 'Assignments' }).click();
+  await lecturer.getByLabel('Assignment title').fill('Solo essay');
+  await lecturer.getByLabel('Instructions').fill('Write your own essay.');
+  await lecturer.getByLabel('Deadline date').fill(`01/12/${new Date().getFullYear() + 1}`);
+  await lecturer.getByLabel('Time (24-hour').fill('17:00');
+  await lecturer.getByLabel('Individual', { exact: true }).check();
+  await expect(lecturer.getByLabel('Number of groups')).toHaveCount(0);
+  await expect(lecturer.getByText('Each student works alone in their own workspace')).toBeVisible();
+  await lecturer.getByRole('button', { name: 'Create assignment' }).click();
+  const soloCard = lecturer.getByRole('listitem').filter({ has: lecturer.getByRole('heading', { name: 'Solo essay' }) });
+  await expect(soloCard.getByText('Students started: 0')).toBeVisible();
+  await expect(soloCard.getByRole('button', { name: 'Add a group' })).toHaveCount(0);
+  await shot(lecturer, 'individual-lecturer');
+  const soloCode = (await soloCard.locator('.font-mono').first().textContent()).trim();
+
+  await student.getByRole('button', { name: 'Modules' }).click();
+  await student.getByLabel('Code from your lecturer').fill(soloCode);
+  await student.getByRole('button', { name: 'Join', exact: true }).click();
+  await expect(student.getByRole('heading', { name: 'Solo essay' })).toBeVisible();
+  await expect(student.getByText('This is individual work. You get your own workspace')).toBeVisible();
+  await shot(student, 'individual-start');
+  await student.getByRole('button', { name: 'Start my work' }).click();
+  await expect(student.getByText('Your workspace for this assignment is ready.')).toBeVisible();
+  await student.getByRole('button', { name: '+ New file' }).click();
+  await student.locator('input[placeholder]').last().fill('My essay');
+  await student.keyboard.press('Enter');
+  await student.locator('.ProseMirror').first().click();
+  await student.keyboard.type('Rivers in Bhutan feed farms, towns and the hydropower plants.');
+  await student.getByRole('button', { name: 'Submit', exact: true }).click();
+  await expect(student.getByText('You submit once.')).toBeVisible();
+  await shot(student, 'individual-submit');
+  await student.getByRole('button', { name: 'Submit my work' }).click();
+  await expect(student.getByText('Submission Analysis Report')).toBeVisible({ timeout: 30_000 });
+
+  await lecturer.reload();
+  await lecturer.getByRole('button', { name: 'Modules' }).click();
+  await lecturer.getByRole('button', { name: 'Open Programming (1IT)' }).click();
+  await lecturer.getByRole('tab', { name: 'Assignments' }).click();
+  await expect(soloCard.getByText('Students started: 1 · 1 of 1 submitted')).toBeVisible();
 });
 
 test('modules in dark mode', async ({ page }) => {

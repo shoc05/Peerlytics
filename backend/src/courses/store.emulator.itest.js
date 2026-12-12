@@ -213,8 +213,38 @@ describe('classes and modules on Firestore', () => {
     assert.equal((await db.doc(`analytics/${g1.id}/members/out5`).get()).get('edits'), 12);
   });
 
+  test('individual work: no groups to pick; each student starts their own workspace once', async () => {
+    const body = { title: 'Essay', brief: 'On your own', deadline: new Date(clock + DAY).toISOString(), rubric: RUBRIC, individual: true };
+    const solo = await store.createAssignment(lec1, course.id, body);
+    assert.deepEqual([solo.individual, solo.groupCount, solo.groupSize], [true, 0, 1]);
+    const ofSolo = async (uid) => (await store.getCourse(uid, course.id)).groups.filter((g) => g.assignmentId === solo.id);
+    assert.deepEqual(await ofSolo('lec1'), [], 'nothing is made before students start');
+
+    const mine = await store.joinGroup(stu2, solo.id, {});
+    assert.deepEqual([mine.name, mine.individual, mine.members.map((m) => m.uid)], ['STU2', true, ['stu2']]);
+    const live = (await db.doc(`groups/${mine.id}`).get()).data();
+    assert.deepEqual([live.memberIds, live.maxPeople, live.individual, live.collegeId, live.assignmentId, live.lecturerIds], [['stu2'], 1, true, 'cst', solo.id, ['lec1']]);
+    assert.ok((await db.doc(`analytics/${mine.id}/members/stu2`).get()).exists);
+    assert.equal((await store.joinGroup(stu2, solo.id, { groupId: 'ignored' })).id, mine.id, 'starting twice opens the same one');
+
+    // Two tries at once make one workspace.
+    const both = await Promise.all([1, 2].map(() => store.joinGroup(outsider(9), solo.id, { code: solo.joinCode })));
+    assert.equal(both[0].id, both[1].id);
+    await assert.rejects(store.joinGroup(outsider(10), solo.id, {}), code('ASSIGNMENT_NOT_FOUND'));
+
+    // Students see only their own workspace; the lecturer sees all of them.
+    assert.deepEqual((await ofSolo('lec1')).map((g) => g.name).sort(), ['OUT9', 'STU2']);
+    assert.deepEqual((await ofSolo('stu2')).map((g) => g.name), ['STU2']);
+    assert.deepEqual((await store.useCode(outsider(9), solo.joinCode)).groups.map((g) => g.name), ['OUT9']);
+
+    await assert.rejects(store.addGroup(lec1, solo.id), code('INDIVIDUAL_ASSIGNMENT'));
+    await assert.rejects(store.moveStudent(lec1, solo.id, 'stu2', null), code('INDIVIDUAL_ASSIGNMENT'));
+    await store.updateAssignment('lec1', solo.id, { joinOpen: false });
+    await assert.rejects(store.joinGroup(outsider(11), solo.id, { code: solo.joinCode }), code('GROUPS_CLOSED'));
+  });
+
   test('nothing about groups changes after the deadline', async () => {
-    const [g1] = await groups();
+    const [g1] = (await groups()).filter((g) => g.assignmentId === assignment.id);
     clock += 2 * DAY;
     await assert.rejects(store.joinGroup(stu2, assignment.id, { groupId: g1.id }), code('DEADLINE_PASSED'));
     await assert.rejects(store.addGroup(lec1, assignment.id), code('DEADLINE_PASSED'));

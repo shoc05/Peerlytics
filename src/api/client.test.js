@@ -149,12 +149,16 @@ test('submitting sends only which file or folder, never its text', async () => {
   const api = createApi(createApiClient({ fetchImpl, getUser: () => user('tok') }));
   assert.deepEqual(await api.submitWork('g/1', { type: 'file', id: 'f1', text: 'mine' }), { report: { id: 'r1' } });
   await api.recheckWork('g1', 'r1');
-  await api.runAiCheck('g1', { type: 'file', id: 'f1', text: 'mine' });
+  await api.runAiCheck('g1', 'f1');
+  await api.payAiCheck('g1', 'f1', { journalNo: 'JN1' });
   assert.deepEqual(calls.map((c) => [c.url, JSON.parse(c.init.body)]), [
     ['/api/groups/g%2F1/submission', { type: 'file', id: 'f1' }],
     ['/api/groups/g1/recheck', { reportId: 'r1' }],
-    ['/api/groups/g1/ai-check', { type: 'file', id: 'f1' }],
+    ['/api/groups/g1/ai-check', { fileId: 'f1' }],
+    ['/api/groups/g1/ai-check/payment', { journalNo: 'JN1', fileId: 'f1' }],
   ]);
+  await api.getAiCheck('g1', 'f 1');
+  assert.equal(calls.at(-1).url, '/api/groups/g1/ai-check?fileId=f%201');
 });
 
 test('grantExtension encodes the group id in the path', async () => {

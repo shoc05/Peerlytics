@@ -99,5 +99,7 @@ export const paymentBody = z
   })
   .strict();
 
-// One AI check for one workspace (singleChecks.js): a plan payment without the plan or screenshot.
-export const checkPaymentBody = paymentBody.omit({ planId: true, screenshotPath: true });
+// One AI check for one document (singleChecks.js): a plan payment without the plan or screenshot.
+const fileId = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
+export const checkPaymentBody = paymentBody.omit({ planId: true, screenshotPath: true }).extend({ fileId });
+export const checkInfoQuery = z.object({ fileId }).strict();

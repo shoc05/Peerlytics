@@ -86,7 +86,7 @@ export function AnnouncementForm({ t, ui, onSubmit }) {
 
 export function AssignmentForm({ t, ui, onSubmit }) {
   const id = useId();
-  const empty = () => ({ title: '', brief: '', date: '', time: '', groupCount: '10', groupSize: '5', weights: toPercentInputs() });
+  const empty = () => ({ title: '', brief: '', date: '', time: '', individual: false, groupCount: '10', groupSize: '5', weights: toPercentInputs() });
   const [values, setValues] = useState(empty);
   const [errors, setErrors] = useState({});
   const { busy, formError, run } = useSubmit(t);
@@ -105,13 +105,16 @@ export function AssignmentForm({ t, ui, onSubmit }) {
     const { deadline, error } = buildDeadline(values.date, values.time);
     if (error === 'timeInvalid') next.time = t(error);
     else if (error) next.date = t(error);
-    if (!groupCount) next.groupCount = t('groupCountInvalid', { max: MAX_GROUPS });
-    if (!groupSize) next.groupSize = t('groupSizeInvalid', { max: MAX_GROUP_SIZE });
+    if (!values.individual && !groupCount) next.groupCount = t('groupCountInvalid', { max: MAX_GROUPS });
+    if (!values.individual && !groupSize) next.groupSize = t('groupSizeInvalid', { max: MAX_GROUP_SIZE });
     const { rubric, errors: rubricErrors } = rubricFromPercents(values.weights);
     for (const [k, v] of Object.entries(rubricErrors)) next[k] = t(v);
     setErrors(next);
     if (Object.keys(next).length) return;
-    const body = { title: values.title.trim(), brief: values.brief.trim(), deadline: deadline.toISOString(), rubric, groupCount, groupSize };
+    const body = {
+      title: values.title.trim(), brief: values.brief.trim(), deadline: deadline.toISOString(), rubric,
+      ...(values.individual ? { individual: true } : { groupCount, groupSize }),
+    };
     if (await run(() => onSubmit(body))) setValues(empty());
   };
 
@@ -132,6 +135,20 @@ export function AssignmentForm({ t, ui, onSubmit }) {
           <input {...describe(`${id}-time`, { error: errors.time })} className={ui.input} value={values.time} onChange={set('time')} placeholder="hh:mm" inputMode="numeric" autoComplete="off" maxLength={5} />
         </Field>
       </div>
+      <fieldset className="m-0 p-0 border-0 grid gap-2">
+        <legend className={`${ui.label} mb-1`}>{t('workType')}</legend>
+        <div className="flex flex-wrap gap-4 text-sm">
+          {[[false, 'workGroup'], [true, 'workIndividual']].map(([individual, label]) => (
+            <label key={label} className="inline-flex items-center gap-2">
+              <input type="radio" name={`${id}-work`} checked={values.individual === individual} onChange={() => setValues((v) => ({ ...v, individual }))} />
+              {t(label)}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {values.individual ? (
+        <p className={`m-0 text-xs font-semibold ${ui.sub}`}>{t('workIndividualHelp')}</p>
+      ) : (<>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field id={`${id}-groups`} label={t('groupCount')} error={errors.groupCount} ui={ui}>
           <input {...describe(`${id}-groups`, { error: errors.groupCount })} className={ui.input} value={values.groupCount} onChange={set('groupCount')} inputMode="numeric" autoComplete="off" maxLength={2} />
@@ -143,6 +160,7 @@ export function AssignmentForm({ t, ui, onSubmit }) {
       <p aria-live="polite" className={`m-0 text-xs font-semibold ${ui.sub}`}>
         {groupCount && groupSize ? t('groupTotal', { groups: groupCount, size: groupSize, places: groupCount * groupSize }) : ''}
       </p>
+      </>)}
       <fieldset className="m-0 p-0 border-0 grid gap-2" aria-describedby={`${id}-rubric-help ${id}-rubric-total`}>
         <legend className={`${ui.label} mb-1`}>{t('rubricWeights')}</legend>
         <p id={`${id}-rubric-help`} className={`m-0 text-xs ${ui.sub}`}>{t('rubricHelp')}</p>

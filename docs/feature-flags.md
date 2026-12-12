@@ -10,7 +10,7 @@ Every advanced feature sits behind a flag in **Firebase Remote Config**. If a fl
 |---|---|---|---|---|
 | `ai_provider` | `openai` \| `legacy` | `legacy` | Sonam (2.4) | `legacy`: Hugging Face + Virtual Writing Tutor analyse submissions. `openai`: Pangram, OpenAI and LanguageTool. See [analysis.md](analysis.md) |
 | `ai_detection_enabled` | boolean | `true` | Sonam (2.4) | AI-likelihood detection is skipped; the report says it is unavailable |
-| `ai_checks_available` | boolean | `false` | Billing | No AI check runs, none is counted against a plan, and the single paid check can't be bought. The app shows "AI checking is not available right now". Turn it on once the AI services have credit |
+| `ai_checks_available` | boolean | `false` | Billing | No AI check runs, none is counted against a plan, and the paid check of a document can't be bought. The app shows "AI checking is not available right now". Turn it on once the AI services have credit |
 | `yjs_enabled` | boolean | `false` | Kezang (2.2) | The old Firestore document sync; no collab server connection |
 | `doc_tabs_enabled` | boolean | `false` | Kezang (2.3), Ngawang (3.9) | One document body, no tabs panel. Also off when `yjs_enabled` is off |
 | `offline_enabled` | boolean | `false` | Kezang (3.2) | No local copy on the device and no offline badge. Also off when `yjs_enabled` is off |

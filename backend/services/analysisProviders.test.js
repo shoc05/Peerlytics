@@ -197,6 +197,25 @@ describe('the report', () => {
     assert.doesNotMatch(calls.map((c) => String(c.data)).join('\n'), /Student One|u1|Essay/);
   });
 
+  test('the three services run at the same time, not one after another', async () => {
+    const answer = axios.defaults.adapter;
+    let open = 0;
+    let most = 0;
+    const started = new Set();
+    axios.defaults.adapter = async (config) => {
+      started.add(new URL(config.url).host);
+      open += 1;
+      most = Math.max(most, open);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      open -= 1;
+      return answer(config);
+    };
+    const { report } = await submit();
+    assert.deepEqual([...started].sort(), ['api.openai.com', 'grammar.test', 'text.external-api.pangram.com']);
+    assert.ok(most >= 3, 'Pangram, OpenAI and LanguageTool were waiting together');
+    assert.deepEqual(report.metrics.providers, { aiDetector: 'ok', writing: 'ok', grammar: 'ok' });
+  });
+
   test('says what was not checked when one service is down', async () => {
     answers.openai = () => ({ fail: 429, data: { error: { code: 'insufficient_quota' } } });
     answers.submit = () => ({ fail: 402 });

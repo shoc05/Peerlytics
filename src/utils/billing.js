@@ -94,11 +94,6 @@ export function isCovered(state) {
   return ['active', 'ending', 'grace'].includes(state?.status);
 }
 
-/** A workspace can hand in when it was made under a plan, or when its single check was paid for. */
-export function canHandIn(group) {
-  return Boolean(group?.collegeId) || ['ready', 'running', 'used'].includes(group?.paidCheck?.status);
-}
-
 /** 'full' at a plan's limit, 'near' from 80% of it, otherwise null. */
 export function limitLevel(used, limit) {
   if (!(limit > 0)) return null;

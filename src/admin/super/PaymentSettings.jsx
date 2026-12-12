@@ -99,7 +99,7 @@ export default function PaymentSettings() {
             <Field label="Grace days" hint={`Days an institution keeps its seats after the plan ends (0 to ${MAX_GRACE_DAYS}).`} error={errors.graceDays}>
               <input className="in num" inputMode="numeric" value={form.graceDays} onChange={set('graceDays')} style={{ maxWidth: 160 }} />
             </Field>
-            <Field label="Price of one AI check without a plan (Nu.)" hint={`For one workspace, up to ${CHECK_MAX_WORDS.toLocaleString('en-IN')} words. Students are told that approval takes ${APPROVAL_TIME}.`} error={errors.checkPrice}>
+            <Field label="Price of one AI check without a plan (Nu.)" hint={`For one document, check only (it never submits), up to ${CHECK_MAX_WORDS.toLocaleString('en-IN')} words. Students are told that approval takes ${APPROVAL_TIME}.`} error={errors.checkPrice}>
               <input className="in num" inputMode="numeric" value={form.checkPrice} onChange={set('checkPrice')} style={{ maxWidth: 160 }} />
             </Field>
             <Field label="Refund policy" error={errors.refundPolicy}>

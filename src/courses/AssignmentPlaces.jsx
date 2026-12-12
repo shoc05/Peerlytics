@@ -34,13 +34,15 @@ export default function AssignmentPlaces({ assignment: a, groups, closed, t, ui,
   return (
     <div className={`mt-3 pt-3 border-t grid gap-3 ${ui.divider}`}>
       <p className="m-0 text-sm font-semibold">
-        {t('placesTaken', { taken, places })} · {t('groupsSubmitted', { submitted, total: groups.length })}
+        {a.individual
+          ? <>{t('studentsStarted', { count: taken })} · {t('studentsSubmitted', { submitted, total: groups.length })}</>
+          : <>{t('placesTaken', { taken, places })} · {t('groupsSubmitted', { submitted, total: groups.length })}</>}
       </p>
       {!closed && (
         <div>
           <div className={`text-xs font-semibold ${ui.sub}`}>{t('assignmentCode')}</div>
           <div className="font-mono text-lg font-bold tracking-[0.15em] select-all">{a.joinCode}</div>
-          <p className={`m-0 text-xs ${ui.sub}`}>{t(a.joinOpen ? 'assignmentCodeHelp' : 'joiningOff')}</p>
+          <p className={`m-0 text-xs ${ui.sub}`}>{t(!a.joinOpen ? 'joiningOff' : a.individual ? 'assignmentCodeHelpIndividual' : 'assignmentCodeHelp')}</p>
           <div className="mt-2 flex flex-wrap gap-2">
             <button type="button" className={ui.ghostBtn} onClick={() => copy(a.joinCode)}>{t('copyCode')}</button>
             <button type="button" className={ui.ghostBtn} onClick={() => copy(joinLink(window.location.origin, import.meta.env.BASE_URL, a.joinCode))}>{t('copyLink')}</button>
@@ -48,7 +50,7 @@ export default function AssignmentPlaces({ assignment: a, groups, closed, t, ui,
               {t(a.joinOpen ? 'stopJoining' : 'allowJoining')}
             </button>
             <ConfirmButton ui={ui} disabled={busy} label={t('newCode')} confirmLabel={t('newCodeConfirm')} onConfirm={() => run(() => onUpdate({ newCode: true }))} />
-            <button type="button" className={ui.ghostBtn} disabled={busy} onClick={() => run(onAddGroup)}>{t('addGroup')}</button>
+            {!a.individual && <button type="button" className={ui.ghostBtn} disabled={busy} onClick={() => run(onAddGroup)}>{t('addGroup')}</button>}
           </div>
         </div>
       )}

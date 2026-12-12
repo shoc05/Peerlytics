@@ -1,5 +1,5 @@
 // POST /api/groups/:id/submission: a student hands in their group's work.
-// POST /api/groups/:id/ai-check: a student uses the workspace's paid check without handing in.
+// POST /api/groups/:id/ai-check: a student uses one document's paid check. It never hands in.
 // POST /api/groups/:id/recheck: the lecturer has it checked once more.
 // The text is never taken from the request: the server reads what is saved in the workspace.
 import express from 'express';
@@ -19,7 +19,7 @@ export const submissionBody = z
     tabs: z.unknown().optional(),
   })
   .strict();
-export const checkOnlyBody = submissionBody.omit({ tabs: true });
+export const checkOnlyBody = z.object({ fileId: id }).strict();
 export const recheckBody = z.object({ reportId: id }).strict();
 
 export function createSubmissionRouter({ getClients = getAdmin, createStore = createSubmissionStore, now = Date.now } = {}) {

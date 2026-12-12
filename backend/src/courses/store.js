@@ -10,7 +10,7 @@ import { MAX_GROUPS, toMillis } from '../../../src/utils/billing.js';
 import { lecturerCovered } from '../billing/coverage.js';
 import { studentPlaces } from '../billing/usage.js';
 import { newCode } from './schemas.js';
-import { createGroupWorkspace, moveMember } from './workspaces.js';
+import { createGroupWorkspace, moveMember, ownWorkspaceId } from './workspaces.js';
 
 export class CourseError extends Error {
   constructor(status, code) {
@@ -36,6 +36,7 @@ const assignmentView = (id, a, teaches) => ({
   brief: a.brief,
   deadline: iso(a.deadline),
   rubric: a.rubric,
+  individual: Boolean(a.individual),
   groupCount: a.groupCount,
   groupSize: a.groupSize,
   joinOpen: a.joinOpen,
@@ -47,6 +48,7 @@ const groupView = (id, g) => ({
   name: g.name,
   assignmentId: g.assignmentId,
   assignmentTitle: g.assignmentTitle,
+  individual: Boolean(g.individual),
   status: g.submittedToLecturers.length > 0 ? 'submitted' : g.locked === true ? 'locked' : 'open',
   members: g.memberIds.map((uid) => ({ uid, name: g.memberNames[uid] || 'User' })).sort(byName),
 });
@@ -114,6 +116,33 @@ export function createCourseStore(db, { now = Date.now, covered = (user) => lect
   const isLocked = (group) => group.locked === true || toMillis(group.deadlineAt) <= now();
 
   const direct = { get: (ref) => ref.get() };
+
+  /** joinGroup for individual work: the student's own workspace, made once and found again after. */
+  async function startOwnWork(tx, user, assignmentId, a, place, placeRef) {
+    const id = ownWorkspaceId(assignmentId, user.uid);
+    if (place.exists) return groupView(id, (await groupFor(tx, assignmentId, place.get('groupId'))).data);
+    if (!a.joinOpen) fail(409, 'GROUPS_CLOSED');
+    if (toMillis(a.deadline) <= now()) fail(409, 'DEADLINE_PASSED');
+    const course = await tx.get(courseRef(a.courseId));
+    if (!course.exists) fail(404, 'ASSIGNMENT_NOT_FOUND');
+    const takePlace = a.collegeId ? await studentPlaces(tx, db, { collegeId: a.collegeId, uids: [user.uid], now: now() }) : () => {};
+    if (!takePlace) fail(409, 'STUDENT_LIMIT');
+    const student = { uid: user.uid, name: displayName(user) };
+    const ref = col('groups').doc(id);
+    let data = null;
+    await moveMember(tx, db, {
+      student,
+      from: null,
+      // Made empty first, then the student is put in it, all in this transaction.
+      to: { ref, data: { memberIds: [], memberNames: {} } },
+      beforeWrites: () => {
+        data = createGroupWorkspace(tx, db, { id, name: student.name, number: 0, course: course.data(), individual: true, assignment: { ...a, id: assignmentId, deadline: iso(a.deadline) } });
+      },
+    });
+    takePlace();
+    tx.create(placeRef, { groupId: id });
+    return groupView(id, { ...data, memberIds: [student.uid], memberNames: { [student.uid]: student.name } });
+  }
 
   async function courseView(id, c) {
     const next = await col('assignments')
@@ -215,7 +244,10 @@ export function createCourseStore(db, { now = Date.now, covered = (user) => lect
         kind: 'assignment',
         ...assignmentView(assignmentId, a, false),
         courseCode: a.courseCode,
-        groups: groups.docs.map((d) => groupView(d.id, d.data())).sort(byName),
+        groups: groups.docs
+          .filter((d) => !a.individual || d.get('memberIds').includes(user.uid))
+          .map((d) => groupView(d.id, d.data()))
+          .sort(byName),
       };
     },
 
@@ -331,11 +363,15 @@ export function createCourseStore(db, { now = Date.now, covered = (user) => lect
         col('groups').where('courseId', '==', courseId).get(),
       ]);
       const order = new Map(assignments.docs.map((d, i) => [d.id, i]));
-      const groups = workspaces.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const teaches = course.lecturerIds.includes(uid);
+      // Students see the groups to pick from, but of individual work only their own workspace.
+      const groups = workspaces.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((g) => teaches || !g.individual || g.memberIds.includes(uid));
       return {
         ...view,
         announcements: announcements.docs.map((d) => ({ id: d.id, body: d.get('body'), authorName: d.get('authorName'), createdAt: iso(d.get('createdAt')) })),
-        assignments: assignments.docs.map((d) => assignmentView(d.id, d.data(), course.lecturerIds.includes(uid))),
+        assignments: assignments.docs.map((d) => assignmentView(d.id, d.data(), teaches)),
         members: [
           ...course.lecturerIds.map((id) => ({ uid: id, name: course.lecturerName, role: 'lecturer' })),
           ...students.docs.map((d) => ({ uid: d.id, name: d.get('name'), role: 'student' })).sort(byName),
@@ -355,8 +391,11 @@ export function createCourseStore(db, { now = Date.now, covered = (user) => lect
       return { id: ref.id, body, authorName, createdAt: iso(createdAt) };
     },
 
-    /** The assignment, its empty groups and its one student code, all or nothing. */
-    async createAssignment(user, courseId, { title, brief, deadline, rubric, groupCount, groupSize }) {
+    /**
+     * The assignment, its empty groups and its one student code, all or nothing. Individual work
+     * has no groups: each student's own workspace is made when they start (joinGroup).
+     */
+    async createAssignment(user, courseId, { title, brief, deadline, rubric, individual = false, groupCount, groupSize }) {
       if (!(await covered(user))) fail(403, 'PLAN_NEEDED');
       const weights = Object.fromEntries(['time', 'edits', 'writing', 'tasks'].map((k) => [k, Math.round(rubric[k] * 100) / 100]));
       const id = randomUUID();
@@ -365,8 +404,9 @@ export function createCourseStore(db, { now = Date.now, covered = (user) => lect
         brief,
         deadline: new Date(deadline).toISOString(),
         rubric: weights,
-        groupCount,
-        groupSize,
+        individual,
+        groupCount: individual ? 0 : groupCount,
+        groupSize: individual ? 1 : groupSize,
         joinCode: newCode(),
         joinOpen: true,
         courseId,
@@ -383,7 +423,7 @@ export function createCourseStore(db, { now = Date.now, covered = (user) => lect
           createdAt: FieldValue.serverTimestamp(),
         });
         tx.create(col('joinCodes').doc(a.joinCode), { assignmentId: id, role: 'student' });
-        for (let number = 1; number <= groupCount; number += 1) {
+        for (let number = 1; number <= a.groupCount; number += 1) {
           createGroupWorkspace(tx, db, { id: `group-${randomUUID()}`, name: `Group ${number}`, number, course, assignment: { id, ...a } });
         }
       });
@@ -411,6 +451,7 @@ export function createCourseStore(db, { now = Date.now, covered = (user) => lect
       const id = `group-${randomUUID()}`;
       await db.runTransaction(async (tx) => {
         const { a, course } = await teachingAssignment(tx, assignmentId, user.uid);
+        if (a.individual) fail(409, 'INDIVIDUAL_ASSIGNMENT');
         if (toMillis(a.deadline) <= now()) fail(409, 'DEADLINE_PASSED');
         if (a.groupCount >= MAX_GROUPS) fail(409, 'TOO_MANY_GROUPS');
         const number = a.groupCount + 1;
@@ -423,6 +464,7 @@ export function createCourseStore(db, { now = Date.now, covered = (user) => lect
     /**
      * A student takes a place in a group. They need the assignment's code, or to be in its class.
      * The place is assignments/{id}/members/{uid}, so nobody is in two groups of one assignment.
+     * In individual work there is no group to choose: the student's own workspace is made here.
      */
     async joinGroup(user, assignmentId, { groupId, code }) {
       return db.runTransaction(async (tx) => {
@@ -437,6 +479,8 @@ export function createCourseStore(db, { now = Date.now, covered = (user) => lect
         }
         const placeRef = snap.ref.collection('members').doc(user.uid);
         const place = await tx.get(placeRef);
+        if (a.individual) return startOwnWork(tx, user, assignmentId, a, place, placeRef);
+        if (!groupId) fail(404, 'GROUP_NOT_FOUND');
         const to = await groupFor(tx, assignmentId, groupId);
         if (place.exists) {
           if (place.get('groupId') !== groupId) fail(409, 'ALREADY_IN_GROUP');
@@ -464,6 +508,7 @@ export function createCourseStore(db, { now = Date.now, covered = (user) => lect
     async moveStudent(lecturer, assignmentId, uid, groupId) {
       await db.runTransaction(async (tx) => {
         const { a } = await teachingAssignment(tx, assignmentId, lecturer.uid);
+        if (a.individual) fail(409, 'INDIVIDUAL_ASSIGNMENT');
         const placeRef = assignmentRef(assignmentId).collection('members').doc(uid);
         const place = await tx.get(placeRef);
         if (!place.exists) fail(404, 'MEMBER_NOT_FOUND');

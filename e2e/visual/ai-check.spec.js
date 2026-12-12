@@ -1,5 +1,6 @@
-// The AI check of a workspace without a plan, on the Firebase emulators (npm run test:visual):
-// a student reads the notices and pays, a super admin approves, the check becomes ready.
+// The AI check of one document without a plan, on the Firebase emulators (npm run test:visual):
+// a student reads the notices and pays, a super admin approves, the check becomes ready. It only
+// checks; the free workspace still can't submit.
 // VISUAL_AI=false runs the other half: the notice while AI checking is switched off.
 import { test, expect } from '@playwright/test';
 
@@ -51,6 +52,7 @@ test('a student pays for one check and a super admin approves it', async ({ page
   const box = page.getByRole('dialog', { name: 'AI check' });
   await expect(box.getByText('The AI check needs a plan.')).toBeVisible();
   await expect(box.getByText('Approval takes about 30 minutes to 1 hour.')).toBeVisible();
+  await expect(box.getByText('It is a check only. It cannot be used to submit the work.')).toBeVisible();
   await shot(page, 'offer');
   await box.getByRole('button', { name: 'Pay Nu. 100' }).click();
   await box.getByRole('button', { name: 'Send for approval' }).click();
@@ -66,14 +68,18 @@ test('a student pays for one check and a super admin approves it', async ({ page
 
   await menu(/^Verify payments/);
   await admin.getByRole('button', { name: 'Approve' }).click();
-  await expect(admin.getByRole('dialog').getByText('One AI check for this workspace')).toBeVisible();
+  await expect(admin.getByRole('dialog').getByText('One writing and AI check of "Project report" (no submission)')).toBeVisible();
   await shot(admin, 'approve');
   await admin.getByRole('dialog').getByRole('button', { name: 'Approve the AI check' }).click();
 
   // The open window changes by itself. No AI key is set here, so the try fails and is not counted.
-  await expect(box.getByText('One AI check is ready.')).toBeVisible({ timeout: 15_000 });
+  const ready = box.getByText('One check of "Project report" is ready.');
+  await expect(ready).toBeVisible({ timeout: 15_000 });
+  await expect(box.getByRole('button', { name: /submit/i })).toHaveCount(0);
   await shot(page, 'ready');
-  await box.getByRole('button', { name: "Check only, don't submit" }).click();
+  await box.getByRole('button', { name: 'Check writing and AI' }).click();
   await expect(box.getByText('this try was not counted')).toBeVisible({ timeout: 20_000 });
-  await expect(box.getByText('One AI check is ready.')).toBeVisible();
+  await expect(ready).toBeVisible();
+  // Paying did not make the free workspace one that can submit.
+  await expect(page.getByText('Free workspace: writing only')).toBeVisible();
 });

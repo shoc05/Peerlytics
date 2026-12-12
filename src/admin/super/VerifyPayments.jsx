@@ -29,10 +29,10 @@ export default function VerifyPayments() {
 
   if (payments.loading) return <Loading />;
 
-  const isCheck = approving?.kind === 'check'; // one AI check for a workspace, not a plan
+  const isCheck = approving?.kind === 'check'; // one AI check of one document, not a plan
 
   const approve = async () => {
-    const r = await run(() => billingApi.approvePayment(approving.id), isCheck ? `Approved. "${approving.groupName}" can use its AI check.` : `Approved. ${approving.collegeName}'s plan is updated.`);
+    const r = await run(() => billingApi.approvePayment(approving.id), isCheck ? `Approved. "${approving.fileName || approving.groupName}" can be checked once.` : `Approved. ${approving.collegeName}'s plan is updated.`);
     if (r.ok) setApproving(null);
   };
 
@@ -133,7 +133,7 @@ export default function VerifyPayments() {
             <dl className="kv">
               <dt>Workspace</dt><dd>{approving.groupName}</dd>
               <dt>Payer</dt><dd>{approving.payerName || approving.payerEmail}</dd>
-              <dt>Gives</dt><dd>One AI check for this workspace</dd>
+              <dt>Gives</dt><dd>One writing and AI check of "{approving.fileName || 'the document'}" (no submission)</dd>
             </dl>
           ) : (
             <dl className="kv">
