@@ -38,7 +38,6 @@ const MESSAGES = {
   NO_FREE_SEATS: 'All seats are in use. Remove a seat or buy more.',
   AMOUNT_MISMATCH: "The amount doesn't match the plan's price.",
   DATE_IN_FUTURE: 'The payment date cannot be in the future.',
-  BAD_SCREENSHOT: 'The screenshot upload is not valid. Upload it again.',
   PAYMENT_PENDING: 'A payment is already waiting to be checked.',
   CLASS_NOT_FOUND: 'That class does not exist, or you are not a lecturer in it.',
   CLASS_NAME_TAKEN: 'That class already exists. Ask its lecturer for the lecturer code and join it.',

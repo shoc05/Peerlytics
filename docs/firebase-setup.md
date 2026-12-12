@@ -12,7 +12,6 @@ Merging `develop` into `main` deploys the app from GitHub once CI has passed (se
 - The Firebase CLI: `npm install -g firebase-tools`, then `firebase login`.
 - **Authentication** with Email/Password turned on (console → Build → Authentication → Sign-in method).
 - **Cloud Firestore** in production mode (console → Build → Firestore Database).
-- **Storage** (console → Build → Storage) for payment screenshots and the payment QR image. Storage needs the Blaze (pay-as-you-go) plan. Without Storage the admin screens still work, but nobody can attach a screenshot or upload a QR image.
 - **Remote Config** (console → Run → Remote Config) for the feature flags.
 
 ## 2. The web config (website)
@@ -30,7 +29,7 @@ Merging `develop` into `main` deploys the app from GitHub once CI has passed (se
 | `messagingSenderId` | `VITE_FIREBASE_MESSAGING_SENDER_ID` |
 | `appId` | `VITE_FIREBASE_APP_ID` |
 
-These values end up in the built website, where anyone can read them; `firestore.rules` and `storage.rules` are what protect the data. They still belong in `.env` and the build settings, not in a file in the repo. Without them the website shows a "Firebase required" screen.
+These values end up in the built website, where anyone can read them; `firestore.rules` is what protects the data. They still belong in `.env` and the build settings, not in a file in the repo. Without them the website shows a "Firebase required" screen.
 
 ## 3. A service account key (backend and collab server)
 
@@ -105,7 +104,7 @@ Roles are Firebase custom claims (`superAdmin`, `collegeAdmin`, `lecturer`, `stu
 
 Merging `develop` into `main` puts the app online. When CI passes on `main`, `.github/workflows/deploy.yml` deploys that commit:
 
-1. Firestore rules and indexes, and Storage rules.
+1. Firestore rules and indexes.
 2. The API on Render, through its deploy hook. It waits until `/api/health` answers with that commit (`commit`, from Render's `RENDER_GIT_COMMIT`).
 3. The website on Firebase Hosting, built with the repository variables, and checks that it loads.
 
@@ -114,7 +113,7 @@ If CI fails, nothing is deployed. If the API doesn't start, the website is left 
 | Part | Where it runs |
 |---|---|
 | Website (`dist/`) | Firebase Hosting, `https://<project-id>.web.app` |
-| Rules and indexes | Firestore and Storage |
+| Rules and indexes | Firestore |
 | API (`backend/`) | Render, free plan (`render.yaml`) |
 | Live editing (`collab/`) | Not deployed. Leave `yjs_enabled` off and nothing needs it |
 
@@ -146,7 +145,6 @@ GitHub → **Settings → Secrets and variables → Actions → Variables → Ne
 | `VITE_API_URL` | the Render address, with `https://` and without `/api` |
 | `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID` | the same as in your `.env` (Firebase console → Project settings → Your apps) |
 | `FIREBASE_PROJECT_ID` | optional; `peerlytics-4367c` when not set |
-| `DEPLOY_STORAGE` | optional; `false` while Storage is not turned on (it needs the Blaze plan) |
 | `KEEP_API_AWAKE` | optional; `true` turns on `.github/workflows/keep-awake.yml` |
 
 The deploy stops at its first step and names anything that is missing.
@@ -159,8 +157,9 @@ Render's free plan stops the API after 15 minutes without a request. The next vi
 
 1. The Deploy run is green, and its summary links the website and the API.
 2. Open the site, sign in as the super admin, and open Institutions and Plans.
-3. Sign up with a new address, verify it and make a workspace.
-4. Optional: `BASE_URL=https://<project-id>.web.app/ API_URL=https://<api-address> npm run test:e2e:staging`.
+3. Open **Payment settings** and enter the bank account every payment goes into (account name, account number, bank), the verification message and the refund policy, then **Save settings**. Until then nobody is shown where to pay. People pay with their bank's app and send the journal number and the app they used.
+4. Sign up with a new address, verify it and make a workspace.
+5. Optional: `BASE_URL=https://<project-id>.web.app/ API_URL=https://<api-address> npm run test:e2e:staging`.
 
 ### Going back
 
@@ -170,27 +169,16 @@ Render's free plan stops the API after 15 minutes without a request. The next vi
 
 ### By hand
 
-Only when GitHub can't deploy: put the values in `.env`, then `firebase deploy --only firestore:rules,firestore:indexes,storage`, start a manual deploy on Render, and when `/api/health` answers, `npm run build && firebase deploy --only hosting`. Make `VITE_API_URL` empty in `.env` again afterwards, or your local website will use the live API.
+Only when GitHub can't deploy: put the values in `.env`, then `firebase deploy --only firestore:rules,firestore:indexes`, start a manual deploy on Render, and when `/api/health` answers, `npm run build && firebase deploy --only hosting`. Make `VITE_API_URL` empty in `.env` again afterwards, or your local website will use the live API.
 
-## 8. Remote Config and Storage CORS
+## 8. Remote Config
 
 **Remote Config.** Run `firebase deploy --only remoteconfig` once, for a new project. Deploying `remoteconfig.template.json` **replaces** the live template, so every flag goes back to its default (off). To change one flag, change it in the console instead (Run → Remote Config → edit the parameter → Publish changes). See [feature-flags.md](feature-flags.md) and, for the editor flag, [blocknote.md](blocknote.md).
-
-**Storage CORS.** The admin screens read images with `getBlob`, which needs the bucket to allow the website's origin. Once per bucket, with the Google Cloud CLI:
-
-```bash
-cat > cors.json <<'EOF'
-[{ "origin": ["https://<your-site>", "http://localhost:3000"], "method": ["GET"], "maxAgeSeconds": 3600 }]
-EOF
-gcloud storage buckets update gs://<VITE_FIREBASE_STORAGE_BUCKET> --cors-file=cors.json
-```
-
-Use your own site address in `origin`, and delete `cors.json` afterwards; it is not part of the repo.
 
 ## 9. Cost
 
 - **Free Spark plan.** Firestore includes 50,000 reads, 20,000 writes and 20,000 deletes a day, and 1 GiB of storage. When a daily limit is reached, Firestore refuses requests until the next day. Check the current numbers on the Firebase pricing page.
-- **File storage needs Blaze.** Payment screenshots and the payment QR image use Cloud Storage, which Firebase only offers on the pay-as-you-go Blaze plan. Blaze keeps the free daily amounts and charges for what is above them.
+- **No file storage.** Payments are checked by their journal number, so the app does not use Cloud Storage and does not need the Blaze plan for it.
 - **Move to Blaze before real colleges use it.** A daily limit reached on a deadline day would stop students from saving.
 - **Set a budget alert first:** Google Cloud console → Billing → Budgets & alerts. An alert only sends an email; it does not stop the spending.
 - **What uses the most reads:** open live screens, such as the files and activity of a workspace. The deadline job reads only the groups that are due, at least one read a minute (about 1,440 a day).
@@ -201,10 +189,10 @@ Use your own site address in `origin`, and delete `cors.json` afterwards; it is 
 For tests and screenshots without a real project:
 
 ```bash
-npm run test:rules      # Firestore and Storage rules
+npm run test:rules      # Firestore rules
 npm run test:billing    # billing and college admin store
 npm run test:stores     # classes, modules, colleges and licences
 npm run test:visual     # screenshots (SHOT_DIR=..., SHOT_ADMIN=true for the admin screens)
 ```
 
-To run the website against the emulators yourself, set `VITE_USE_EMULATORS=true` in `.env` and start them with `firebase emulators:start --only auth,firestore,storage --project demo-peerlytics`. Emulator data is test data only and never goes to a real project.
+To run the website against the emulators yourself, set `VITE_USE_EMULATORS=true` in `.env` and start them with `firebase emulators:start --only auth,firestore --project demo-peerlytics`. Emulator data is test data only and never goes to a real project.

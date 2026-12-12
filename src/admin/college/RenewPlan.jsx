@@ -1,18 +1,16 @@
-// College admin: choose a plan, pay with mBoB, send the payment details, then wait for a super
-// admin to check them.
+// College admin: choose a plan, pay by bank transfer, send the journal number and the app paid
+// with, then wait for a super admin to check them against the bank statement.
 import React, { useMemo, useState } from 'react';
 import { collegeApi } from '../../api';
 import { subscribePlans } from '../../firebase/firestoreService';
-import { MAX_SCREENSHOT_BYTES, imageFileError, uploadPaymentScreenshot } from '../../firebase/storageService';
 import { PAYMENT_METHODS, WORDS_PER_CHECK, formatNu, makeReference, planLength, toMillis } from '../../utils/billing.js';
 import { paymentFormErrors } from '../adminLogic';
 import { useFlag } from '../../flags/FlagsProvider';
 import Icon from '../icons';
-import StoredImage from '../StoredImage';
 import { Banner, Button, Card, Empty, ErrorNote, Field, Loading, Page, formatDateTime, useAction, useLive, useToast } from '../ui';
 import { useCollegePlan } from './useCollegePlan';
 
-const LABELS = ['Choose plan', 'Pay with mBoB', 'Enter payment details', 'Verification'];
+const LABELS = ['Choose plan', 'Pay', 'Enter payment details', 'Verification'];
 const today = () => new Date().toISOString().slice(0, 10);
 
 function Steps({ step }) {
@@ -42,7 +40,6 @@ export default function RenewPlan({ go, user }) {
   const [planId, setPlanId] = useState(null);
   const [reference] = useState(() => makeReference());
   const [form, setForm] = useState({ journalNo: '', amount: '', method: '', paidOn: today(), confirmed: false });
-  const [file, setFile] = useState(null);
   const [errors, setErrors] = useState({});
   const [sentId, setSentId] = useState(null);
 
@@ -69,23 +66,17 @@ export default function RenewPlan({ go, user }) {
 
   const submit = async (e) => {
     e.preventDefault();
-    const found = { ...paymentFormErrors({ ...form, reference }, chosen, today()) };
-    const fileErr = imageFileError(file, MAX_SCREENSHOT_BYTES);
-    if (fileErr) found.screenshot = fileErr;
+    const found = paymentFormErrors({ ...form, reference }, chosen, today());
     setErrors(found);
     if (Object.keys(found).length) return;
-    const r = await run(async () => {
-      const screenshotPath = file ? await uploadPaymentScreenshot(user.uid, file, reference) : null;
-      return collegeApi.submitPayment({
-        planId: chosen.id,
-        reference,
-        journalNo: form.journalNo.trim().toUpperCase(),
-        amount: Number(form.amount),
-        method: form.method,
-        paidOn: form.paidOn,
-        screenshotPath,
-      });
-    }, 'Payment sent for checking.');
+    const r = await run(() => collegeApi.submitPayment({
+      planId: chosen.id,
+      reference,
+      journalNo: form.journalNo.trim().toUpperCase(),
+      amount: Number(form.amount),
+      method: form.method,
+      paidOn: form.paidOn,
+    }), 'Payment sent for checking.');
     if (r.ok) {
       setSentId(r.result?.id || null);
       setStep(4);
@@ -135,7 +126,7 @@ export default function RenewPlan({ go, user }) {
     );
   } else if (step === 2) {
     body = (
-      <Card title={`Pay ${formatNu(chosen.price)} with mBoB`}>
+      <Card title={`Pay ${formatNu(chosen.price)}`}>
         {!settings ? (
           <Banner tone="warn" title="Payment details are not set up yet.">Contact Peerlytics support before you pay.</Banner>
         ) : (
@@ -148,7 +139,7 @@ export default function RenewPlan({ go, user }) {
                 <dt>Amount</dt><dd className="num">{formatNu(chosen.price)} exactly</dd>
               </dl>
               <div>
-                <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 8 }}>Type this reference in the mBoB remarks</div>
+                <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 8 }}>Type this reference in the remarks</div>
                 <div className="ref">
                   <span className="code">{reference}</span>
                   <Button variant="secondary" size="sm" onClick={copy}><Icon name="copy" size={16} /> Copy</Button>
@@ -158,16 +149,12 @@ export default function RenewPlan({ go, user }) {
               <div>
                 <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 8 }}>How to pay</div>
                 <ol className="how">
-                  <li>Open mBoB (or your bank's app) and choose Transfer, or scan the QR code.</li>
+                  <li>Open your bank's app (mBoB, mPAY, TPay or another) and choose Transfer.</li>
                   <li>Pay {formatNu(chosen.price)} to the account above.</li>
                   <li>Put <span className="mono">{reference}</span> in the remarks.</li>
-                  <li>Note the journal number on the success screen, or take a screenshot.</li>
+                  <li>Note the journal number on the success screen.</li>
                 </ol>
               </div>
-            </div>
-            <div>
-              <div className="qr"><StoredImage path={settings.qrPath} alt="mBoB QR code for the Peerlytics account" missing="No QR code yet. Use the account number." /></div>
-              <div className="qr-cap">Scan with mBoB</div>
             </div>
           </div>
         )}
@@ -182,23 +169,20 @@ export default function RenewPlan({ go, user }) {
       <Card title="Enter your payment details">
         <form onSubmit={submit} noValidate>
           <div className="grid2">
-            <Field label="Journal number" hint="Shown on the mBoB success screen." error={errors.journalNo}>
+            <Field label="Journal number" hint="Shown on your bank app's success screen." error={errors.journalNo}>
               <input className="in mono" autoComplete="off" value={form.journalNo} onChange={set('journalNo')} />
             </Field>
             <Field label="Amount paid (Nu.)" hint={`Exactly ${chosen.price}.`} error={errors.amount}>
               <input className="in num" inputMode="numeric" value={form.amount} onChange={set('amount')} />
             </Field>
-            <Field label="Payment method" error={errors.method}>
+            <Field label="Payment app" error={errors.method}>
               <select value={form.method} onChange={set('method')}>
-                <option value="">Choose how you paid</option>
+                <option value="">Choose the app you paid with</option>
                 {PAYMENT_METHODS.map((m) => <option key={m}>{m}</option>)}
               </select>
             </Field>
             <Field label="Date paid" error={errors.paidOn}>
               <input type="date" max={today()} value={form.paidOn} onChange={set('paidOn')} />
-            </Field>
-            <Field label="Screenshot (optional)" hint="PNG, JPG or WebP, under 5 MB. Only Peerlytics super admins can see it." error={errors.screenshot}>
-              <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { setFile(e.target.files?.[0] || null); setErrors((er) => ({ ...er, screenshot: undefined })); }} />
             </Field>
           </div>
           <div className="shot" style={{ marginTop: 18 }}>
@@ -207,7 +191,7 @@ export default function RenewPlan({ go, user }) {
           </div>
           <label className="check" style={{ marginTop: 14 }}>
             <input type="checkbox" checked={form.confirmed} onChange={set('confirmed')} aria-invalid={errors.confirmed ? true : undefined} />
-            <span>I paid from the institution's or my own mBoB account and the details are correct.</span>
+            <span>I paid from the institution's or my own bank account and the details are correct.</span>
           </label>
           {errors.confirmed && <div className="err" style={{ marginTop: 6 }}>{errors.confirmed}</div>}
           <div className="row" style={{ justifyContent: 'flex-end', marginTop: 20 }}>
@@ -233,7 +217,7 @@ export default function RenewPlan({ go, user }) {
           <li className={st === 'pending' ? 'now' : 'done'}>
             <b aria-hidden="true">{st === 'pending' ? '2' : '✓'}</b>
             <div>
-              <strong>Checked against the mBoB statement</strong>
+              <strong>Checked against the bank statement</strong>
               <div className="s">{settings?.verificationMessage || 'A Peerlytics admin checks it.'}</div>
             </div>
           </li>
@@ -254,7 +238,7 @@ export default function RenewPlan({ go, user }) {
   }
 
   return (
-    <Page title="Choose or renew a plan" crumb={crumb} intro="Pay by mBoB transfer, then send us the journal number. We check it and start the plan.">
+    <Page title="Choose or renew a plan" crumb={crumb} intro="Pay by bank transfer, then send us the journal number and the app you paid with. We check it and start the plan.">
       <div className="stack" style={{ gap: 18 }}>
         <ErrorNote error={plan.error || plans.error} />
         {!aiAvailable && (

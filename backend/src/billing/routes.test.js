@@ -65,7 +65,7 @@ const SUPER_ROUTES = [
   ['POST', '/api/billing/subscriptions/cst/revoke', { reason: 'Refunded' }],
   ['POST', '/api/billing/plans', { name: 'College', price: 25000, days: 365, seats: 20, students: 400, aiPerMonth: 4000 }],
   ['PUT', '/api/billing/plans/p1', { name: 'College', price: 26000, days: 365, seats: 20, students: 400, aiPerMonth: 4000, hidden: true }],
-  ['PUT', '/api/billing/settings', { accountName: 'Peerlytics', accountNumber: '200 123 456', bank: 'Bank of Bhutan', qrPath: null, verificationMessage: 'Within 1 working day', graceDays: 7, refundPolicy: 'Within 7 days.' }],
+  ['PUT', '/api/billing/settings', { accountName: 'Peerlytics', accountNumber: '200 123 456', bank: 'Bank of Bhutan', verificationMessage: 'Within 1 working day', graceDays: 7, refundPolicy: 'Within 7 days.' }],
   ['POST', '/api/billing/colleges', { name: 'College of Science and Technology', emailDomain: 'cst.edu.bt' }],
   ['POST', '/api/billing/college-requests/u1/approve', {}],
   ['POST', '/api/billing/college-requests/u1/reject', { reason: 'Not an institution.' }],
@@ -83,14 +83,14 @@ const COLLEGE_ROUTES = [
   ['DELETE', '/api/college/seats/le'],
   ['GET', '/api/college/courses'],
   ['GET', '/api/college/usage'],
-  ['POST', '/api/college/payments', { planId: 'p1', reference: 'PL-7KQD', journalNo: 'JN84111520', amount: 25000, method: 'mBoB QR scan', paidOn: '2026-11-05', screenshotPath: null }],
+  ['POST', '/api/college/payments', { planId: 'p1', reference: 'PL-7KQD', journalNo: 'JN84111520', amount: 25000, method: 'mPAY (BNB)', paidOn: '2026-11-05' }],
 ];
 
 const REGISTRATION = { type: 'school', name: 'Yangchenphug HSS', emailDomain: '', position: 'Vice principal', lecturers: 40, students: 900 };
 
 describe('access', () => {
   test('a student asks about and pays for the AI check of one document, named by its id', async () => {
-    const PAY = { fileId: 'f1', reference: 'PL-7KQD', journalNo: 'JN55500011', amount: 100, method: 'mBoB QR scan', paidOn: '2026-11-15' };
+    const PAY = { fileId: 'f1', reference: 'PL-7KQD', journalNo: 'JN55500011', amount: 100, method: 'TPay (T Bank)', paidOn: '2026-11-15' };
     for (const token of ['super', 'college', 'lecturer']) assert.equal((await call('GET', '/api/groups/g1/ai-check?fileId=f1', { token })).status, 403, token);
     assert.equal((await call('GET', '/api/groups/g1/ai-check', { token: 'student' })).body.code, 'INVALID_BODY');
     assert.equal((await call('GET', '/api/groups/g1/ai-check?fileId=../x', { token: 'student' })).body.code, 'INVALID_BODY');
@@ -193,8 +193,8 @@ describe('validation', () => {
       const r = await call(method, path, { token: 'super', body });
       assert.deepEqual([r.status, r.body.code], [400, 'INVALID_BODY'], JSON.stringify(body));
     }
-    const pay = { planId: 'p1', reference: 'PL-7KQD', journalNo: 'JN84111520', amount: 25000, method: 'mBoB QR scan', paidOn: '2026-11-05', screenshotPath: null };
-    for (const bad of [{ reference: 'ABC' }, { journalNo: 'x' }, { method: 'Cash' }, { paidOn: '5 Nov' }, { collegeId: 'other' }]) {
+    const pay = { planId: 'p1', reference: 'PL-7KQD', journalNo: 'JN84111520', amount: 25000, method: 'mPAY (BNB)', paidOn: '2026-11-05' };
+    for (const bad of [{ reference: 'ABC' }, { journalNo: 'x' }, { method: 'Cash' }, { method: 'mBoB QR scan' }, { paidOn: '5 Nov' }, { collegeId: 'other' }, { screenshotPath: 'payments/ca/x.png' }]) {
       const r = await call('POST', '/api/college/payments', { token: 'college', body: { ...pay, ...bad } });
       assert.deepEqual([r.status, r.body.code], [400, 'INVALID_BODY'], JSON.stringify(bad));
     }

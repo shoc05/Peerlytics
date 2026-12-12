@@ -49,7 +49,7 @@ async function pendingPayment(overrides = {}) {
   const { id } = await store.submitPayment(
     'cst',
     { uid: 'ca-1', name: 'College Admin', email: 'ca@cst.edu.bt' },
-    { planId: 'college20', reference: 'PL-7KQD', journalNo: 'JN84111520', amount: 25000, method: 'mBoB QR scan', paidOn: '2026-11-05', screenshotPath: 'payments/ca-1/shot.png', ...overrides }
+    { planId: 'college20', reference: 'PL-7KQD', journalNo: 'JN84111520', amount: 25000, method: 'mBoB (Bank of Bhutan)', paidOn: '2026-11-05', ...overrides }
   );
   return id;
 }
@@ -103,9 +103,8 @@ describe('payments', () => {
     assert.equal((await db.doc('subscriptions/cst').get()).exists, false);
   });
 
-  test('submit refuses a wrong amount, a second pending payment, a reused journal and a foreign screenshot', async () => {
+  test('submit refuses a wrong amount, a second pending payment and a reused journal', async () => {
     await assert.rejects(pendingPayment({ amount: 100 }), { code: 'AMOUNT_MISMATCH' });
-    await assert.rejects(pendingPayment({ screenshotPath: 'payments/someone-else/x.png' }), { code: 'BAD_SCREENSHOT' });
     await assert.rejects(pendingPayment({ paidOn: '2027-01-01' }), { code: 'DATE_IN_FUTURE' });
     const id = await pendingPayment();
     await assert.rejects(pendingPayment({ journalNo: 'JN99999999' }), { code: 'PAYMENT_PENDING' });
@@ -383,9 +382,9 @@ describe('users', () => {
   });
 
   test('settings save and record which fields changed', async () => {
-    const settings = { accountName: 'Peerlytics', accountNumber: '200123456', bank: 'Bank of Bhutan', qrPath: null, verificationMessage: 'Within 1 working day', graceDays: 7, refundPolicy: 'Within 7 days.' };
+    const settings = { accountName: 'Peerlytics', accountNumber: '200123456', bank: 'Bank of Bhutan', verificationMessage: 'Within 1 working day', graceDays: 7, refundPolicy: 'Within 7 days.' };
     const first = await store.saveSettings(settings, actor);
-    assert.equal(first.changed.length, 7); // checkPrice is added by the request schema
+    assert.equal(first.changed.length, 6); // checkPrice is added by the request schema
     const second = await store.saveSettings({ ...settings, graceDays: 3, reason: 'Shorter grace' }, actor);
     assert.deepEqual(second.changed, ['graceDays']);
   });
@@ -393,7 +392,7 @@ describe('users', () => {
 
 describe('one AI check of one document without a plan', () => {
   const pema = { uid: 'stu-1', name: 'Pema', email: 'pema@x.test' };
-  const body = (extra = {}) => ({ fileId: 'f1', reference: 'PL-7KQD', journalNo: 'JN55500011', amount: 100, method: 'mBoB QR scan', paidOn: '2026-11-15', ...extra });
+  const body = (extra = {}) => ({ fileId: 'f1', reference: 'PL-7KQD', journalNo: 'JN55500011', amount: 100, method: 'mBoB (Bank of Bhutan)', paidOn: '2026-11-15', ...extra });
   const group = async () => (await db.doc('groups/free').get()).data();
   const check = async (fileId = 'f1') => (await group()).paidChecks?.[fileId];
 

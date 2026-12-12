@@ -77,7 +77,7 @@ test('plan, settings, college and reason forms', () => {
 
 test('payment details: journal, exact amount, method, date not in the future, confirmation', () => {
   const plan = { price: 25000 };
-  const ok = { journalNo: 'jn84111520', amount: '25000', method: 'mBoB QR scan', paidOn: '2026-11-05', reference: 'PL-7KQD', confirmed: true };
+  const ok = { journalNo: 'jn84111520', amount: '25000', method: 'mBoB (Bank of Bhutan)', paidOn: '2026-11-05', reference: 'PL-7KQD', confirmed: true };
   assert.deepEqual(paymentFormErrors(ok, plan, '2026-11-15'), {});
   const bad = paymentFormErrors({ ...ok, journalNo: 'x', amount: '100', method: '', paidOn: '2026-12-01', confirmed: false }, plan, '2026-11-15');
   assert.deepEqual(Object.keys(bad).sort(), ['amount', 'confirmed', 'journalNo', 'method', 'paidOn']);
