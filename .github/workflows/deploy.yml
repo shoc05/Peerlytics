@@ -1,7 +1,7 @@
 name: Deploy
 
 # Continuous deployment: every commit on main whose CI passed goes live, in this order:
-#   1. Firestore rules and indexes, and Storage rules (Firebase project vars.FIREBASE_PROJECT_ID).
+#   1. Firestore rules and indexes (Firebase project vars.FIREBASE_PROJECT_ID).
 #   2. The API on Render, through its deploy hook, for exactly this commit. Render's own
 #      auto-deploy stays off, so code that failed CI never goes live.
 #   3. Waits until /api/health answers with this commit.
@@ -42,7 +42,6 @@ jobs:
       EVENT: ${{ github.event_name }}
       PROJECT: ${{ vars.FIREBASE_PROJECT_ID || 'peerlytics-4367c' }}
       API_URL: ${{ vars.VITE_API_URL }}
-      DEPLOY_STORAGE: ${{ vars.DEPLOY_STORAGE || 'true' }}
     steps:
       - name: Check that CI passed for this commit
         env:
@@ -136,11 +135,8 @@ jobs:
           fi
           echo "GOOGLE_APPLICATION_CREDENTIALS=$key" >> "$GITHUB_ENV"
 
-      - name: Deploy Firestore rules and indexes, and Storage rules
-        run: |
-          only="firestore:rules,firestore:indexes"
-          [[ "$DEPLOY_STORAGE" == "false" ]] || only="$only,storage"
-          npx firebase deploy --only "$only" --project "$PROJECT" --non-interactive
+      - name: Deploy Firestore rules and indexes
+        run: npx firebase deploy --only firestore:rules,firestore:indexes --project "$PROJECT" --non-interactive
 
       - name: Deploy the API on Render
         env:

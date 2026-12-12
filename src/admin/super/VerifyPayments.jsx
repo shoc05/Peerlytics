@@ -1,12 +1,11 @@
-// Super admin: check each payment against the mBoB statement, then approve (with a preview of
+// Super admin: check each payment against the bank statement, then approve (with a preview of
 // the new period) or reject (with a required reason). Oldest pending first.
 import React, { useMemo, useState } from 'react';
 import { billingApi } from '../../api';
 import { subscribePayments, subscribeSubscriptions } from '../../firebase/firestoreService';
 import { REJECT_REASONS, formatNu, nextPeriod, toMillis } from '../../utils/billing.js';
 import { PAYMENT_TABS, paymentCounts, paymentRows, reasonError } from '../adminLogic';
-import StoredImage from '../StoredImage';
-import { Banner, Button, Card, Chips, Empty, ErrorNote, Field, Loading, Modal, Page, Pill, Tabs, formatDate, formatDateTime, useAction, useLive } from '../ui';
+import { Banner, Button, Card, Chips, Empty, ErrorNote, Field, Loading, Modal, Page, Tabs, formatDate, formatDateTime, useAction, useLive } from '../ui';
 
 const TAB_LABEL = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected' };
 
@@ -18,7 +17,6 @@ export default function VerifyPayments() {
   const [search, setSearch] = useState('');
   const [approving, setApproving] = useState(null);
   const [rejecting, setRejecting] = useState(null);
-  const [viewing, setViewing] = useState(null);
   const [reason, setReason] = useState('');
   const [reasonErr, setReasonErr] = useState('');
 
@@ -93,9 +91,6 @@ export default function VerifyPayments() {
                       </td>
                       <td>
                         <div className="acts">
-                          <Button size="sm" variant="secondary" onClick={() => setViewing(p)} disabled={!p.screenshotPath} title={p.screenshotPath ? undefined : 'No screenshot sent'}>
-                            Screenshot
-                          </Button>
                           {p.status === 'pending' && (
                             <>
                               <Button size="sm" onClick={() => setApproving(p)} disabled={busy}>Approve</Button>
@@ -165,12 +160,6 @@ export default function VerifyPayments() {
         </Modal>
       )}
 
-      {viewing && (
-        <Modal title={`Screenshot · ${viewing.journalNo}`} wide onClose={() => setViewing(null)} footer={<Button variant="secondary" onClick={() => setViewing(null)}>Close</Button>}>
-          <StoredImage path={viewing.screenshotPath} alt={`Payment screenshot for journal ${viewing.journalNo}`} className="shot-img" />
-          <Pill tone="info">Compare the journal number, amount and remarks with the mBoB statement.</Pill>
-        </Modal>
-      )}
     </Page>
   );
 }

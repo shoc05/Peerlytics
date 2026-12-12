@@ -86,7 +86,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Test Firestore and Storage rules in the emulators
+      - name: Test Firestore rules in the emulator
         run: npm run test:rules
 
   auth-emulator:

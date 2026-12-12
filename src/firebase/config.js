@@ -1,7 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth } from 'firebase/auth';
 import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore';
-import { connectStorageEmulator, getStorage } from 'firebase/storage';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -20,7 +19,6 @@ const EMULATOR_HOST = '127.0.0.1';
 let app = null;
 let auth = null;
 let db = null;
-let storage = null;
 
 export function isFirebaseConfigured() {
   return Boolean(import.meta.env.VITE_FIREBASE_API_KEY && import.meta.env.VITE_FIREBASE_PROJECT_ID);
@@ -54,12 +52,3 @@ export function getFirestoreDb() {
   return db;
 }
 
-/** Firebase Storage: payment screenshots and the payment QR image (storage.rules). */
-export function getFirebaseStorage() {
-  if (!isFirebaseConfigured()) return null;
-  if (!storage) {
-    storage = getStorage(firebaseApp());
-    if (useEmulators) connectStorageEmulator(storage, EMULATOR_HOST, 9199);
-  }
-  return storage;
-}

@@ -54,7 +54,7 @@ export default function CollegePlan({ go, user }) {
               </div>
             </div>
           ) : (
-            <Empty title="No plan yet">Choose a plan and pay with mBoB. A Peerlytics admin checks the payment and starts the plan.</Empty>
+            <Empty title="No plan yet">Choose a plan and pay with your bank's app. A Peerlytics admin checks the payment and starts the plan.</Empty>
           )}
         </Card>
 

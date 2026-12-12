@@ -593,7 +593,6 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
       const plan = planSnapshot(planSnap.id, planSnap.data());
       if (body.amount !== plan.price) fail(400, 'AMOUNT_MISMATCH');
       if (body.paidOn > new Date(now()).toISOString().slice(0, 10)) fail(400, 'DATE_IN_FUTURE');
-      if (body.screenshotPath && !body.screenshotPath.startsWith(`payments/${payer.uid}/`)) fail(400, 'BAD_SCREENSHOT');
 
       const [pending, sameJournal] = await Promise.all([
         col('payments').where('collegeId', '==', collegeId).where('status', '==', 'pending').limit(1).get(),
@@ -616,7 +615,6 @@ export function createBillingStore({ db, auth, mailer = null, now = Date.now }) 
         reference: body.reference,
         method: body.method,
         paidOn: body.paidOn,
-        screenshotPath: body.screenshotPath,
         status: 'pending',
         submittedAt: FieldValue.serverTimestamp(),
       });

@@ -177,9 +177,9 @@ export default function AiCheckModal({ groupId, file, status, darkMode, saveFirs
               <p className={`m-0 ${soft}`}>Pay with your bank's app first, then fill this in.</p>
               {field('journalNo', 'Journal number', <input className={input} autoComplete="off" value={form.journalNo} onChange={set('journalNo')} />)}
               {field('amount', 'Amount paid (Nu.)', <input className={input} inputMode="numeric" value={form.amount} onChange={set('amount')} />)}
-              {field('method', 'Payment method', (
+              {field('method', 'Payment app', (
                 <select className={input} value={form.method} onChange={set('method')}>
-                  <option value="">Choose how you paid</option>
+                  <option value="">Choose the app you paid with</option>
                   {PAYMENT_METHODS.map((m) => <option key={m}>{m}</option>)}
                 </select>
               ))}

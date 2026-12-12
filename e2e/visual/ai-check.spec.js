@@ -59,7 +59,7 @@ test('a student pays for one check and a super admin approves it', async ({ page
   await expect(box.getByText('Enter 100, the price of one check.')).toBeVisible();
   await box.getByLabel('Journal number').fill('JN77700011');
   await box.getByLabel('Amount paid (Nu.)').fill('100');
-  await box.getByLabel('Payment method').selectOption({ index: 1 });
+  await box.getByLabel('Payment app').selectOption({ index: 1 });
   await box.getByText('I have paid, and the details are correct.').click();
   await shot(page, 'pay');
   await box.getByRole('button', { name: 'Send for approval' }).click();
