@@ -1,0 +1,26 @@
+# The API on Render (docs/firebase-setup.md section 7). Make it with New > Blueprint and this repo.
+# Keys are typed into Render's dashboard, never written here (sync: false). Render does not deploy
+# by itself: .github/workflows/deploy.yml calls its deploy hook once CI has passed on main.
+services:
+  - type: web
+    name: peerlytics-api
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    autoDeployTrigger: "off"
+    # The whole repo is needed: the backend also loads files from src/utils.
+    buildCommand: npm ci --prefix backend
+    startCommand: node backend/server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: DEADLINE_TIMEZONE
+        value: Asia/Thimphu
+      - key: CORS_ORIGIN
+        value: https://peerlytics-4367c.web.app,https://peerlytics-4367c.firebaseapp.com
+      - key: FIREBASE_SERVICE_ACCOUNT
+        sync: false

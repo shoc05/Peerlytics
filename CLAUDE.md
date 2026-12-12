@@ -20,7 +20,7 @@ npm run build          # vite build -> dist/
 firebase deploy --only firestore:rules,firestore:indexes   # see docs/firebase-setup.md section 7
 ```
 
-CI (`.github/workflows/ci.yml`) runs frontend, backend and collab lint/tests, builds the frontend, and runs the emulator tests. The repo is CI-only: nothing deploys from GitHub, and there are no Docker or server files (they are in the tag `v1.1.1`). Its job names are required status checks used by `scripts/setup-github.sh`, so renaming a job breaks branch protection. `.github/workflows/jira-check.yml` checks the required PEER key prefix without connecting to Jira or requiring Jira credentials.
+CI (`.github/workflows/ci.yml`) runs frontend, backend and collab lint/tests, builds the frontend, and runs the emulator tests. `.github/workflows/deploy.yml` deploys every commit on `main` whose CI passed: rules and indexes, the API on Render (`render.yaml`, through a deploy hook) and the website on Firebase Hosting (`docs/firebase-setup.md` section 7). There are no Docker or server files (the old ones are in the tag `v1.1.1`). Its job names are required status checks used by `scripts/setup-github.sh`, so renaming a job breaks branch protection. `.github/workflows/jira-check.yml` checks the required PEER key prefix without connecting to Jira or requiring Jira credentials.
 
 Config: a single `.env` at the repo root serves both packages. Vite reads `VITE_*` (Firebase web config, `VITE_API_URL`); `backend/server.js` explicitly loads `../.env` for `HF_API_KEY`, `VWT_API_KEY`, `PORT`, `CORS_ORIGIN`, `FIREBASE_SERVICE_ACCOUNT`, `SMTP_*`. `.env.example` lists every name.
 
@@ -50,7 +50,7 @@ Config: a single `.env` at the repo root serves both packages. Vite reads `VITE_
 
 **BlockNote.** With the `blocknote_enabled` and `yjs_enabled` flags on, editable live documents use `BlockNoteWorkspaceEditor.jsx` on its own Yjs fragments (`bn:*`, `src/collab/blocknote.js`); everything else stays on `WorkspaceEditor`. See `docs/blocknote.md`; Firebase setup is in `docs/firebase-setup.md`.
 
-**Deployment.** The website goes to Firebase Hosting and the API needs its own Node 22 host, started from the repo root because the backend imports `src/utils`. Steps are in `docs/firebase-setup.md` section 7.
+**Deployment.** Merging into `main` deploys (`deploy.yml`): the website to Firebase Hosting and the API to Render's free plan, started from the repo root because the backend imports `src/utils`. `/api/health` names the running commit, which the workflow waits for. Setup is in `docs/firebase-setup.md` section 7.
 
 **Not part of the app.** `scripts/` holds only `setup-github.sh` and `github-setup.md`. `docs/report-evidence.md` is a record for the course report; don't update it.
 
