@@ -18,11 +18,11 @@ export function upcomingDeadlines(courses, limit = 5) {
     .slice(0, limit);
 }
 
-/** Places taken and offered, and how many groups have submitted, for one assignment. */
+/** Places taken and offered (null for individual work, which has no limit), and how many submitted. */
 export function placesOf(assignment, groups) {
   return {
     taken: groups.reduce((n, g) => n + g.members.length, 0),
-    places: groups.length * assignment.groupSize,
+    places: assignment.individual ? null : groups.length * assignment.groupSize,
     submitted: groups.filter((g) => g.status === 'submitted').length,
   };
 }

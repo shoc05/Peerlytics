@@ -20,7 +20,7 @@ Firestore is the only database of Peerlytics. PostgreSQL was removed on purpose,
 
 | Collection | Status | Holds | Who writes |
 |---|---|---|---|
-| `groups/{id}` | Used | name, `memberIds`, `lecturerIds`, `submittedToLecturers`, deadline fields; `ownerId` and `maxPeople`; for an assignment's group also `groupNumber`, `memberNames`, `assignmentId`, `assignmentTitle`, `courseId`, `courseCode`, `className` | the backend makes every workspace and decides who is in an assignment's group; members change the rest |
+| `groups/{id}` | Used | name, `memberIds`, `lecturerIds`, `submittedToLecturers`, deadline fields; `ownerId` and `maxPeople`; for an assignment's group also `groupNumber`, `memberNames`, `assignmentId`, `assignmentTitle`, `courseId`, `courseCode`, `className`, `individual` (one student's own workspace, id `own-{assignmentId}-{uid}`) | the backend makes every workspace and decides who is in an assignment's group; members change the rest |
 | `groups/{id}/files`, `folders`, `versions`, `pasteEvents`, `activity`, `notifications`, `presence`, `feedback` | Used | workspace content and tracking | members, see `firestore.rules` |
 | `groups/{id}/grades/{uid}` | Used | the current grade per student | lecturer, after submission |
 | `groups/{id}/overrides` | Used | who changed a grade, when and why. **Write-once** | lecturer, after submission |
@@ -39,6 +39,8 @@ Only the backend writes these (`backend/src/submissions`):
 | `collegeId` | Made under this institution's plan, so the group can hand in and use the AI check. Empty: a free workspace, for writing only |
 | `submission` | `{ status: running or done, by, byName, at, type, itemId, name, reportId, auto }`. A group hands in once; `auto` is true when the deadline job did it |
 | `recheck` | The lecturer's one extra AI check: `{ status, by, at, reportId }` |
+| `paidChecks` | AI checks paid for without a plan, one per document: `{ [fileId]: { status: pending, ready, running, used or rejected, paymentId, reason } }`. They only check; they never hand in. The report is in `groups/{id}/aiChecks/{paymentId}`, which only the backend reads. While one is pending, ready or running, that document can't be deleted |
+| `openChecks` | How many of `paidChecks` are pending, ready or running. The workspace can't be deleted while it is above 0 |
 | `submittedToLecturers` | The lecturers who can read the workspace, filled when it is handed in |
 
 ### Deadline fields on `groups/{id}`
@@ -65,14 +67,14 @@ No client reads these directly. Everything goes through `/api`.
 | `classes/{id}/members/{uid}` | Used | `name`, `email`, `role`, `joinedAt` |
 | `courses/{id}` | Used | a module: `classId`, `className`, `code`, `title`, `description`, `ownerId`, `lecturerIds`, `lecturerName`, `createdAt` |
 | `courses/{id}/announcements/{id}` | Used | `body`, `authorId`, `authorName`, `createdAt` |
-| `assignments/{id}` | Used | `courseId`, `courseCode`, `classId`, `title`, `brief`, `deadline`, `rubric`, `groupCount`, `groupSize`, `joinCode`, `joinOpen`, `collegeId`, `createdBy` |
+| `assignments/{id}` | Used | `courseId`, `courseCode`, `classId`, `title`, `brief`, `deadline`, `rubric`, `individual`, `groupCount` (0 for individual work), `groupSize` (1 for individual work), `joinCode`, `joinOpen`, `collegeId`, `createdBy` |
 
 | "Taken" record | Status | Makes sure that |
 |---|---|---|
 | `classNames/{scope and name}` | Used | a college has one 1IT (without a college, a lecturer has one) |
 | `joinCodes/{code}` | Used | a code opens one thing: a class (for students or for lecturers) or an assignment's groups (students) |
 | `studentClasses/{uid}` | Used | a student is in one class |
-| `assignments/{id}/members/{uid}` | Used | a student is in one group per assignment |
+| `assignments/{id}/members/{uid}` | Used | a student is in one group per assignment, or has one own workspace in individual work |
 
 ## Colleges and billing
 
@@ -85,7 +87,7 @@ No client reads these directly. Everything goes through `/api`.
 | `colleges/{id}/seats/{uid}` | Used | lecturer seats, given in a transaction | super admin, that college's admin |
 | `collegeRequests/{uid}` | Used | someone asking to register their institution: `type`, `name`, `emailDomain`, `position`, `lecturers`, `students`, `note`, `status` (`pending`, `approved`, `rejected`), `reason`. One per person; approving it makes the institution and its admin | that person, super admin |
 | `lecturerInvites/{email}` | Used | `collegeId`, `collegeName`, `invitedBy`, `emailed`. One open invitation per address; deleted when accepted | super admin, that college's admin |
-| `plans`, `subscriptions/{collegeId}`, `payments`, `paymentSettings` | Used | plans and manual payments | see `firestore.rules` |
+| `plans`, `subscriptions/{collegeId}`, `payments`, `paymentSettings` | Used | plans and manual payments. A payment with `kind: 'check'` is for one workspace (`groupId`) and has an empty `collegeId` | see `firestore.rules` |
 | `usage/{collegeId}/months/{yyyy-mm}` | Used | AI checks taken (`checks`, `byLecturer`), and work handed in with and without a check (`checked`, `unchecked`). Checks are taken in a transaction before a paid service is called | super admin, that college's admin |
 | `usage/{collegeId}/periods/{start}-{n}` | Used | AI checks taken in one month of the plan, counted from the day it started. This is what the limit is compared with | nobody (backend only) |
 | `usage/{collegeId}/years/{yyyy}` and its `students/{uid}` | Used | how many students the plan covered this calendar year. Each counts once, when they first join an assignment | nobody (backend only) |

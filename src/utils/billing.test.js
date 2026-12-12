@@ -115,3 +115,4 @@ test('a plan month runs from the start of the plan, and extra days do not begin 
 test('what a price is for', () => {
   assert.deepEqual([30, 365, 14].map(planLength), ['month', 'year', '14 days']);
 });
+

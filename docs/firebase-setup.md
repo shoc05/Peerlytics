@@ -2,7 +2,7 @@
 
 How to set up Firebase for Peerlytics, and how to put the app online. Sections 1 to 6 are done once. Section 7 is the deployment.
 
-Nothing is deployed by GitHub. CI only tests, without secrets.
+Merging `develop` into `main` deploys the app from GitHub once CI has passed (section 7). Pull requests and `develop` are only tested, without secrets.
 
 > **Never put real keys in any file in the repo.** Real values go only in your own `.env`, which git ignores, and in the hosts' environment settings. `.env.example` lists the names with empty values.
 
@@ -103,82 +103,74 @@ Roles are Firebase custom claims (`superAdmin`, `collegeAdmin`, `lecturer`, `stu
 
 ## 7. Deploy
 
-Four things make up the app, and only the first two are on Firebase Hosting and Firestore:
+Merging `develop` into `main` puts the app online. When CI passes on `main`, `.github/workflows/deploy.yml` deploys that commit:
+
+1. Firestore rules and indexes, and Storage rules.
+2. The API on Render, through its deploy hook. It waits until `/api/health` answers with that commit (`commit`, from Render's `RENDER_GIT_COMMIT`).
+3. The website on Firebase Hosting, built with the repository variables, and checks that it loads.
+
+If CI fails, nothing is deployed. If the API doesn't start, the website is left as it was. **Actions → Deploy → Run workflow** (branch `main`) deploys `main` again.
 
 | Part | Where it runs |
 |---|---|
-| Website (`dist/`) | Firebase Hosting |
+| Website (`dist/`) | Firebase Hosting, `https://<project-id>.web.app` |
 | Rules and indexes | Firestore and Storage |
-| API (`backend/`) | **Not on Firebase Hosting.** It needs a Node 22 host |
-| Live editing (`collab/`) | Optional. Leave `yjs_enabled` off and nothing needs it |
+| API (`backend/`) | Render, free plan (`render.yaml`) |
+| Live editing (`collab/`) | Not deployed. Leave `yjs_enabled` off and nothing needs it |
 
-Without the API people can open the website, but they can't finish signing up, make a workspace, join a class, hand in work or pay. So the website, the rules and the API go live together.
+### Once: the Firebase key for GitHub
 
-### Before you start
+1. Google Cloud console → project `peerlytics-4367c` → **IAM & Admin → Service accounts → Create service account**, for example `github-deploy`.
+2. Give it the role **Firebase Admin**. If a deploy later fails with a permission error, add the role the error names.
+3. Open it → **Keys → Add key → JSON**. A file downloads.
+4. GitHub → **Settings → Secrets and variables → Actions → Secrets → New repository secret**: name `FIREBASE_SERVICE_ACCOUNT`, value the whole file. Then delete the file.
 
-1. Merge the version you want into `develop`, with CI green.
-2. Run `npm run test:rules`. It tests `firestore.rules` and `storage.rules` on your computer.
-3. `firebase login:list` shows the account that owns the project, and `firebase use` shows the right project.
+### Once: the API on Render
 
-### Step 1: the API
+1. Sign in at render.com with GitHub and allow it to read this repository.
+2. **New → Blueprint**, choose the repository. Render reads `render.yaml` and makes `peerlytics-api` in Singapore on the free plan.
+3. When it asks for `FIREBASE_SERVICE_ACCOUNT`, paste a service account key's JSON on one line. Use another key than GitHub's (Service accounts → `firebase-adminsdk-…` → Keys → Add key), so either can be replaced alone.
+4. Add any of these you have under **Environment**: `PANGRAM_API_KEY`, `OPENAI_API_KEY`, `HF_API_KEY`, `VWT_API_KEY`, `SMTP_USER`, `SMTP_PASS`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`. A missing one is shown as unavailable.
+5. **Settings → Build & Deploy**: Auto-Deploy must be **Off** (the workflow deploys after CI). Copy the **Deploy Hook** URL.
+6. GitHub → new repository secret `RENDER_DEPLOY_HOOK` with that URL. It works like a password.
+7. Note the service's address, for example `https://peerlytics-api.onrender.com`.
 
-Any host that runs Node 22 works. It needs the **whole repo**, not only `backend/`, because the backend also loads a few files from `src/utils`.
+If the website has another address too, add it to `CORS_ORIGIN` on Render (comma-separated).
 
-| Setting | Value |
+### Once: the website's settings
+
+GitHub → **Settings → Secrets and variables → Actions → Variables → New repository variable**, one for each. These are not secret: they end up in the website anyway.
+
+| Variable | Value |
 |---|---|
-| Build command | `npm ci --prefix backend` |
-| Start command | `node backend/server.js` |
-| Health check | `/api/health` |
+| `VITE_API_URL` | the Render address, with `https://` and without `/api` |
+| `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID` | the same as in your `.env` (Firebase console → Project settings → Your apps) |
+| `FIREBASE_PROJECT_ID` | optional; `peerlytics-4367c` when not set |
+| `DEPLOY_STORAGE` | optional; `false` while Storage is not turned on (it needs the Blaze plan) |
+| `KEEP_API_AWAKE` | optional; `true` turns on `.github/workflows/keep-awake.yml` |
 
-Environment settings on the host:
+The deploy stops at its first step and names anything that is missing.
 
-| Name | Value |
-|---|---|
-| `FIREBASE_SERVICE_ACCOUNT` | the key's JSON on one line |
-| `CORS_ORIGIN` | `https://<project-id>.web.app,https://<project-id>.firebaseapp.com` |
-| `NODE_ENV` | `production` |
-| `DEADLINE_TIMEZONE` | `Asia/Thimphu` |
-| `HF_API_KEY`, `PANGRAM_API_KEY`, `OPENAI_API_KEY`, `SMTP_*` | only the ones you have. A missing one is shown as unavailable |
+### The free plan sleeps
 
-The host sets `PORT` itself. Open `https://<api-address>/api/health`; it should say `"ok": true`.
+Render's free plan stops the API after 15 minutes without a request. The next visit waits 30 to 60 seconds, reminder emails are only sent while it is awake, and work that was due is handed in when it wakes. Deadlines still hold, because `firestore.rules` stops writing at the deadline. With `KEEP_API_AWAKE=true`, `keep-awake.yml` asks `/api/health` every 10 minutes, which keeps one free service awake within Render's free hours. Some free hosts block email ports, so invitations are recorded but not emailed.
 
-**If the host sleeps when nobody uses it** (most free ones do): the first visit after a quiet time is slow, and reminder emails are only sent while it is awake. Deadlines still hold, because `firestore.rules` stops writing at the deadline. Work that was due is handed in when the API wakes up. Some free hosts also block the email ports, so invitations are recorded but not emailed.
+### Check it
 
-### Step 2: rules and indexes
-
-From the repo root:
-
-```bash
-firebase deploy --only firestore:rules,firestore:indexes
-firebase deploy --only storage          # only when Storage is turned on (Blaze plan)
-```
-
-Wait until Firestore → Indexes says every index is **Enabled**; it can take a few minutes.
-
-### Step 3: the website
-
-Put the API's address in `.env` as `VITE_API_URL`, without `/api`. Then:
-
-```bash
-npm run build
-firebase deploy --only hosting
-```
-
-Make `VITE_API_URL` empty again afterwards, or your local website will use the live API.
-
-### Step 4: check it
-
-1. Open the site, sign in as the super admin, and open Institutions and Plans.
-2. Sign up with a new address, verify it and make a workspace.
-3. Optional: `BASE_URL=https://<project-id>.web.app/ API_URL=https://<api-address> npm run test:e2e:staging`.
+1. The Deploy run is green, and its summary links the website and the API.
+2. Open the site, sign in as the super admin, and open Institutions and Plans.
+3. Sign up with a new address, verify it and make a workspace.
+4. Optional: `BASE_URL=https://<project-id>.web.app/ API_URL=https://<api-address> npm run test:e2e:staging`.
 
 ### Going back
 
-- **Website:** console → Hosting → release history → **Rollback**.
-- **API:** deploy the earlier commit again on the host.
-- **Rules:** console → Firestore → Rules → history, or deploy the earlier commit's rules.
+- **Website:** Firebase console → Hosting → release history → **Rollback**.
+- **API:** Render → the service → Events → an earlier deploy → **Rollback**.
+- **Rules:** Firebase console → Firestore → Rules → history. Or revert the change on `develop`, merge it into `main`, and everything deploys again.
 
-`firebase hosting:disable` takes the website down. Accounts and data stay.
+### By hand
+
+Only when GitHub can't deploy: put the values in `.env`, then `firebase deploy --only firestore:rules,firestore:indexes,storage`, start a manual deploy on Render, and when `/api/health` answers, `npm run build && firebase deploy --only hosting`. Make `VITE_API_URL` empty in `.env` again afterwards, or your local website will use the live API.
 
 ## 8. Remote Config and Storage CORS
 

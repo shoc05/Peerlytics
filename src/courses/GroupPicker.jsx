@@ -1,5 +1,5 @@
 // The groups of one assignment with their free places. A student takes one; only the lecturer
-// can move them after that.
+// can move them after that. Individual work has no groups: the student starts their own workspace.
 import React, { useState } from 'react';
 import { errorText } from './viewState';
 
@@ -8,7 +8,7 @@ export default function GroupPicker({ assignment, groups, t, ui, onJoin }) {
   const [error, setError] = useState(null);
 
   const join = async (g) => {
-    setBusy(g.id);
+    setBusy(g.id ?? 'own');
     setError(null);
     try {
       await onJoin(g.id);
@@ -19,6 +19,19 @@ export default function GroupPicker({ assignment, groups, t, ui, onJoin }) {
   };
 
   if (!assignment.joinOpen) return <p className={`m-0 text-sm ${ui.sub}`}>{t('joiningClosed')}</p>;
+  if (assignment.individual) {
+    return (
+      <div className="grid gap-3">
+        <p className={`m-0 text-sm ${ui.sub}`}>{t('startOwnWorkHelp')}</p>
+        {error && <p role="alert" className={`m-0 text-sm font-medium ${ui.error}`}>{error}</p>}
+        <div>
+          <button type="button" className={ui.primaryBtn} disabled={busy !== null} onClick={() => join({ id: undefined })}>
+            {busy !== null ? t('starting') : t('startOwnWork')}
+          </button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="grid gap-3">
       <p className={`m-0 text-sm ${ui.sub}`}>{t('pickGroup')}</p>

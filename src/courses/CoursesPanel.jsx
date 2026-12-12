@@ -146,8 +146,8 @@ export default function CoursesPanel({
   const onPickGroup = async (groupId) => {
     const { code, assignment } = opened;
     try {
-      const group = await api.joinGroup(assignment.id, { groupId, code });
-      pushToast(t('joinedGroup', { name: group.name }));
+      const group = await api.joinGroup(assignment.id, groupId ? { groupId, code } : { code });
+      pushToast(group.individual ? t('ownWorkStarted') : t('joinedGroup', { name: group.name }));
       onOpenWorkspace(group.id);
     } catch (err) {
       const fresh = await api.useCode(code).catch(() => null); // someone else may have taken the place
@@ -203,7 +203,7 @@ export default function CoursesPanel({
           <p className="m-0 mb-5 text-sm whitespace-pre-wrap break-words">{assignment.brief}</p>
           {mine ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-semibold">{t('yourGroup', { name: mine.name })}</span>
+              <span className="text-sm font-semibold">{assignment.individual ? t('yourWork') : t('yourGroup', { name: mine.name })}</span>
               <button type="button" className={ui.primaryBtn} onClick={() => onOpenWorkspace(mine.id)}>{t('openWorkspace')}</button>
             </div>
           ) : (

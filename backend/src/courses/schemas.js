@@ -33,14 +33,17 @@ export const assignmentBody = z
     title: text(2, 200),
     brief: text(1, 20_000),
     deadline: z.string().datetime({ offset: true }),
-    groupCount: z.number().int().min(1).max(MAX_GROUPS),
-    groupSize: z.number().int().min(1).max(MAX_GROUP_SIZE),
+    // Individual: every student gets their own workspace when they start, so there are no groups to set.
+    individual: z.boolean().default(false),
+    groupCount: z.number().int().min(1).max(MAX_GROUPS).optional(),
+    groupSize: z.number().int().min(1).max(MAX_GROUP_SIZE).optional(),
     rubric: z
       .object({ time: weight, edits: weight, writing: weight, tasks: weight })
       .strict()
       .refine((r) => hundredths(r).reduce((a, b) => a + b, 0) === 100, 'The weights must add up to 100%.'),
   })
-  .strict();
+  .strict()
+  .refine((b) => b.individual || (b.groupCount && b.groupSize), { message: 'Give the number of groups and their size.', path: ['groupCount'] });
 
 export const assignmentPatch = z
   .object({ joinOpen: z.boolean().optional(), newCode: z.literal(true).optional() })
@@ -48,8 +51,9 @@ export const assignmentPatch = z
   .refine((b) => b.joinOpen !== undefined || b.newCode, 'Nothing to change.');
 
 const groupId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
-/** The code is for students who are not in the class. Classmates join from the module page. */
-export const joinGroupBody = z.object({ groupId, code: joinBody.shape.code.optional() }).strict();
+/** The code is for students who are not in the class. Classmates join from the module page.
+ *  No groupId for an individual assignment: the student starts their own workspace. */
+export const joinGroupBody = z.object({ groupId: groupId.optional(), code: joinBody.shape.code.optional() }).strict();
 /** null takes the student out of their group. */
 export const moveBody = z.object({ groupId: groupId.nullable() }).strict();
 

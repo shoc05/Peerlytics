@@ -80,7 +80,7 @@ async function recordFailure({ db, groupId, nowMs, log, err }) {
 export async function processGroup({ db, groupId, group, analyze, nowMs, timeZone, log }) {
   const groupRef = db.collection('groups').doc(groupId);
   try {
-    const handsIn = group.collegeId && !isDone(group.submission);
+    const handsIn = Boolean(group.collegeId) && !isDone(group.submission);
     const files = handsIn ? (await groupRef.collection('files').get()).docs : [];
     let budget = checksPerSubmission(); // many files can't cost more than one long submission
     let reportId = null;

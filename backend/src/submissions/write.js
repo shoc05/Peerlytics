@@ -40,7 +40,7 @@ async function readFile(db, groupRef, file) {
 }
 
 /** A file as it is, or a folder's files one after the other. */
-async function readItem(db, groupRef, item) {
+export async function readItem(db, groupRef, item) {
   const parts = await Promise.all(item.files.map((f) => readFile(db, groupRef, f)));
   const written = parts.some((p) => p.text.trim().length >= MIN_LENGTH);
   return {
@@ -62,10 +62,13 @@ export const aiReportOf = (report) => ({
 });
 
 export const aiUsed = (report) => Boolean(report?.aiDetectionAvailable || report?.writingAnalysisAvailable);
+/** A paid check is only used up when it gave both things it sells: the AI likelihood and the writing. */
+export const fullyChecked = (report) => Boolean(report?.aiDetectionAvailable && report?.writingAnalysisAvailable);
 
 /**
  * Take the plan's checks, analyse and count it. Without checks, or when the analysis breaks, the
- * report has no AI part: the work always goes through.
+ * report has no AI part: the work always goes through. A document's paid check (billing/singleChecks.js)
+ * is never used here: it only checks, it doesn't hand in.
  * @returns {Promise<{ report: object, checks: number, reason?: string }>}
  */
 export async function analyseCounted({ db, group, input, analyze, budget, nowMs, log }) {

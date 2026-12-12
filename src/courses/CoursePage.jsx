@@ -56,7 +56,10 @@ function AssignmentCard({ a, course, t, ui, uid, isLecturer, actions, onOpenWork
   return (
     <li className={ui.card}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="m-0 text-base font-bold">{a.title}</h2>
+        <h2 className="m-0 text-base font-bold">
+          {a.title}
+          {a.individual && <span className={`ml-2 align-middle text-[11px] font-semibold rounded-full px-2 py-0.5 ${ui.pill}`}>{t('individualPill')}</span>}
+        </h2>
         <span className={`text-xs font-semibold ${closed ? ui.error : ui.sub}`}>
           {closed ? `${t('closed')} · ` : ''}{t('due', { date: formatDateTime(a.deadline) })}
         </span>
@@ -67,7 +70,7 @@ function AssignmentCard({ a, course, t, ui, uid, isLecturer, actions, onOpenWork
       </p>
       {mine && (
         <div className={`mt-3 pt-3 border-t flex flex-wrap items-center justify-between gap-2 ${ui.divider}`}>
-          <span className="text-sm font-semibold">{t('yourGroup', { name: mine.name })}</span>
+          <span className="text-sm font-semibold">{a.individual ? t('yourWork') : t('yourGroup', { name: mine.name })}</span>
           <button type="button" className={ui.primaryBtn} onClick={() => onOpenWorkspace(mine.id)}>{t('openWorkspace')}</button>
         </div>
       )}
@@ -136,7 +139,7 @@ function GroupCard({ g, others, t, ui, uid, isLecturer, onMove, onOpenWorkspace 
         {g.members.map((m) => (
           <li key={m.uid} className="flex items-center justify-between gap-2 text-xs">
             <span className="truncate">{m.name}</span>
-            {isLecturer && g.status === 'open' && (
+            {isLecturer && g.status === 'open' && !g.individual && (
               <select
                 aria-label={t('moveTo', { name: m.name })}
                 className={`${ui.input} !w-auto !py-1 !text-xs`}
@@ -284,8 +287,8 @@ export default function CoursePage({ api, courseId, t, ui, uid, isLecturer, onBa
     },
     join: async (assignmentId, groupId) => {
       try {
-        const group = await api.joinGroup(assignmentId, { groupId });
-        pushToast(t('joinedGroup', { name: group.name }));
+        const group = await api.joinGroup(assignmentId, groupId ? { groupId } : {});
+        pushToast(group.individual ? t('ownWorkStarted') : t('joinedGroup', { name: group.name }));
       } finally {
         await load(); // also after "full", so the places shown are right
       }

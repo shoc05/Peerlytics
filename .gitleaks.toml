@@ -3,5 +3,6 @@
 useDefault = true
 
 [allowlist]
-description = "Reviewed: the apiKey of an old Firebase web config. Web API keys ship in every page."
+description = "Reviewed: the apiKey of an old Firebase web config (web API keys ship in every page), and the name of a browser storage entry in a deleted design page."
 commits = ["fcb9b77b0824f809c0cfb5ef4f2867c2a494b13c"]
+regexes = ['''^peerlytics-proto-v2$''']

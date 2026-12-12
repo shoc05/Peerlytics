@@ -89,6 +89,19 @@ const COLLEGE_ROUTES = [
 const REGISTRATION = { type: 'school', name: 'Yangchenphug HSS', emailDomain: '', position: 'Vice principal', lecturers: 40, students: 900 };
 
 describe('access', () => {
+  test('a student asks about and pays for the AI check of one document, named by its id', async () => {
+    const PAY = { fileId: 'f1', reference: 'PL-7KQD', journalNo: 'JN55500011', amount: 100, method: 'mBoB QR scan', paidOn: '2026-11-15' };
+    for (const token of ['super', 'college', 'lecturer']) assert.equal((await call('GET', '/api/groups/g1/ai-check?fileId=f1', { token })).status, 403, token);
+    assert.equal((await call('GET', '/api/groups/g1/ai-check', { token: 'student' })).body.code, 'INVALID_BODY');
+    assert.equal((await call('GET', '/api/groups/g1/ai-check?fileId=../x', { token: 'student' })).body.code, 'INVALID_BODY');
+    assert.equal((await call('GET', '/api/groups/g1/ai-check?fileId=f1', { token: 'student' })).status, 200);
+    const { fileId, ...noFile } = PAY;
+    assert.equal(fileId, 'f1');
+    assert.equal((await call('POST', '/api/groups/g1/ai-check/payment', { token: 'student', body: noFile })).body.code, 'INVALID_BODY');
+    assert.equal((await call('POST', '/api/groups/g1/ai-check/payment', { token: 'student', body: PAY })).status, 201);
+    assert.deepEqual(calls.map(({ method, args }) => [method, args[1], args[2]]), [['checkInfo', 'g1', 'f1'], ['buyCheck', 'g1', PAY]]);
+  });
+
   test('only a free account may ask to register an institution, and says nothing about its own status', async () => {
     const send = (token, body = REGISTRATION) => call('POST', '/api/college-requests', { token, body });
     assert.equal((await send(undefined)).status, 401);

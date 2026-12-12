@@ -6,8 +6,8 @@ import { FieldValue } from 'firebase-admin/firestore';
  * An empty workspace for one group of an assignment. Clients can't change who is in it
  * (firestore.rules): students take a place and lecturers move them through the store.
  */
-export function createGroupWorkspace(tx, db, { id, name, number, course, assignment }) {
-  tx.create(db.collection('groups').doc(id), {
+export function createGroupWorkspace(tx, db, { id, name, number, course, assignment, individual = false }) {
+  const data = {
     id,
     name,
     groupNumber: number,
@@ -17,7 +17,8 @@ export function createGroupWorkspace(tx, db, { id, name, number, course, assignm
     locked: false,
     memberIds: [],
     memberNames: {},
-    maxPeople: assignment.groupSize,
+    maxPeople: individual ? 1 : assignment.groupSize,
+    individual,
     lecturerIds: course.lecturerIds,
     submittedToLecturers: [],
     createdAt: FieldValue.serverTimestamp(),
@@ -27,22 +28,29 @@ export function createGroupWorkspace(tx, db, { id, name, number, course, assignm
     courseCode: course.code,
     className: course.className,
     collegeId: assignment.collegeId,
-  });
+  };
+  tx.create(db.collection('groups').doc(id), data);
+  return data;
 }
+
+/** The id of a student's own workspace for an individual assignment: one each, found again on a retry. */
+export const ownWorkspaceId = (assignmentId, uid) => `own-${assignmentId}-${uid}`;
 
 const contribution = (db, groupId, uid) => db.collection('analytics').doc(groupId).collection('members').doc(uid);
 
 /**
  * Put one student in `to` and take them out of `from` (either may be null), both
- * { ref, data }. `movedBy` is the lecturer, whose student is then told. Reads come first.
+ * { ref, data }. `movedBy` is the lecturer, whose student is then told. Reads come first, then
+ * `beforeWrites` (to create `to` in the same transaction), then the writes.
  */
-export async function moveMember(tx, db, { student, from, to, movedBy = null }) {
+export async function moveMember(tx, db, { student, from, to, movedBy = null, beforeWrites = () => {} }) {
   const userRef = db.collection('users').doc(student.uid);
   const [profile, had, has] = await Promise.all([
     tx.get(userRef),
     from ? tx.get(contribution(db, from.ref.id, student.uid)) : null,
     to ? tx.get(contribution(db, to.ref.id, student.uid)) : null,
   ]);
+  beforeWrites();
   if (from) {
     tx.update(from.ref, {
       memberIds: from.data.memberIds.filter((id) => id !== student.uid),

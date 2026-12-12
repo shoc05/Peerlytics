@@ -7,6 +7,8 @@ import { getAdmin } from '../auth/firebaseAdmin.js';
 import { createBillingStore } from './store.js';
 import { reserveChecks, settleChecks } from './usage.js';
 
+process.env.FLAG_AI_CHECKS_AVAILABLE = 'true'; // off by default
+
 if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_HOST) {
   throw new Error('Run this through `npm run test:billing` so the emulators are up.');
 }
@@ -383,8 +385,97 @@ describe('users', () => {
   test('settings save and record which fields changed', async () => {
     const settings = { accountName: 'Peerlytics', accountNumber: '200123456', bank: 'Bank of Bhutan', qrPath: null, verificationMessage: 'Within 1 working day', graceDays: 7, refundPolicy: 'Within 7 days.' };
     const first = await store.saveSettings(settings, actor);
-    assert.equal(first.changed.length, 7);
+    assert.equal(first.changed.length, 7); // checkPrice is added by the request schema
     const second = await store.saveSettings({ ...settings, graceDays: 3, reason: 'Shorter grace' }, actor);
     assert.deepEqual(second.changed, ['graceDays']);
+  });
+});
+
+describe('one AI check of one document without a plan', () => {
+  const pema = { uid: 'stu-1', name: 'Pema', email: 'pema@x.test' };
+  const body = (extra = {}) => ({ fileId: 'f1', reference: 'PL-7KQD', journalNo: 'JN55500011', amount: 100, method: 'mBoB QR scan', paidOn: '2026-11-15', ...extra });
+  const group = async () => (await db.doc('groups/free').get()).data();
+  const check = async (fileId = 'f1') => (await group()).paidChecks?.[fileId];
+
+  beforeEach(async () => {
+    await setUp();
+    process.env.FLAG_AI_CHECKS_AVAILABLE = 'true';
+    await db.doc('paymentSettings/current').set({ bank: 'Bank of Bhutan', accountName: 'Peerlytics', accountNumber: '200123456', refundPolicy: 'Within 7 days.' });
+    await db.doc('groups/free').set({ name: 'Our essay', memberIds: ['stu-1', 'stu-2'], lecturerIds: [], collegeId: null });
+    await db.doc('groups/free/files/f1').set({ name: 'Essay' });
+    await db.doc('groups/free/files/f2').set({ name: 'Notes' });
+  });
+
+  test('buy, approve: only that document gets one check, and no subscription is made', async () => {
+    const before = await store.checkInfo(pema, 'free', 'f1');
+    assert.deepEqual([before.available, before.covered, before.price, before.status, before.fileName, before.account.number], [true, false, 100, 'none', 'Essay', '200123456']);
+    assert.match(before.approvalTime, /30 minutes to 1 hour/);
+
+    const { id } = await store.buyCheck(pema, 'free', body());
+    assert.equal((await check()).status, 'pending');
+    assert.equal((await group()).openChecks, 1);
+    const payment = (await db.doc(`payments/${id}`).get()).data();
+    assert.deepEqual([payment.kind, payment.fileId, payment.fileName, payment.collegeId], ['check', 'f1', 'Essay', '']);
+    await assert.rejects(store.buyCheck({ uid: 'stu-2' }, 'free', body({ journalNo: 'JN55500012' })), { code: 'PAYMENT_PENDING' });
+
+    await store.approvePayment(id, actor);
+    assert.equal((await check()).status, 'ready');
+    assert.equal(await check('f2'), undefined, 'the other document is not checked');
+    assert.equal((await store.checkInfo(pema, 'free', 'f2')).status, 'none');
+    assert.equal((await db.collection('subscriptions').get()).size, 0);
+    await assert.rejects(store.buyCheck(pema, 'free', body({ journalNo: 'JN55500013' })), { code: 'CHECK_EXISTS' });
+    // Another document can have its own.
+    await store.buyCheck(pema, 'free', body({ fileId: 'f2', journalNo: 'JN55500015' }));
+    assert.equal((await group()).openChecks, 2);
+    assert.deepEqual(await auditActions(), ['Payment sent for checking', 'Payment approved', 'Payment sent for checking']);
+    assert.equal((await db.collection('users/stu-1/notifications').get()).size, 1);
+  });
+
+  test('a rejected payment shows why, and another can be sent with a new journal number', async () => {
+    const { id } = await store.buyCheck(pema, 'free', body());
+    await store.rejectPayment(id, 'Journal number not found.', actor);
+    const info = await store.checkInfo(pema, 'free', 'f1');
+    assert.deepEqual([info.status, info.reason], ['rejected', 'Journal number not found.']);
+    assert.equal((await group()).openChecks, 0);
+    await assert.rejects(store.buyCheck(pema, 'free', body()), { code: 'DUPLICATE_JOURNAL' });
+    await store.buyCheck(pema, 'free', body({ journalNo: 'JN55500014' }));
+  });
+
+  test('two members paying at once, or one journal number for two documents, make one payment', async () => {
+    const results = await Promise.allSettled([store.buyCheck(pema, 'free', body()), store.buyCheck(pema, 'free', body({ fileId: 'f2' }))]);
+    assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+    assert.equal((await db.collection('payments').get()).size, 1);
+  });
+
+  test('refused: outsiders, a missing document, a wrong amount, no bank details, a running plan, and while the AI is off', async () => {
+    await assert.rejects(store.buyCheck({ uid: 'other' }, 'free', body()), { code: 'GROUP_NOT_FOUND' });
+    await assert.rejects(store.checkInfo({ uid: 'other' }, 'free', 'f1'), { code: 'GROUP_NOT_FOUND' });
+    await assert.rejects(store.buyCheck(pema, 'free', body({ fileId: 'nope' })), { code: 'ITEM_NOT_FOUND' });
+    await assert.rejects(store.checkInfo(pema, 'free', 'nope'), { code: 'ITEM_NOT_FOUND' });
+    await assert.rejects(store.buyCheck(pema, 'free', body({ amount: 1 })), { code: 'AMOUNT_MISMATCH' });
+    await db.doc('paymentSettings/current').update({ checkPrice: 150 });
+    await assert.rejects(store.buyCheck(pema, 'free', body()), { code: 'AMOUNT_MISMATCH' });
+
+    await db.doc('subscriptions/cst').set({ status: 'active', startsAt: new Date(NOW - DAY_MS), endsAt: new Date(NOW + DAY_MS), students: 5, aiPerMonth: 1 });
+    await db.doc('groups/free').update({ collegeId: 'cst' });
+    await assert.rejects(store.buyCheck(pema, 'free', body({ amount: 150 })), { code: 'PLAN_COVERS' });
+    await db.doc('groups/free').update({ collegeId: null });
+
+    process.env.FLAG_AI_CHECKS_AVAILABLE = 'false';
+    await assert.rejects(store.buyCheck(pema, 'free', body({ amount: 150 })), { code: 'AI_OFF' });
+    assert.equal((await store.checkInfo(pema, 'free', 'f1')).available, false);
+    process.env.FLAG_AI_CHECKS_AVAILABLE = 'true';
+    await db.doc('paymentSettings/current').delete();
+    await assert.rejects(store.buyCheck(pema, 'free', body()), { code: 'PAYMENTS_OFF' });
+    assert.equal((await db.collection('payments').get()).size, 0);
+  });
+
+  test('a deleted workspace or document: the payment cannot be approved, only rejected', async () => {
+    const { id } = await store.buyCheck(pema, 'free', body());
+    await db.doc('groups/free/files/f1').delete();
+    await assert.rejects(store.approvePayment(id, actor), { code: 'WORKSPACE_GONE' });
+    await db.doc('groups/free').delete();
+    await assert.rejects(store.approvePayment(id, actor), { code: 'WORKSPACE_GONE' });
+    assert.equal((await store.rejectPayment(id, 'Workspace deleted, money returned.', actor)).status, 'rejected');
   });
 });

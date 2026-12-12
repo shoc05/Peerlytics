@@ -1,0 +1,198 @@
+name: Deploy
+
+# Continuous deployment: every commit on main whose CI passed goes live, in this order:
+#   1. Firestore rules and indexes, and Storage rules (Firebase project vars.FIREBASE_PROJECT_ID).
+#   2. The API on Render, through its deploy hook, for exactly this commit. Render's own
+#      auto-deploy stays off, so code that failed CI never goes live.
+#   3. Waits until /api/health answers with this commit.
+#   4. The website to Firebase Hosting, built with the VITE_* repository variables, and checks it.
+# Merge develop into main to release. "Run workflow" in the Actions tab deploys main again.
+# Setup, the secrets and variables it needs, and going back: docs/firebase-setup.md section 7.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to production
+    # Only after a green CI run for a push to main (not a pull request), or by hand.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    environment:
+      name: production
+      url: ${{ steps.site.outputs.url }}
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      REF: ${{ github.ref }}
+      EVENT: ${{ github.event_name }}
+      PROJECT: ${{ vars.FIREBASE_PROJECT_ID || 'peerlytics-4367c' }}
+      API_URL: ${{ vars.VITE_API_URL }}
+      DEPLOY_STORAGE: ${{ vars.DEPLOY_STORAGE || 'true' }}
+    steps:
+      - name: Check that CI passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            if [[ "$REF" != "refs/heads/main" ]]; then
+              echo "::error::Deploy only from main. Choose the main branch in Run workflow."
+              exit 1
+            fi
+            passed="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=100" --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')"
+            if [[ "$passed" -lt 1 ]]; then
+              echo "::error::No green CI run for $SHA. Wait for CI on main to pass, then run this again."
+              exit 1
+            fi
+          fi
+          echo "Deploying $SHA"
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.SHA }}
+          persist-credentials: false
+
+      - name: Check the settings
+        env:
+          HAS_FIREBASE_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+          HAS_RENDER_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK != '' }}
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+        run: |
+          missing=()
+          [[ "$HAS_FIREBASE_KEY" == "true" ]] || missing+=("secret FIREBASE_SERVICE_ACCOUNT")
+          [[ "$HAS_RENDER_HOOK" == "true" ]] || missing+=("secret RENDER_DEPLOY_HOOK")
+          for name in VITE_API_URL VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID \
+                      VITE_FIREBASE_STORAGE_BUCKET VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID; do
+            value="${!name}"
+            [[ "$name" == "VITE_API_URL" ]] && value="$API_URL"
+            [[ -n "$value" ]] || missing+=("variable $name")
+          done
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            printf '::error::Missing in Settings > Secrets and variables > Actions: %s\n' "${missing[@]}"
+            echo "See docs/firebase-setup.md section 7."
+            exit 1
+          fi
+          if [[ "$VITE_FIREBASE_PROJECT_ID" != "$PROJECT" ]]; then
+            echo "::error::VITE_FIREBASE_PROJECT_ID ($VITE_FIREBASE_PROJECT_ID) is not the project being deployed ($PROJECT)."
+            exit 1
+          fi
+          if [[ ! "$API_URL" =~ ^https://[^/]+$ ]]; then
+            echo "::error::VITE_API_URL must be the API address with https:// and without /api or a slash at the end."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Build the website
+        env:
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+          VITE_COLLAB_URL: ${{ vars.VITE_COLLAB_URL }}
+          VITE_USE_EMULATORS: 'false'
+        run: |
+          export VITE_API_URL="$API_URL"
+          export VITE_APP_VERSION="${SHA:0:7}"
+          npm run build
+
+      # The key reaches the Firebase CLI only as a file that is deleted at the end.
+      - name: Sign in to Firebase
+        env:
+          FIREBASE_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          key="$RUNNER_TEMP/firebase-key.json"
+          umask 077
+          printf '%s' "$FIREBASE_KEY" > "$key"
+          if ! jq -e '.type == "service_account" and (.client_email | length > 0)' "$key" > /dev/null; then
+            echo "::error::FIREBASE_SERVICE_ACCOUNT is not a service account key (the JSON file from Google Cloud)."
+            exit 1
+          fi
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$key" >> "$GITHUB_ENV"
+
+      - name: Deploy Firestore rules and indexes, and Storage rules
+        run: |
+          only="firestore:rules,firestore:indexes"
+          [[ "$DEPLOY_STORAGE" == "false" ]] || only="$only,storage"
+          npx firebase deploy --only "$only" --project "$PROJECT" --non-interactive
+
+      - name: Deploy the API on Render
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          # ref= asks Render for exactly this commit; the next step checks which commit it runs.
+          sep='?'; [[ "$HOOK" == *\?* ]] && sep='&'
+          curl -fsS -X POST "${HOOK}${sep}ref=${SHA}" -o /dev/null
+          echo "Render is building $SHA"
+
+      - name: Wait until the API runs this commit
+        run: |
+          # A free Render build takes a few minutes; a sleeping service wakes on the first request.
+          for i in $(seq 1 80); do
+            running="$(curl -fsS --max-time 60 "$API_URL/api/health" 2>/dev/null | jq -r '.commit // empty' || true)"
+            if [[ "$running" == "$SHA" ]]; then
+              echo "The API runs $SHA"
+              exit 0
+            fi
+            echo "Waiting (${i}/80): the API runs ${running:-an unknown commit}"
+            sleep 15
+          done
+          echo "::error::The API did not start $SHA within 20 minutes. Open the deploy log on Render. The website was not changed."
+          exit 1
+
+      - name: Deploy the website to Firebase Hosting
+        run: npx firebase deploy --only hosting --project "$PROJECT" --non-interactive --message "${SHA:0:7}"
+
+      - name: Check the website
+        id: site
+        run: |
+          url="https://$PROJECT.web.app"
+          curl -fsS --max-time 30 "$url/" | grep -q '<div id="root"' || { echo "::error::$url did not serve the app."; exit 1; }
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          {
+            echo "### Deploy ${SHA:0:7}"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Website | https://$PROJECT.web.app |"
+            echo "| API | $API_URL/api/health |"
+            echo "| Result | $RESULT |"
+            echo ""
+            echo "Going back: Firebase console > Hosting > Rollback, and on Render: Rollback to the earlier deploy (docs/firebase-setup.md section 7)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/firebase-key.json"

@@ -814,10 +814,12 @@ paths:
     post:
       tags: [Groups]
       operationId: joinGroup
-      summary: Take a place in a group
+      summary: Take a place in a group, or start your own workspace for individual work
       description: |
         The place is taken in a transaction, so a group never goes over its size and a student is in one
         group per assignment. Students outside the class send the assignment's code. 10 tries a minute.
+        For individual work no groupId is sent: the student's own workspace is made once and returned
+        again on every later call.
       x-roles: [student]
       x-access: In the class, or has the assignment's code
       x-owner: Sonam
@@ -829,9 +831,8 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [groupId]
               properties:
-                groupId: { $ref: '#/components/schemas/WorkspaceIdValue' }
+                groupId: { $ref: '#/components/schemas/WorkspaceIdValue', description: Required for group work }
                 code: { type: string, minLength: 1, maxLength: 64 }
       responses:
         '200':
@@ -2010,6 +2011,104 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+  /groups/{groupId}/ai-check:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    get:
+      tags: [Submissions]
+      operationId: getAiCheck
+      summary: The paid AI check of one document
+      x-roles: [student]
+      x-access: A member of the group
+      x-status: existing
+      parameters:
+        - in: query
+          name: fileId
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,200}$' }
+      responses:
+        '200': { description: '`{ available, covered, fileId, fileName, price, maxWords, approvalTime, status, reason, account, report }`' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Submissions]
+      operationId: runAiCheck
+      summary: Check one document's writing and AI with its paid check
+      description: The server reads the saved document. It never hands in, and nothing is locked. A try where the AI detection or the writing analysis did not answer is not counted.
+      x-roles: [student]
+      x-access: A member of the group
+      x-status: existing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [fileId]
+              properties:
+                fileId: { type: string, pattern: '^[A-Za-z0-9_-]{1,200}$' }
+      responses:
+        '200': { description: '`{ report }`' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`NO_PAID_CHECK`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: '`AI_OFF` or `ANALYSIS_UNAVAILABLE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /groups/{groupId}/ai-check/payment:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    post:
+      tags: [Submissions]
+      operationId: payAiCheck
+      summary: Send the payment for one AI check of one document
+      description: A super admin approves or rejects it like a plan payment. A document can have one check, and it never hands in.
+      x-roles: [student]
+      x-access: A member of the group
+      x-status: existing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [fileId, reference, journalNo, amount, method, paidOn]
+              properties:
+                fileId: { type: string, pattern: '^[A-Za-z0-9_-]{1,200}$' }
+                reference: { type: string }
+                journalNo: { type: string, pattern: '^[A-Z0-9-]{6,30}$' }
+                amount: { type: integer }
+                method: { type: string }
+                paidOn: { type: string, format: date }
+      responses:
+        '201': { description: '`{ id, status: pending }`' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`PAYMENT_PENDING`, `CHECK_EXISTS`, `PLAN_COVERS`, `DUPLICATE_JOURNAL` or `PAYMENTS_OFF`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: '`AI_OFF`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /groups/{groupId}/recheck:
     parameters:
       - $ref: '#/components/parameters/GroupId'
@@ -2403,13 +2502,15 @@ components:
         deadline: { type: string, format: date-time, description: Must be in the future }
         weights: { $ref: '#/components/schemas/RubricWeights' }
         timeCapMinutes: { type: [integer, 'null'], minimum: 1, maximum: 10000 }
-        groupCount: { type: integer, minimum: 1, maximum: 60, description: Set when it is made. More can be added one at a time }
-        groupSize: { type: integer, minimum: 1, maximum: 10 }
+        individual: { type: boolean, default: false, description: Each student works alone in their own workspace; no groups are set }
+        groupCount: { type: integer, minimum: 1, maximum: 60, description: Set when it is made. More can be added one at a time. Not for individual work }
+        groupSize: { type: integer, minimum: 1, maximum: 10, description: Not for individual work }
     AssignmentCreate:
       allOf:
         - $ref: '#/components/schemas/AssignmentFields'
         - type: object
-          required: [title, brief, deadline, groupCount, groupSize]
+          required: [title, brief, deadline]
+          description: groupCount and groupSize are required unless individual is true
       unevaluatedProperties: false
     AssignmentUpdate:
       allOf:

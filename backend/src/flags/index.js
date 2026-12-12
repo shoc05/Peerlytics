@@ -8,6 +8,7 @@ import { getAdmin } from '../auth/firebaseAdmin.js';
 export const FLAG_DEFAULTS = Object.freeze({
   ai_provider: 'legacy',
   ai_detection_enabled: true,
+  ai_checks_available: false,
   yjs_enabled: false,
   doc_tabs_enabled: false,
   offline_enabled: false,

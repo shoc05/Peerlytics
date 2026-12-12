@@ -6,6 +6,7 @@ import { subscribePlans } from '../../firebase/firestoreService';
 import { MAX_SCREENSHOT_BYTES, imageFileError, uploadPaymentScreenshot } from '../../firebase/storageService';
 import { PAYMENT_METHODS, WORDS_PER_CHECK, formatNu, makeReference, planLength, toMillis } from '../../utils/billing.js';
 import { paymentFormErrors } from '../adminLogic';
+import { useFlag } from '../../flags/FlagsProvider';
 import Icon from '../icons';
 import StoredImage from '../StoredImage';
 import { Banner, Button, Card, Empty, ErrorNote, Field, Loading, Page, formatDateTime, useAction, useLive, useToast } from '../ui';
@@ -34,6 +35,7 @@ function Steps({ step }) {
 export default function RenewPlan({ go, user }) {
   const plan = useCollegePlan(user?.collegeId);
   const plans = useLive((cb) => subscribePlans(cb, { onSale: true }), []);
+  const aiAvailable = useFlag('ai_checks_available');
   const toast = useToast();
   const { busy, run } = useAction();
   const [step, setStep] = useState(1);
@@ -255,6 +257,11 @@ export default function RenewPlan({ go, user }) {
     <Page title="Choose or renew a plan" crumb={crumb} intro="Pay by mBoB transfer, then send us the journal number. We check it and start the plan.">
       <div className="stack" style={{ gap: 18 }}>
         <ErrorNote error={plan.error || plans.error} />
+        {!aiAvailable && (
+          <Banner tone="warn" title="AI checking is not available right now.">
+            A plan still gives you classes, assignments and handing in, but the AI checks in it can't be used until this is back.
+          </Banner>
+        )}
         <div className="card" style={{ padding: '16px 20px' }}><Steps step={step} /></div>
         {body}
       </div>

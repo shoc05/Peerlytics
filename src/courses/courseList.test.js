@@ -30,4 +30,5 @@ test('a student has a group per assignment, and places are counted', () => {
   assert.equal(groupOf({ groups }, 'as2', 's1'), null);
   assert.equal(groupOf({ groups }, 'as1', 's3'), null);
   assert.deepEqual(placesOf({ groupSize: 5 }, groups), { taken: 2, places: 10, submitted: 1 });
+  assert.deepEqual(placesOf({ individual: true, groupSize: 1 }, groups), { taken: 2, places: null, submitted: 1 });
 });

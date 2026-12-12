@@ -798,3 +798,38 @@ test('analysisResults are write-once and never created by a client; read like a 
     await assertFails(deleteDoc(doc(db, 'analysisResults/ar-1')));
   }
 });
+
+test("a document's paid AI check is set by the backend only, and protects the document and workspace from being deleted", async () => {
+  const put = (check) => testEnvironment.withSecurityRulesDisabled(async (context) => {
+    const open = ['pending', 'ready', 'running'].includes(check?.status) ? 1 : 0;
+    await setDoc(doc(context.firestore(), 'groups/paid-g'), { memberIds: ['model-stu'], lecturerIds: [], collegeId: null, ...(check ? { paidChecks: { f1: check }, openChecks: open } : {}) });
+    await setDoc(doc(context.firestore(), 'groups/paid-g/files/f1'), { name: 'Essay' });
+    await setDoc(doc(context.firestore(), 'groups/paid-g/files/f2'), { name: 'Notes' });
+  });
+  const student = claims('model-stu', { role: 'student' });
+  await put(null);
+  await assertFails(update(doc(student, 'groups/paid-g'), { paidChecks: { f1: { status: 'ready' } } }));
+  await assertFails(update(doc(student, 'groups/paid-g'), { openChecks: 0 }));
+  await put({ status: 'used', paymentId: 'p1' });
+  await assertFails(update(doc(student, 'groups/paid-g'), { paidChecks: { f1: { status: 'ready' } } }));
+  await assertFails(setDoc(doc(student, 'groups/paid-g/aiChecks/p1'), { scores: {} }));
+  await assertFails(getDoc(doc(student, 'groups/paid-g/aiChecks/p1')));
+  for (const status of ['pending', 'ready', 'running']) {
+    await put({ status });
+    await assertFails(deleteDoc(doc(student, 'groups/paid-g/files/f1')));
+    await assertFails(deleteDoc(doc(student, 'groups/paid-g')));
+    await assertSucceeds(deleteDoc(doc(student, 'groups/paid-g/files/f2')));
+  }
+  await put({ status: 'used' });
+  await assertSucceeds(deleteDoc(doc(student, 'groups/paid-g/files/f1')));
+  await assertSucceeds(deleteDoc(doc(student, 'groups/paid-g')));
+  await put(null);
+  await assertSucceeds(deleteDoc(doc(student, 'groups/paid-g')));
+});
+
+test('a payment for a single check is not readable by a college admin', async () => {
+  await testEnvironment.withSecurityRulesDisabled((context) =>
+    setDoc(doc(context.firestore(), 'payments/check-1'), { kind: 'check', collegeId: '', status: 'pending' }));
+  await assertFails(getDoc(doc(collegeAdmin(), 'payments/check-1')));
+  await assertFails(getDoc(doc(claims('ca-none', { role: 'collegeAdmin' }), 'payments/check-1')));
+});

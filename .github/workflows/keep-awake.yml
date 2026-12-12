@@ -1,0 +1,24 @@
+name: Keep the API awake
+
+# Optional. Render's free plan sleeps after 15 minutes without a request, so the first visit is
+# slow and the deadline auto-submit waits until someone wakes it. With the repository variable
+# KEEP_API_AWAKE set to true, this asks /api/health every 10 minutes. One free service that is
+# always on fits in Render's free hours. GitHub may run a schedule a few minutes late.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    name: Ping the API
+    if: vars.KEEP_API_AWAKE == 'true' && vars.VITE_API_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ask /api/health
+        env:
+          API_URL: ${{ vars.VITE_API_URL }}
+        run: curl -fsS --max-time 90 "$API_URL/api/health" -o /dev/null

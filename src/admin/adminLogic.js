@@ -136,6 +136,7 @@ export function settingsFormErrors(f) {
   if (String(f.bank || '').trim().length < 2) e.bank = 'Enter the bank.';
   if (String(f.verificationMessage || '').trim().length < 3) e.verificationMessage = 'Tell payers how long checking takes.';
   if (!wholeNumber(f.graceDays, 0, MAX_GRACE_DAYS)) e.graceDays = `Use 0 to ${MAX_GRACE_DAYS} days.`;
+  if (!wholeNumber(f.checkPrice, 1, 100_000)) e.checkPrice = 'Use a whole number of ngultrum, 1 or more.';
   if (String(f.refundPolicy || '').trim().length < 3) e.refundPolicy = 'Enter the refund policy.';
   return e;
 }

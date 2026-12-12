@@ -13,6 +13,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { CHARS_PER_WORD, limitWords } from '../../services/providerSupport.js';
 import { maxWords } from '../../services/analysisProviders.js';
 import { WORDS_PER_CHECK, monthKey, planMonth } from '../../../src/utils/billing.js';
+import { getFlag } from '../flags/index.js';
 import { graceDays, planRuns } from './coverage.js';
 
 const monthRef = (db, collegeId, now) => db.collection('usage').doc(collegeId).collection('months').doc(monthKey(now));
@@ -58,7 +59,8 @@ export async function studentPlaces(tx, db, { collegeId, uids, now }) {
 export async function reserveChecks({ db, group, text, budget = Infinity, now }) {
   const no = (reason) => ({ checks: 0, reason });
   const { collegeId } = group;
-  if (!collegeId) return no('PLAN_ENDED');
+  if (!(await getFlag('ai_checks_available'))) return no('AI_OFF');
+  if (!collegeId) return no('NO_PLAN');
   const checks = checksFor(text);
   if (checks > budget) return no('TOO_LONG');
   try {
@@ -87,6 +89,15 @@ export async function reserveChecks({ db, group, text, budget = Infinity, now })
     console.warn('[usage] no AI check, the plan could not be read:', err.message);
     return no('UNKNOWN');
   }
+}
+
+/** True while this workspace's institution has a running plan with checks left this plan month. */
+export async function planHasChecks(db, group, now) {
+  if (!group.collegeId) return false;
+  const [sub, grace] = await Promise.all([subscriptionRef(db, group.collegeId).get(), graceDays(db)]);
+  if (!planRuns(sub, grace, now)) return false;
+  const used = await periodRef(db, group.collegeId, planMonth(sub.data(), now).key).get();
+  return ((used.exists && used.data().checks) || 0) < (Number(sub.data().aiPerMonth) || 0);
 }
 
 /** After the analysis: count the submission, and give the checks back if no service answered. */

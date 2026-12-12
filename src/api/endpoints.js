@@ -46,6 +46,11 @@ export function createApi(client) {
      */
     submitWork: (groupId, { type, id, tabs = null }) =>
       client.request(`/api/groups/${seg(groupId)}/submission`, { method: 'POST', body: { type, id, ...(tabs ? { tabs } : {}) } }),
+    /** Student: the paid AI check of one document: price, bank details, status and report. */
+    getAiCheck: (groupId, fileId) => client.request(`/api/groups/${seg(groupId)}/ai-check?fileId=${encodeURIComponent(fileId)}`),
+    payAiCheck: (groupId, fileId, body) => client.request(`/api/groups/${seg(groupId)}/ai-check/payment`, { method: 'POST', body: { ...body, fileId } }),
+    /** Check the saved document's writing and AI with its paid check. It never hands in. Returns { report }. */
+    runAiCheck: (groupId, fileId) => client.request(`/api/groups/${seg(groupId)}/ai-check`, { method: 'POST', body: { fileId } }),
     /** Lecturer: have the AI check done again, once. Returns the new { report }. */
     recheckWork: (groupId, reportId) => client.request(`/api/groups/${seg(groupId)}/recheck`, { method: 'POST', body: { reportId } }),
 

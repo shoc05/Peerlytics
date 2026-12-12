@@ -57,6 +57,19 @@ describe('GET /api/health', () => {
     assert.equal(res.status, 200);
     assert.deepEqual(res.body, { ok: true, status: 'ok', name: 'Peerlytics API', version: '1.0.0' });
   });
+
+  test('names the commit the host built, so a deploy can wait for it', async () => {
+    const saved = process.env.RENDER_GIT_COMMIT;
+    try {
+      process.env.RENDER_GIT_COMMIT = 'ABCDEF1234567890ABCDEF1234567890ABCDEF12';
+      assert.equal((await call('GET', '/api/health', undefined, { token: null })).body.commit, 'abcdef1234567890abcdef1234567890abcdef12');
+      process.env.RENDER_GIT_COMMIT = 'not a commit; <script>';
+      assert.equal('commit' in (await call('GET', '/api/health', undefined, { token: null })).body, false);
+    } finally {
+      if (saved === undefined) delete process.env.RENDER_GIT_COMMIT;
+      else process.env.RENDER_GIT_COMMIT = saved;
+    }
+  });
 });
 
 describe('the paid analysis', () => {

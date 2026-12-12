@@ -119,6 +119,12 @@ test('bodies are checked; bad ids are 404', async () => {
   for (const bad of [{ groupCount: 0 }, { groupCount: 61 }, { groupSize: 0 }, { groupSize: 11 }, { groupSize: 2.5 }]) {
     assert.equal(assignmentBody.safeParse({ ...good, ...bad }).success, false, JSON.stringify(bad));
   }
+  // Groups need a number and a size; individual work needs neither.
+  const { groupCount, groupSize, ...noGroups } = good;
+  assert.deepEqual([groupCount, groupSize], [10, 5]);
+  assert.equal(assignmentBody.safeParse(noGroups).success, false);
+  assert.equal(assignmentBody.safeParse({ ...noGroups, individual: true }).success, true);
+  assert.equal(assignmentBody.parse(good).individual, false);
   assert.equal((await call('POST', `/api/courses/${ID}/assignments`, 'lec', { ...good, deadline: new Date(clock).toISOString() })).body.code, 'DEADLINE_IN_PAST');
 });
 
@@ -135,6 +141,9 @@ test('a student joins one group; the lecturer cannot take a place', async () => 
   assert.equal((await call('POST', `/api/assignments/${ID}/join`, 'stu', { groupId: 'a/b' })).body.code, 'INVALID_BODY');
   assert.equal((await call('POST', `/api/assignments/${ID}/join`, 'stu', { groupId: 'group-1', code: 'abcd 2345' })).status, 200);
   assert.deepEqual([calls[0][1].name, calls[0][2], calls[0][3]], ['Pema', ID, { groupId: 'group-1', code: 'ABCD2345' }]);
+  // Individual work: no group is named.
+  assert.equal((await call('POST', `/api/assignments/${ID}/join`, 'stu', {})).status, 200);
+  assert.deepEqual(calls[1][3], {});
 });
 
 test('the lecturer moves a student by uid, and takes them out with null', async () => {

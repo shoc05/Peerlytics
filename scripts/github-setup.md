@@ -39,7 +39,7 @@ Settings → **Rules → Rulesets → New tag ruleset**: name `release-tags`, ac
 
 ## 3. Secrets
 
-None. CI only runs tests, and nothing is deployed from GitHub. Keys belong in your own `.env` and in the API host's settings (`docs/firebase-setup.md`).
+CI uses none. The deploy from `main` (`deploy.yml`) needs the secrets `FIREBASE_SERVICE_ACCOUNT` and `RENDER_DEPLOY_HOOK` and the `VITE_*` variables, listed in `docs/firebase-setup.md` section 7. Other keys belong in your own `.env` and in Render's settings.
 
 ## 4. Moving the repository to another account
 

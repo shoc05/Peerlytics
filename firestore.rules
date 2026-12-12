@@ -75,9 +75,11 @@
       function serverOnlyGroupFields() {
         return ['lockedAt', 'lockedBy', 'lockedDeadline', 'autoSubmit', 'extendedDeadline', 'extension',
           'assignmentId', 'assignmentTitle', 'courseId', 'courseCode', 'className', 'ownerId', 'maxPeople',
-          'memberNames', 'groupNumber', 'collegeId',
+          'memberNames', 'groupNumber', 'collegeId', 'individual',
           // Handing in and unlocking for lecturers: backend/src/submissions.
-          'submittedToLecturers', 'submission', 'recheck'];
+          'submittedToLecturers', 'submission', 'recheck',
+          // A document's paid AI check: backend/src/billing/singleChecks.js.
+          'paidChecks', 'openChecks'];
       }
 
       // Places in an assignment's groups are given by the backend (backend/src/courses), so
@@ -219,6 +221,8 @@
         allow delete: if signedIn() &&
           (request.auth.uid in resource.data.memberIds || request.auth.uid in resource.data.lecturerIds) &&
           !('assignmentId' in resource.data) &&
+          // Someone paid for an AI check that is not used yet.
+          resource.data.get('openChecks', 0) <= 0 &&
           resource.data.get('locked', false) != true &&
           !deadlinePassed(resource.data);
 
@@ -236,7 +240,9 @@
             resource.data.get('submitted', false) != true &&
             request.resource.data.get('submitted', false) != true;
           allow delete: if isStudentMemberOfGroup(groupId) && !groupLocked(groupId) &&
-            resource.data.get('submitted', false) != true;
+            resource.data.get('submitted', false) != true &&
+            // Someone paid for an AI check of this document that is not used yet.
+            !(groupData(groupId).get(['paidChecks', fileId, 'status'], '') in ['pending', 'ready', 'running']);
         }
 
         // Version history is append-only.

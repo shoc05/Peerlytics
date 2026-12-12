@@ -2198,6 +2198,8 @@ const PeerlyticsDashboard = () => {
                 workspaceSubmissions={workspaceSubmissions}
                 lecturerIds={groupMeta?.lecturerIds || []}
                 canSubmit={Boolean(groupMeta?.collegeId)}
+                paidChecks={groupMeta?.paidChecks || null}
+                individual={groupMeta?.individual === true}
                 canInvite={!groupMeta?.assignmentId}
                 submission={groupMeta?.submission || null}
                 initialFile={openFile}

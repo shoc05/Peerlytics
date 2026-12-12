@@ -18,6 +18,10 @@ export const MAX_GROUPS = 60;
 export const MAX_GROUP_SIZE = 10;
 // One AI check covers this many words; longer work uses more checks, because the services charge by length.
 export const WORDS_PER_CHECK = 2_000;
+// One AI check for one workspace, bought without a plan (backend/src/billing/singleChecks.js).
+export const CHECK_PRICE = 100; // Nu., until Payment settings say otherwise
+export const CHECK_MAX_WORDS = 10_000;
+export const APPROVAL_TIME = 'about 30 minutes to 1 hour';
 export const INSTITUTION_TYPES = ['college', 'university', 'school'];
 export const REFERENCE_PATTERN = /^PL-[A-HJ-NP-Z2-9]{4}$/;
 export const PAYMENT_METHODS = ['mBoB transfer (Bank of Bhutan)', 'mBoB QR scan', 'Transfer from another bank'];
